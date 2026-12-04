@@ -21,3 +21,4 @@ The developer documents below are in English only.
 | [adding-a-platform.md](adding-a-platform.md) · [adding-an-engine.md](adding-an-engine.md) | extending pleed (see also [CONTRIBUTING.md](../CONTRIBUTING.md)) |
 | [testing.md](testing.md) | automated tests, the docs link check, the live acceptance run |
 | [release.md](release.md) | extension id, signing key, building a release, the release checklist |
+| [chrome-web-store.md](chrome-web-store.md) | the Chrome Web Store listing: texts, permission justifications, privacy answers, images |
