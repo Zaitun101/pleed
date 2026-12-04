@@ -1,0 +1,18 @@
+{
+  "summary": {
+    "en-US": "Records each participant of a call separately and hands the audio to the pleed program on this computer. Nothing leaves it."
+  },
+  "description": {
+    "en-US": "pleed turns your browser calls into transcripts where every line is under the right speaker, and does it on your computer.\n\nIt records each participant of a Google Meet, Yandex Telemost, Discord (web) or Zoom (web client) call on a separate track and names them the way the call itself does, instead of guessing speakers from one mixed recording by voice. The audio goes to the pleed program running on the same computer, which transcribes it with a local speech engine and writes Markdown, JSON, subtitles or plain text.\n\n- Asks on every call, or records only the platforms you choose. The toolbar icon shows a red REC badge while it records.\n- Nothing leaves your computer unless you set up a cloud speech engine or a webhook yourself.\n- Open source: https://github.com/Zaitun101/pleed\n\nThe extension needs the free pleed program (macOS or Windows). Install it with one command and pair this browser with a 6-digit code: https://github.com/Zaitun101/pleed#install"
+  },
+  "categories": [
+    "social-communication"
+  ],
+  "homepage": {
+    "en-US": "https://github.com/Zaitun101/pleed"
+  },
+  "version": {
+    "license": "MIT",
+    "approval_notes": "pleed is open source (MIT): https://github.com/Zaitun101/pleed. The uploaded source archive is `git archive` of the tagged commit. To build: Node 24, then in the archive's pleed/ folder `cd extension && npm ci && node scripts/bundle.mjs`. The Firefox build lands in pleed/daemon/src/pleed/extension_dist/firefox/: esbuild bundles the TypeScript in extension/src without minifying, and there is no remote code.\n\nThe extension talks only to a companion program on the same computer at http://127.0.0.1:47811 (Python, in daemon/ of the same repository). Without it the extension shows setup instructions and records nothing. To test: install the program with `uv tool install \"pleed @ git+https://github.com/Zaitun101/pleed@v<version>#subdirectory=daemon\"` (the tag of the version under review, e.g. v0.1.1), run `pleed serve`, pair the extension with the 6-digit code from `pleed pair`, and join a Google Meet call: a banner asks whether to record."
+  }
+}

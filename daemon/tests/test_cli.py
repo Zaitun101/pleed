@@ -18,6 +18,7 @@ import keyring
 import pytest
 from typer.testing import CliRunner
 
+import pleed
 from pleed import cli as cli_module
 from pleed import client, config, engines, paths, secrets, service
 from pleed._proc import alive
@@ -940,7 +941,7 @@ def test_serve_answers_health_and_stops_the_queue_on_a_signal(how):
     proc = serve_process(port)
     try:
         health = wait_for_health(port, proc)
-        assert health == {"ok": True, "version": "0.1.0", "protocol": 1}
+        assert health == {"ok": True, "version": pleed.__version__, "protocol": 1}
         stop_serve(proc, how)
         _, err = proc.communicate(timeout=30)
     finally:

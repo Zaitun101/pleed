@@ -86,7 +86,7 @@ A plain `pleed setup` needs a terminal; run without one (from a script or anothe
 
 **Firefox, Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
 
-Every release has a build signed by Mozilla (not listed in the add-on catalogue). When your copy of pleed is a released version, `pleed setup` downloads the signed build of that version as `pleed-signed.xpi` into `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` prints it). Open `about:addons`, press the gear, **Install Add-on From File…** and choose `pleed-signed.xpi`. It stays after the browser restarts, in every browser of the family.
+Every release has a build signed by Mozilla. When your copy of pleed is a released version, `pleed setup` downloads the signed build of that version as `pleed-signed.xpi` into `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` prints it). Open `about:addons`, press the gear, **Install Add-on From File…** and choose `pleed-signed.xpi`. It stays after the browser restarts, in every browser of the family.
 
 Without a signed build (no network during setup, or a copy of pleed installed from the latest code rather than a release, so the release holds another build; setup says which), the steps it prints fall back to the unsigned build: Zen, LibreWolf, Floorp, Developer Edition and Nightly install `pleed.xpi` from the same folder the same way (all except Zen first need `xpinstall.signatures.required` set to `false` in `about:config`); release Firefox can only load it until a restart: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on…**, `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`.
 

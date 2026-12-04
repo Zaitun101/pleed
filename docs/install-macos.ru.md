@@ -86,7 +86,7 @@ pleed setup
 
 **Firefox, Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
 
-У каждого релиза есть сборка, подписанная Mozilla (в каталоге дополнений её нет). Если ваша копия pleed — выпущенная версия, `pleed setup` скачивает подписанную сборку этой версии как `pleed-signed.xpi` в `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` напечатает путь). Откройте `about:addons`, нажмите шестерёнку, «Установить дополнение из файла…» и выберите `pleed-signed.xpi`. Расширение останется после перезапуска, в любом браузере семейства.
+У каждого релиза есть сборка, подписанная Mozilla. Если ваша копия pleed — выпущенная версия, `pleed setup` скачивает подписанную сборку этой версии как `pleed-signed.xpi` в `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` напечатает путь). Откройте `about:addons`, нажмите шестерёнку, «Установить дополнение из файла…» и выберите `pleed-signed.xpi`. Расширение останется после перезапуска, в любом браузере семейства.
 
 Без подписанной сборки (не было сети во время настройки или копия pleed поставлена из свежего кода, а не из релиза, и в релизе другая сборка; настройка скажет, что именно) шаги переходят на неподписанную сборку: Zen, LibreWolf, Floorp, Developer Edition и Nightly ставят `pleed.xpi` из той же папки тем же способом (всем, кроме Zen, сначала нужно поставить `xpinstall.signatures.required` в `false` в `about:config`); обычный Firefox может загрузить её только до перезапуска: `about:debugging#/runtime/this-firefox`, «Загрузить временное дополнение…», `manifest.json` в `~/Library/Application Support/pleed/extension/firefox`.
 

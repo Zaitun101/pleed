@@ -126,7 +126,7 @@
       "all_frames": true
     }
   ],
-  "version": "0.1.0",
+  "version": "0.1.1",
   "background": {
     "scripts": [
       "background.js"

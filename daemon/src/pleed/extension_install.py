@@ -43,7 +43,7 @@ __all__ = [
 ]
 
 XPI_NAME = "pleed.xpi"
-# The Firefox build signed by Mozilla (addons.mozilla.org, unlisted), published with every release:
+# The Firefox build signed by Mozilla (the addons.mozilla.org listing), published with every release:
 # release Firefox keeps only signed extensions across restarts. Downloaded next to the folder.
 SIGNED_XPI_NAME = "pleed-signed.xpi"
 RELEASES_URL = "https://github.com/Zaitun101/pleed/releases/download"

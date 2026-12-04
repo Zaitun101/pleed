@@ -196,6 +196,22 @@ describe("popup renders each daemon state", () => {
     }
   });
 
+  it("a newer extension than the daemon (updated by its store): update the program, not reload", async () => {
+    for (const lang of ["en", "ru"] as const) {
+      popup?.destroy();
+      const env = fakeEnv({ lang });
+      env.extensionVersion = "0.3.0";
+      env.buildId = "firefox-000000000004";
+      env.daemon.bundledBuilds = { firefox: "firefox-000000000002" };
+      const root = await open(env);
+      const note = text(root.querySelector(".build-stale")!);
+      expect(note).toContain("uv tool upgrade pleed");
+      expect(note).toContain("0.3.0");
+      expect(note).toContain("0.2.0");
+      expect(note).not.toMatch(/reload the extension|перезагрузите расширение/i);
+    }
+  });
+
   it("the build warning in Russian", async () => {
     const env = fakeEnv({ lang: "ru" });
     env.buildId = "firefox-000000000001";

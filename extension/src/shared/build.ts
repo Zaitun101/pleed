@@ -25,3 +25,17 @@ export function buildStale(build: string, bundled: Readonly<Record<string, unkno
   const theirs = target === null ? undefined : bundled?.[target];
   return typeof theirs === "string" && buildTarget(theirs) === target && theirs !== build;
 }
+
+/** True when dotted version `a` is higher than `b` ("0.1.10" > "0.1.9"). Anything that is not plain
+ *  dotted numbers on either side (null, "dev", a pre-release tag) is never newer. */
+export function versionNewer(a: string | null | undefined, b: string | null | undefined): boolean {
+  const parse = (v: string | null | undefined) => (v && /^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : null);
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}

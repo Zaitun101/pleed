@@ -51,6 +51,8 @@ const en = {
   error_generic: "Something went wrong: {reason}",
   settings_open_failed: "Could not open the settings: {reason}",
   note_lost_audio: "Some audio was lost: the browser's buffer filled up while pleed was away.",
+  note_daemon_older:
+    "This extension ({extension}) is newer than the pleed program ({daemon}): the browser updated it from its store. Update the program with uv tool upgrade pleed, then run pleed setup.",
   note_build_stale:
     "This browser runs a different pleed extension build than the one installed, so calls may not be recorded. Reload the extension (the browser's Extensions page → pleed → Reload), then reload the call tab.",
 
@@ -155,6 +157,8 @@ const ru: Record<StringKey, string> = {
   error_generic: "Что-то пошло не так: {reason}",
   settings_open_failed: "Не удалось открыть настройки: {reason}",
   note_lost_audio: "Часть звука потеряна: буфер браузера заполнился, пока pleed не отвечал.",
+  note_daemon_older:
+    "Это расширение ({extension}) новее программы pleed ({daemon}): браузер обновил его из каталога. Обновите программу командой uv tool upgrade pleed, затем выполните pleed setup.",
   note_build_stale:
     "В этом браузере работает не та сборка расширения pleed, что установлена, и созвоны могут не записываться. Перезагрузите расширение (страница расширений браузера → pleed → «Обновить»), затем перезагрузите вкладку созвона.",
 

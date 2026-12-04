@@ -27,4 +27,17 @@ describe("release packages", () => {
     expect(unzipText(done.chromeZip, "BUILD")).toBe(readFileSync(join(bundle, "chrome", "BUILD"), "utf8"));
     expect(unzipText(done.sourceZip, "pleed/extension/package.json")).toContain('"name"');
   }, 30_000);
+
+  it("the addons.mozilla.org listing matches the manifest and the license", () => {
+    const root = join(__dirname, "..");
+    const amo = JSON.parse(readFileSync(join(root, "amo-metadata.json"), "utf8"));
+    const base = JSON.parse(readFileSync(join(root, "manifest.base.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    expect(amo.summary["en-US"]).toBe(base.description); // one summary for both stores
+    expect(amo.summary["en-US"].length).toBeLessThanOrEqual(250);
+    expect(amo.version.license).toBe(pkg.license);
+    expect(amo.categories).toEqual(["social-communication"]);
+    expect(Object.keys(amo).sort()).toEqual(["categories", "description", "homepage", "summary", "version"]);
+    expect(Object.keys(amo.version).sort()).toEqual(["approval_notes", "license"]);
+  });
 });

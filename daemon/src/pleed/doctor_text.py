@@ -67,7 +67,9 @@ _EN: dict[str, str] = {
         "so calls may not be recorded"
     ),
     "build_stale_fix": (
-        "reload the extension in that browser (Extensions page → pleed → Reload), then reload the call tab"
+        "reload the extension in that browser (Extensions page → pleed → Reload), then reload the call tab; "
+        "if its version is newer than this pleed (the browser updated it from its store), "
+        "update pleed instead: uv tool upgrade pleed, then pleed setup"
     ),
     "sessions_unreadable": "cannot read the sessions: {error}",
     "sessions_unreadable_fix": "check that {path} exists and is readable by your user",
@@ -158,7 +160,8 @@ _RU: dict[str, str] = {
     ),
     "build_stale_fix": (
         "перезагрузите расширение в этом браузере (страница расширений → pleed → «Обновить»), "
-        "затем перезагрузите вкладку созвона"
+        "затем перезагрузите вкладку созвона; если его версия новее этого pleed (браузер обновил его "
+        "из каталога), обновите pleed: uv tool upgrade pleed, затем pleed setup"
     ),
     "sessions_unreadable": "не удаётся прочитать сессии: {error}",
     "sessions_unreadable_fix": "проверьте, что {path} существует и доступна вашему пользователю",

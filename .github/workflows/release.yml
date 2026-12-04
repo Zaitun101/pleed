@@ -1,9 +1,14 @@
 name: release
 
-# Push a tag `v<version>` (the version in extension/package.json and daemon/pyproject.toml) to:
-# sign the Firefox build on addons.mozilla.org (unlisted: signed for installing from a file, not
-# listed in the catalogue), pack the Chrome Web Store zip and the source, and publish a GitHub
-# Release with all three. `pleed setup` downloads the signed .xpi of its own version from there.
+# Push a tag `v<version>` (the version in extension/package.json, daemon/pyproject.toml and
+# pleed.__version__) to: submit the Firefox build to the addons.mozilla.org catalogue (listed, the
+# listing from extension/amo-metadata.json), pack the Chrome Web Store zip and the source, and
+# publish a GitHub Release. `pleed setup` downloads the signed .xpi of its own version from there.
+#
+# A listed version is signed once Mozilla approves it: minutes after an automatic review, days when
+# it is held for a manual one (likely for a first listed version). If it is not approved within 30
+# minutes the release is published without the .xpi and this run fails with a notice: do not re-run
+# it; once AMO shows the version approved, run the `firefox-attach` workflow for the tag.
 on:
   push:
     tags: ["v*"]
@@ -32,10 +37,11 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           ext=$(node -p "require('./extension/package.json').version")
           daemon=$(sed -n 's/^version = "\(.*\)"$/\1/p' daemon/pyproject.toml | head -1)
+          code=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' daemon/src/pleed/__init__.py)
           bundled=$(cat daemon/src/pleed/extension_dist/VERSION)
-          echo "tag $version, extension $ext, daemon $daemon, bundle $bundled"
-          if [ "$version" != "$ext" ] || [ "$version" != "$daemon" ] || [ "$version" != "$bundled" ]; then
-            echo "::error::the tag, extension/package.json, daemon/pyproject.toml and the bundle VERSION differ"
+          echo "tag $version, extension $ext, daemon $daemon, pleed.__version__ $code, bundle $bundled"
+          if [ "$version" != "$ext" ] || [ "$version" != "$daemon" ] || [ "$version" != "$code" ] || [ "$version" != "$bundled" ]; then
+            echo "::error::the tag, extension/package.json, daemon/pyproject.toml, pleed.__version__ and the bundle VERSION differ"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -53,23 +59,39 @@ jobs:
       - name: Chrome Web Store zip and source
         run: node extension/scripts/release-packages.mjs --out release
 
-      - name: Sign the Firefox build (addons.mozilla.org, unlisted)
+      - name: Submit the Firefox build (addons.mozilla.org, listed)
+        id: sign
         working-directory: extension
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           # Pinned: this step holds the AMO secrets. Bump it on purpose.
+          # Only a version AMO accepted but has not approved within the wait is let through (the
+          # release goes out without the .xpi, the last step fails the run). Anything else (a rejected
+          # upload or listing) stops here with no release, so the same tag can be pushed again.
+          set +e
           npx --yes web-ext@10.9.0 sign \
             --source-dir ../daemon/src/pleed/extension_dist/firefox \
             --artifacts-dir ../release/signed \
-            --channel unlisted \
+            --channel listed \
+            --amo-metadata amo-metadata.json \
             --api-key "$AMO_JWT_ISSUER" \
             --api-secret "$AMO_JWT_SECRET" \
             --upload-source-code "../release/pleed-source-$VERSION.zip" \
-            --approval-timeout 1800000
+            --approval-timeout 1800000 2>&1 | tee ../release/sign.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif grep -q "Approval: timeout exceeded" ../release/sign.log; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "$code"
+          fi
 
       - name: The signed file is this build
+        if: steps.sign.outputs.signed == 'true'
         run: |
           signed=$(ls release/signed/*.xpi)
           test "$(echo "$signed" | wc -l)" -eq 1
@@ -81,9 +103,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "pleed $VERSION" \
-            --generate-notes \
-            "release/pleed-firefox-$VERSION.xpi" \
-            "release/pleed-chrome-$VERSION.zip" \
-            "release/pleed-source-$VERSION.zip"
+          assets=("release/pleed-chrome-$VERSION.zip" "release/pleed-source-$VERSION.zip")
+          if [ -f "release/pleed-firefox-$VERSION.xpi" ]; then assets=("release/pleed-firefox-$VERSION.xpi" "${assets[@]}"); fi
+          gh release create "$GITHUB_REF_NAME" --title "pleed $VERSION" --generate-notes "${assets[@]}"
+
+      - name: The Firefox file is still to come
+        if: steps.sign.outputs.signed != 'true'
+        run: |
+          echo "::error::addons.mozilla.org accepted version $VERSION but has not approved it yet: the release has no .xpi. Do not re-run this job; once AMO shows the version approved, run the firefox-attach workflow for $GITHUB_REF_NAME."
+          exit 1

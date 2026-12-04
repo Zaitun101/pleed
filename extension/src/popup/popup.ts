@@ -12,7 +12,7 @@ import { DAEMON_KIND, kindsOf, platformOfUrl } from "../shared/permissions";
 import { SERVE_COMMAND, SETUP_COMMAND } from "../shared/install";
 import type { PageNotice, PageStatus, StatusReply, ToPage } from "../shared/messages";
 import { SUPPORTED_PLATFORMS } from "../shared/protocol";
-import { BUILD_ID, buildStale } from "../shared/build";
+import { BUILD_ID, buildStale, versionNewer } from "../shared/build";
 import { commandLine } from "../ui/command";
 import { h, type Child } from "../ui/dom";
 import { daemonClient, type UiEnv } from "../ui/env";
@@ -39,6 +39,9 @@ interface View {
   lostAudio: boolean;
   /** The daemon carries a different build of this extension for this browser: it was not reloaded after an upgrade. */
   buildStale: boolean;
+  /** The stale build is a newer extension than the daemon (the browser updated it from its store): the
+   *  program needs the update, a reload cannot help. */
+  daemonOlder: boolean;
   /** Host permissions of the manifest the browser has not granted (from the background). */
   missing: string[];
   /** Origins granted whose open call tabs still need a reload (kept by the background: the
@@ -141,7 +144,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     const missing = background?.missingOrigins ?? [];
     const reload = background?.reloadOrigins ?? [];
     const stale = buildStale(env.buildId ?? BUILD_ID, config?.bundled_builds);
-    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions };
+    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions };
   }
 
   async function refresh(): Promise<void> {
@@ -449,7 +452,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
       { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
       { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
-      { id: "build", key: v.buildStale, build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, tr("note_build_stale"))) : null] },
+      { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env.extensionVersion }) : tr("note_build_stale"))) : null] },
       { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
       { id: "platforms", key: ready ? v.platforms : null, build: () => [ready ? platformsCard(v.platforms!) : null] },
       { id: "sessions", key: ready ? v.sessions : null, build: () => [ready ? sessionsCard(v.sessions) : null] },

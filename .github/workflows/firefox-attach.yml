@@ -1,0 +1,55 @@
+name: firefox-attach
+
+# Adds the signed Firefox file to a release whose listed version addons.mozilla.org approved after
+# the release workflow stopped waiting (see release.yml). Reads AMO's public API, so it needs no AMO
+# secrets and works only once the version is approved (public). Run it from Actions with the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.1"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Download the approved file from addons.mozilla.org
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version="${TAG#v}"
+          mkdir -p release
+          api="https://addons.mozilla.org/api/v5/addons/addon/extension%40pleed/versions/$version/"
+          if ! curl -fsS "$api" -o release/version.json; then
+            echo "::error::AMO does not show version $version publicly yet (not approved, or not submitted)"
+            exit 1
+          fi
+          status=$(jq -r '.file.status' release/version.json)
+          if [ "$status" != "public" ]; then
+            echo "::error::version $version on AMO is '$status', not approved yet"
+            exit 1
+          fi
+          curl -fsSL "$(jq -r '.file.url' release/version.json)" -o "release/pleed-firefox-$version.xpi"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: The signed file is this build
+        run: |
+          signed="release/pleed-firefox-$VERSION.xpi"
+          test "$(unzip -p "$signed" BUILD)" = "$(cat daemon/src/pleed/extension_dist/firefox/BUILD)"
+          unzip -l "$signed" | grep -qE "META-INF/(mozilla.rsa|cose.sig)"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" "release/pleed-firefox-$VERSION.xpi" --clobber

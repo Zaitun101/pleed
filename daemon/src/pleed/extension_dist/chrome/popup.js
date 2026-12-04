@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-d914bf21eba5" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-153ede34de13" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -24,6 +24,17 @@
     const target = buildTarget(build);
     const theirs = target === null ? void 0 : bundled?.[target];
     return typeof theirs === "string" && buildTarget(theirs) === target && theirs !== build;
+  }
+  function versionNewer(a, b) {
+    const parse = (v) => v && /^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : null;
+    const x = parse(a);
+    const y = parse(b);
+    if (!x || !y) return false;
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (x[i] ?? 0) - (y[i] ?? 0);
+      if (d !== 0) return d > 0;
+    }
+    return false;
   }
 
   // src/shared/browser.ts
@@ -266,6 +277,7 @@
     error_generic: "Something went wrong: {reason}",
     settings_open_failed: "Could not open the settings: {reason}",
     note_lost_audio: "Some audio was lost: the browser's buffer filled up while pleed was away.",
+    note_daemon_older: "This extension ({extension}) is newer than the pleed program ({daemon}): the browser updated it from its store. Update the program with uv tool upgrade pleed, then run pleed setup.",
     note_build_stale: "This browser runs a different pleed extension build than the one installed, so calls may not be recorded. Reload the extension (the browser's Extensions page \u2192 pleed \u2192 Reload), then reload the call tab.",
     perms_title: "Allow pleed on call sites",
     perms_body: "The browser has not given pleed access to: {list}. Until it does, calls there cannot be recorded.",
@@ -352,6 +364,7 @@
     error_generic: "\u0427\u0442\u043E-\u0442\u043E \u043F\u043E\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A: {reason}",
     settings_open_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438: {reason}",
     note_lost_audio: "\u0427\u0430\u0441\u0442\u044C \u0437\u0432\u0443\u043A\u0430 \u043F\u043E\u0442\u0435\u0440\u044F\u043D\u0430: \u0431\u0443\u0444\u0435\u0440 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430 \u0437\u0430\u043F\u043E\u043B\u043D\u0438\u043B\u0441\u044F, \u043F\u043E\u043A\u0430 pleed \u043D\u0435 \u043E\u0442\u0432\u0435\u0447\u0430\u043B.",
+    note_daemon_older: "\u042D\u0442\u043E \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 ({extension}) \u043D\u043E\u0432\u0435\u0435 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u044B pleed ({daemon}): \u0431\u0440\u0430\u0443\u0437\u0435\u0440 \u043E\u0431\u043D\u043E\u0432\u0438\u043B \u0435\u0433\u043E \u0438\u0437 \u043A\u0430\u0442\u0430\u043B\u043E\u0433\u0430. \u041E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0443 \u043A\u043E\u043C\u0430\u043D\u0434\u043E\u0439 uv tool upgrade pleed, \u0437\u0430\u0442\u0435\u043C \u0432\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 pleed setup.",
     note_build_stale: "\u0412 \u044D\u0442\u043E\u043C \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0435 \u0442\u0430 \u0441\u0431\u043E\u0440\u043A\u0430 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F pleed, \u0447\u0442\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0430, \u0438 \u0441\u043E\u0437\u0432\u043E\u043D\u044B \u043C\u043E\u0433\u0443\u0442 \u043D\u0435 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0442\u044C\u0441\u044F. \u041F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 (\u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0430 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0439 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430 \u2192 pleed \u2192 \xAB\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C\xBB), \u0437\u0430\u0442\u0435\u043C \u043F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0441\u043E\u0437\u0432\u043E\u043D\u0430.",
     perms_title: "\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u0435 pleed \u0440\u0430\u0431\u043E\u0442\u0430\u0442\u044C \u043D\u0430 \u0441\u0430\u0439\u0442\u0430\u0445 \u0437\u0432\u043E\u043D\u043A\u043E\u0432",
     perms_body: "\u0411\u0440\u0430\u0443\u0437\u0435\u0440 \u043D\u0435 \u0434\u0430\u043B pleed \u0434\u043E\u0441\u0442\u0443\u043F \u043A: {list}. \u041F\u043E\u043A\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430 \u043D\u0435\u0442, \u0437\u0432\u043E\u043D\u043A\u0438 \u0442\u0430\u043C \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u043D\u0435\u043B\u044C\u0437\u044F.",
@@ -920,7 +933,7 @@
       const missing = background?.missingOrigins ?? [];
       const reload = background?.reloadOrigins ?? [];
       const stale = buildStale(env2.buildId ?? BUILD_ID, config?.bundled_builds);
-      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions };
+      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions };
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -1174,7 +1187,7 @@
         { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
         { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
         { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
-        { id: "build", key: v.buildStale, build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, tr("note_build_stale"))) : null] },
+        { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env2.extensionVersion }) : tr("note_build_stale"))) : null] },
         { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
         { id: "platforms", key: ready ? v.platforms : null, build: () => [ready ? platformsCard(v.platforms) : null] },
         { id: "sessions", key: ready ? v.sessions : null, build: () => [ready ? sessionsCard(v.sessions) : null] },
