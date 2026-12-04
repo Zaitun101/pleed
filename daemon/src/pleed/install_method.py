@@ -76,7 +76,8 @@ class InstallPlan:
             return ""
         shown = list(self.command)
         if self.method in ("uv-tool", "uv-pip", "pipx"):
-            shown[0] = Path(shown[0]).name
+            name = re.split(r"[\\/]", shown[0])[-1]  # a Windows path, wherever the plan is shown
+            shown[0] = name[:-4] if name.lower().endswith(".exe") else name
         return shlex.join(shown)
 
 

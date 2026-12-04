@@ -1421,3 +1421,21 @@ def test_settings_revision_from_etag_and_calendars_still_known():
         "empty": None,
         "kept": [{"id": "work"}],
     }
+
+
+def test_page_types_do_not_come_from_the_windows_registry():
+    """Windows fills `mimetypes` from the registry, where `.js` is sometimes `text/plain`: Chrome then
+    refuses the page's module scripts and the settings page stays blank."""
+    import mimetypes
+
+    from pleed.server.app import pin_page_types
+
+    mimetypes.add_type("text/plain", ".js")  # what such a registry says
+    mimetypes.add_type("text/plain", ".css")
+    try:
+        pin_page_types()
+        assert mimetypes.guess_type("app.js")[0] == "text/javascript"
+        assert mimetypes.guess_type("style.css")[0] == "text/css"
+        assert mimetypes.guess_type("favicon.svg")[0] == "image/svg+xml"
+    finally:
+        pin_page_types()

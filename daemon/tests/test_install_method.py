@@ -404,3 +404,13 @@ def test_uv_tool_dir_without_uv_on_windows_is_in_roaming_appdata(monkeypatch, tm
         assert install_method._uv_tool_dir(None) == tmp_path / "Roaming" / "uv" / "tools"
     finally:
         install_method._uv_tool_dir.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "exe",
+    [r"C:\Users\Иван Петров\.local\bin\pipx.EXE", r"C:\tools\uv.exe", "/opt/homebrew/bin/pipx"],
+)
+def test_display_names_the_tool_without_its_folder_or_exe(exe):
+    """Shown as a person types it, on any OS: `pipx`, not `pipx.EXE` or a Windows path."""
+    shown = install_method.InstallPlan(method="pipx", command=[exe, "inject", "pleed", "x"]).display()
+    assert shown.split()[0] in ("pipx", "uv")

@@ -831,8 +831,12 @@ def test_non_interactive_bad_flags_fail_before_changing_anything(fake_cli_system
 
 
 def test_setup_help_documents_the_flags():
-    result = CliRunner().invoke(cli.app, ["setup", "--help"], env={"COLUMNS": "200"})
+    # NO_COLOR/TERM: CI terminals get colour codes that can split an option name in two.
+    result = CliRunner().invoke(
+        cli.app, ["setup", "--help"], env={"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
+    )
     assert result.exit_code == 0
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for flag in (
         "--non-interactive",
         "--lang",
@@ -846,7 +850,7 @@ def test_setup_help_documents_the_flags():
         "--yes",
         "--custom",
     ):
-        assert flag in result.output
+        assert flag in output
     flat = " ".join(result.output.split())
     assert "ten-step wizard" in flat  # what --custom is for
     assert "settings page" in flat  # where a plain `pleed setup` leaves the choices

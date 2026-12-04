@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import mimetypes
 import re
 import threading
 import time
@@ -71,6 +72,18 @@ class SettingsProvider(Protocol):
 
 class JobQueue(Protocol):
     def retry(self, sid: str) -> Any: ...
+
+
+# The settings page's own file types. On Windows `mimetypes` reads the registry, where `.js` is
+# sometimes `text/plain`; Chrome then refuses the page's module scripts and the page stays blank.
+_PAGE_TYPES = ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"))
+
+
+def pin_page_types() -> None:
+    """Make the page's file types independent of the OS registry (called by `create_app`)."""
+    mimetypes.init()  # read the system tables first, so a later lazy init cannot undo the pins
+    for ext, kind in _PAGE_TYPES:
+        mimetypes.add_type(kind, ext)
 
 
 def mask_url(url: str | None) -> str | None:
@@ -336,6 +349,7 @@ def create_app(
     ``doctor_provider`` answers the doctor checks in a language (tests replace all three). ``build_log``
     remembers the extension build each paired browser reports, ``extension_bundle`` is the bundled extension
     whose build ids the config reply carries (defaults: next to the pairing files, the package's own)."""
+    pin_page_types()
     pairing = pairing or auth.PairingManager(clock=lambda: clock() / 1000)
     build_log = build_log or extension_builds.BuildLog(pairing.dir)
     engine_test_lock = threading.Lock()
