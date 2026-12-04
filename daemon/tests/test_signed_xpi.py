@@ -119,7 +119,7 @@ def test_launch_with_a_file_per_os():
         "firefox", "Firefox", "firefox", Path("C:/Program Files/Mozilla Firefox/firefox.exe")
     )
     assert extension_install.launch_browser(win, system="Windows", run=run, open_file=xpi)
-    assert calls == [["open", "-a", "/Apps/Zen.app", str(xpi)], [str(win.app_path), str(xpi)]]
+    assert calls == [["open", "-a", str(zen.app_path), str(xpi)], [str(win.app_path), str(xpi)]]
 
 
 def test_signed_steps_without_a_started_browser_are_the_file_install(bundle, published):
