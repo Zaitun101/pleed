@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from pleed import (
+    browser_profiles,
     browsers,
     calendar,
     client,
@@ -446,8 +447,12 @@ class RealSystem:
             raise SetupError(extension_install.install_failed_message(exc, lang)) from None
         system = browsers.current_system()
         run = extension_install.run_command
-        revealed = extension_install.reveal(installed.folder, system=system, run=run)
-        launched = extension_install.launch_browser(browser, system=system, run=run)
+        # The browser opens the signed file and asks «Add pleed?»; never over an installed copy
+        # (a second install of the same add-on can end with none). No folder to show then.
+        fresh = browser_profiles.pleed_installed(browser.id) is not True
+        signed = installed.signed_xpi if fresh else None
+        revealed = signed is None and extension_install.reveal(installed.folder, system=system, run=run)
+        launched = extension_install.launch_browser(browser, system=system, run=run, open_file=signed)
         return extension_install.steps(
             browser, installed, lang, revealed=revealed, launched=launched, pair_step=False
         )
@@ -488,6 +493,9 @@ class RealSystem:
 
     def paired_count(self) -> int:
         return PairingManager().extension_token_count()
+
+    def extension_installed(self, browser: browsers.Browser) -> bool | None:
+        return browser_profiles.pleed_installed(browser.id)
 
     def default_browser(self) -> str | None:
         return browsers.default_browser_id()

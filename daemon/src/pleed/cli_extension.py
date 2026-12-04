@@ -10,7 +10,7 @@ from typing import Annotated
 
 import typer
 
-from pleed import browsers, extension_install
+from pleed import browser_profiles, browsers, extension_install
 from pleed.cli_common import _fail, _load_settings
 from pleed.cli_i18n import pick_language
 
@@ -75,8 +75,12 @@ def extension_open(browser: BrowserOpt = None) -> None:
     chosen = _pick(browser)
     installed = _install(chosen, lang)
     system = browsers.current_system()
-    revealed = extension_install.reveal(installed.folder, system=system, run=_RUN)
-    launched = extension_install.launch_browser(chosen, system=system, run=_RUN)
+    # The browser opens the signed file and asks «Add pleed?»; never over an installed copy
+    # (a second install of the same add-on can end with none). No folder to show then.
+    fresh = browser_profiles.pleed_installed(chosen.id) is not True
+    signed = installed.signed_xpi if fresh else None
+    revealed = signed is None and extension_install.reveal(installed.folder, system=system, run=_RUN)
+    launched = extension_install.launch_browser(chosen, system=system, run=_RUN, open_file=signed)
     for line in extension_install.steps(chosen, installed, lang, revealed=revealed, launched=launched):
         typer.echo(line)
 

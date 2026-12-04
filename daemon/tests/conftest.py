@@ -11,7 +11,7 @@ from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 from starlette.testclient import TestClient
 
-from pleed import config, engines, extension_install, paths
+from pleed import browser_profiles, config, engines, extension_install, paths
 from pleed.server.app import create_app
 from pleed.server.auth import PairingManager
 from pleed.store import SessionStore
@@ -73,6 +73,12 @@ def no_release_downloads(monkeypatch):
         raise OSError(f"network is off in tests: {url}")
 
     monkeypatch.setattr(extension_install, "_download", offline)
+
+
+@pytest.fixture(autouse=True)
+def no_browser_profiles(monkeypatch):
+    """No test reads the real browsers' profiles; tests that need an answer replace this one."""
+    monkeypatch.setattr(browser_profiles, "pleed_installed", lambda *a, **k: None)
 
 
 @pytest.fixture

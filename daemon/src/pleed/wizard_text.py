@@ -247,6 +247,7 @@ _EN: dict[str, str] = {
     # 9
     "extension.another_q": "Browsers already paired: {count}. Pair another one?",
     "extension.paired_before": "browsers paired: {count}",
+    "extension.missing": "pleed is not installed in {name} any more: installing it again",
     "extension.refreshed": (
         "extension files updated: reload pleed on the browser's extensions page (Firefox-family "
         "browsers that installed an .xpi: install the file listed below again)"
@@ -590,6 +591,7 @@ _RU: dict[str, str] = {
     "service.healthy": "фоновая программа отвечает на 127.0.0.1:{port} (версия {version})",
     "extension.another_q": "Уже подключено браузеров: {count}. Подключить ещё один?",
     "extension.paired_before": "подключено браузеров: {count}",
+    "extension.missing": "pleed больше не установлен в {name}: ставлю заново",
     "extension.refreshed": (
         "файлы расширения обновлены: перезагрузите pleed на странице расширений браузера (браузеры "
         "семейства Firefox, где ставили .xpi: установите заново файл из списка ниже)"

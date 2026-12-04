@@ -905,6 +905,10 @@ class Extension(Step):
             return {"skip": True}
         paired = ctx.system.paired_count()
         if paired:
+            # A pairing outlives an extension removed from the browser: check the browser itself.
+            shown = pick_browser(ctx.system.detect_browsers(), ctx.system.default_browser())
+            if shown is not None and ctx.system.extension_installed(shown) is False:
+                return {"missing": shown.name}
             another = not ctx.quiet(self.id) and ctx.ui.confirm(
                 ctx.t("extension.another_q", count=paired), False
             )
@@ -917,6 +921,8 @@ class Extension(Step):
         if answers.get("skip"):
             ui.status("skip", t("extension.skipped"), "pleed extension open")
             return "skipped"
+        if answers.get("missing"):
+            ui.status("warn", t("extension.missing", name=answers["missing"]))
         if answers.get("already"):
             ui.status("ok", t("extension.paired_before", count=answers["already"]))
             refreshed = system.refresh_extensions(ctx.t.lang)  # an upgrade brings a new build

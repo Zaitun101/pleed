@@ -31,6 +31,8 @@ def bundle(tmp_path, monkeypatch) -> Path:
 
 @pytest.fixture
 def mac_with(monkeypatch, tmp_path):
+    ran: list = []
+
     def install(*ids: str) -> None:
         found = [
             browsers.Browser(i, browsers.by_id(i).name, browsers.by_id(i).family, tmp_path / f"{i}.app")
@@ -40,7 +42,8 @@ def mac_with(monkeypatch, tmp_path):
         monkeypatch.setattr(browsers, "current_system", lambda: "Darwin")
         monkeypatch.setattr(browsers, "default_browser_id", lambda *a, **k: None)
 
-    monkeypatch.setattr(cli_extension, "_RUN", lambda command: True)
+    monkeypatch.setattr(cli_extension, "_RUN", lambda command: ran.append(command) or True)
+    install.ran = ran  # type: ignore[attr-defined]
     return install
 
 
@@ -92,10 +95,40 @@ def test_release_firefox_gets_the_signed_build_installed_from_file(bundle, mac_w
     assert asked == [URL]
     out = result.output
     assert str(signed) in out
-    assert "1. Open about:addons" in out and "Install Add-on From File" in out
+    # the browser is opened with the signed file: it asks «Add pleed?» itself
+    assert any(isinstance(c, list) and c[:2] == ["open", "-a"] and c[-1] == str(signed) for c in mac_with.ran)
+    assert not any(isinstance(c, list) and c[:2] == ["open", "-R"] for c in mac_with.ran)  # no Finder window
+    assert "1. Firefox asks «Add pleed?»: press «Add»." in out
+    assert "Install Add-on From File" in out  # the fallback when no prompt came
     assert "signed by Mozilla" in out
     assert "Load Temporary Add-on" not in out and "about:config" not in out
     assert "only if it is signed" not in out
+
+
+def test_launch_with_a_file_per_os():
+    calls: list = []
+
+    def run(command):
+        calls.append(list(command))
+        return True
+
+    zen = browsers.Browser("zen", "Zen", "firefox", Path("/Apps/Zen.app"))
+    xpi = Path("/data/extension/pleed-signed.xpi")
+    assert extension_install.launch_browser(zen, system="Darwin", run=run, open_file=xpi)
+    win = browsers.Browser(
+        "firefox", "Firefox", "firefox", Path("C:/Program Files/Mozilla Firefox/firefox.exe")
+    )
+    assert extension_install.launch_browser(win, system="Windows", run=run, open_file=xpi)
+    assert calls == [["open", "-a", "/Apps/Zen.app", str(xpi)], [str(win.app_path), str(xpi)]]
+
+
+def test_signed_steps_without_a_started_browser_are_the_file_install(bundle, published):
+    answers, _ = published
+    answers[URL] = signed_xpi()
+    installed = extension_install.install("firefox", signed=True)
+    lines = extension_install.steps(browsers.by_id("firefox"), installed, "en", system="Darwin")
+    text = "\n".join(lines)
+    assert "1. Open about:addons" in text and "asks «Add pleed?»" not in text
 
 
 def test_zen_also_prefers_the_signed_build(bundle, mac_with, published):
@@ -265,3 +298,7 @@ def test_steps_in_russian(bundle, published):
     installed = extension_install.install("firefox", signed=True)
     text = "\n".join(extension_install.steps(browsers.by_id("firefox"), installed, "ru", system="Darwin"))
     assert "подписано Mozilla" in text and "Установить дополнение из файла" in text
+    prompt = "\n".join(
+        extension_install.steps(browsers.by_id("firefox"), installed, "ru", launched=True, system="Darwin")
+    )
+    assert "«Добавить pleed?»" in prompt and "«Добавить»" in prompt

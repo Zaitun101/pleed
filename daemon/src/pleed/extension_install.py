@@ -366,14 +366,16 @@ def reveal(folder: Path, *, system: str, run: Runner) -> bool:
     return run(["xdg-open", str(folder)])
 
 
-def launch_browser(browser: Browser, *, system: str, run: Runner) -> bool:
+def launch_browser(browser: Browser, *, system: str, run: Runner, open_file: Path | None = None) -> bool:
     """Open the browser itself. Its extensions page cannot be opened by URL from outside on most
-    browsers (``chrome://`` and ``about:`` are refused), so the user pastes the address."""
+    browsers (``chrome://`` and ``about:`` are refused), so the user pastes the address.
+    ``open_file``: a signed .xpi to open in it; a Firefox-family browser then asks «Add pleed?»."""
     if browser.app_path is None:
         return False
+    extra = [str(open_file)] if open_file is not None else []
     if system == "Darwin":
-        return run(["open", "-a", str(browser.app_path)])
-    return run([str(browser.app_path)])
+        return run(["open", "-a", str(browser.app_path), *extra])
+    return run([str(browser.app_path), *extra])
 
 
 # ---- the steps the user follows ---------------------------------------------------------
@@ -404,6 +406,11 @@ _TEXT = {
         "firefox_signed": (
             "Open about:addons, press the gear, «Install Add-on From File…» and choose:\n   {signed_xpi}\n"
             "   It is signed by Mozilla, so it stays after the browser restarts."
+        ),
+        "firefox_signed_prompt": (
+            "{name} asks «Add pleed?»: press «Add».\n"
+            "   No prompt? Open about:addons, press the gear, «Install Add-on From File…» and choose:\n"
+            "   {signed_xpi}\n   It is signed by Mozilla, so it stays after the browser restarts."
         ),
         "firefox_release": (
             "{name} keeps an extension for good only if it is signed, and the signed build of this version "
@@ -468,6 +475,12 @@ _TEXT = {
         "firefox_signed": (
             "Откройте about:addons, нажмите шестерёнку, «Установить дополнение из файла…» и выберите:\n"
             "   {signed_xpi}\n   Оно подписано Mozilla, поэтому останется после перезапуска браузера."
+        ),
+        "firefox_signed_prompt": (
+            "{name} спросит «Добавить pleed?»: нажмите «Добавить».\n"
+            "   Окна нет? Откройте about:addons, нажмите шестерёнку, «Установить дополнение из файла…» "
+            "и выберите:\n   {signed_xpi}\n"
+            "   Оно подписано Mozilla, поэтому останется после перезапуска браузера."
         ),
         "firefox_release": (
             "{name} хранит расширение постоянно, только если оно подписано, а подписанной сборки этой "
@@ -553,7 +566,9 @@ def steps(
     if browser.family == "chromium":
         items = [s.format(**values) for s in text["chromium"]]
     elif installed.signed_xpi is not None:
-        items = [text["firefox_signed"].format(**values)]  # one permanent install for every Firefox
+        # one permanent install for every Firefox; a browser started with the file asks by itself
+        key = "firefox_signed_prompt" if launched else "firefox_signed"
+        items = [text[key].format(**values)]
     elif browser.unsigned_permanent and installed.xpi is not None:
         # a permanent install is the path; the temporary load is only an aside, not a step to do too
         items = [text["firefox_pref"]] if browser.needs_signatures_pref else []

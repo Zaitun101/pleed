@@ -84,6 +84,7 @@ class FakeSystem:
         self.codes: list[str] = []
         self.paired = 0
         self.installed_extensions: list[str] = []  # extension copies an earlier setup left behind
+        self.installed_in: dict[str, bool | None] = {}  # browser id -> pleed found in its profile
         self.refreshes = 0
         self.pair_after_polls = 3
         self.polls = 0
@@ -257,6 +258,9 @@ class FakeSystem:
     def refresh_extensions(self, lang: str) -> list[str]:
         self.refreshes += 1
         return list(self.installed_extensions)
+
+    def extension_installed(self, browser: browsers.Browser) -> bool | None:
+        return self.installed_in.get(browser.id)
 
     def paired_count(self) -> int:
         self.polls += 1
@@ -521,6 +525,32 @@ def test_keep_mode_updates_the_extension_copies_an_earlier_setup_installed():
     flat = " ".join(out.split())
     assert "extension files updated" in flat
     assert "/data/extension/pleed.xpi" in flat
+
+
+def test_express_rerun_reinstalls_and_pairs_when_the_browser_lost_pleed():
+    wizard.write_progress({"completed": list(wizard.STEPS), "finished": True})
+    system = FakeSystem()
+    system.engines["mlx-whisper"] = EngineStatus(True, "", True)
+    system.paired = 1  # the daemon still holds the old pairing
+    system.default_browser_id = "zen"
+    system.installed_in = {"zen": False}  # but Zen's profile no longer has pleed
+    code, out, _, prompts = express(system, [])
+    assert code == 0, out
+    assert system.opened == ["zen"] and system.codes and system.paired == 2
+    flat = " ".join(out.split())
+    assert "pleed is not installed in Zen any more" in flat
+
+
+def test_express_rerun_with_pleed_still_in_the_browser_only_refreshes():
+    wizard.write_progress({"completed": list(wizard.STEPS), "finished": True})
+    system = FakeSystem()
+    system.engines["mlx-whisper"] = EngineStatus(True, "", True)
+    system.paired = 1
+    system.default_browser_id = "zen"
+    system.installed_in = {"zen": True}
+    code, out, _, _ = express(system, [])
+    assert code == 0, out
+    assert system.opened == [] and system.codes == [] and system.refreshes == 1
 
 
 def test_keep_mode_names_the_engines_default_model_and_survives_brackets_in_the_folder():
