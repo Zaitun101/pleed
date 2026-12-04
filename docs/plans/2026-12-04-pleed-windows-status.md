@@ -25,7 +25,8 @@ Machine: Windows 11 Pro 23H2 (10.0.22631), GeForce MX250 (driver 451.67, CUDA 11
 | Docs: install-windows (en/ru), README, troubleshooting | open |
 | Live: install, setup, doctor | install OK (after Python cap); `pleed setup --non-interactive` OK: model, service, extension copy; doctor all green except pairing |
 | Live: service survives sign-out / reboot | owner (agent may not reboot) |
-| Live: Chrome pairing, consent, calls via e2e bots | open |
+| Live: Chrome pairing | done: loaded unpacked, paired with `pleed pair`, doctor fully green |
+| Live: consent, calls via e2e bots | open |
 | Firefox family | skipped (not installed; owner's call) |
 
 ## Decisions
