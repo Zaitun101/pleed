@@ -18,6 +18,7 @@ An engine turns speech into text. pleed has already split the call into utteranc
 
 - **Apple silicon Mac:** `mlx-whisper`. This is what `auto` means on such a Mac.
 - **Any other computer:** `faster-whisper` (what `auto` means there). On a slow CPU pick `small` or `medium` instead of the default model.
+- **NVIDIA card on Windows:** `faster-whisper` can use it through CUDA, and setup recommends the card only when all three hold: the driver supports CUDA 12 or newer (`nvidia-smi` is on your `PATH` and reports `CUDA Version: 12` or higher), the card has at least 3500 MiB of video memory (a 4 GB card reports a little less), and Windows can load the cuBLAS library `cublas64_12.dll` and the cuDNN 9 library (`cudnn_ops64_9.dll` or `cudnn64_9.dll`). The Python packages do not bring those libraries on Windows: install them from NVIDIA and keep their folder on your `PATH`. If any is missing, setup picks the CPU model instead.
 - **Russian calls:** `gigaam` is an option next to Whisper; keep a Whisper engine after it in the chain for calls in other languages.
 - **Slow machine, or no room for a model:** a cloud engine. You need an account and an API key with the provider, and the provider bills you.
 
@@ -59,7 +60,7 @@ The settings page offers the same models (with "Other…" for a repo id or folde
 [GigaAM](https://github.com/salute-developers/GigaAM) is Sber's open speech recognition for Russian. It runs on your computer and is trained for Russian only. Know three things before you install it:
 
 - **Russian only.** GigaAM is used only when the spoken language is set to Russian (`general.language = "ru"`, "Spoken language" on the settings page). With `auto` or another language it is skipped for that call and the next engine of the chain takes over, so put a Whisper engine after it.
-- **A heavy install.** It is not an extra of pleed (its release on PyPI is outdated), it is installed from a pinned commit of its repository, and it pulls in PyTorch: several GB of downloads. It also needs `ffmpeg` on your `PATH` (`brew install ffmpeg`).
+- **A heavy install.** It is not an extra of pleed (its release on PyPI is outdated), it is installed from a pinned commit of its repository, and it pulls in PyTorch: several GB of downloads. It also needs `ffmpeg` on your `PATH` (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows).
 - **Unchecked weights.** On first use the `gigaam` package downloads its model (about 490 MB for `v4_rnnt`) from Sber's servers into `~/.cache/gigaam`. pleed cannot check those files against a known hash; you trust Sber's server and the connection to it.
 
 The install command depends on how you installed pleed: `pleed engines list` prints yours on the `gigaam` line. For the uv install from git it looks like this (with your extras in the brackets):

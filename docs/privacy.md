@@ -27,14 +27,14 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | What | Where | How long |
 |---|---|---|
 | Settings | `config.toml` in the config folder (below) | until you change them |
-| Pairings | `tokens.json`, `pairing.json` in the config folder: only SHA-256 hashes of tokens and codes, file mode 0600 | until `pleed uninstall`; settings-page keys expire after 1 hour |
+| Pairings | `tokens.json`, `pairing.json` in the config folder: only SHA-256 hashes of tokens and codes, files readable only by your user (mode 0600 on macOS, your profile's permissions on Windows) | until `pleed uninstall`; settings-page keys expire after 1 hour |
 | Recorded audio | `sessions/<id>/streams/` in the data folder, one file per participant track (WebM/Opus, 32 kbit/s) | deleted `recording.retention_days` (default 30) days after the call is processed, or right after with `keep_audio = false`. Audio of a call that is not finished processing is kept, a retry needs it. |
 | Call events | `sessions/<id>/events.jsonl` and `session.json` in the data folder: who was in the call and when they spoke, by platform ids and names, the title | not deleted automatically (small; needed to process the call again) |
 | Internal transcript | `sessions/<id>/transcript.json` in the data folder | not deleted automatically |
 | Your transcripts | the output folders you chose (default `~/pleed/transcripts`) | never deleted by pleed, not even by `pleed uninstall` |
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
 | Bundled extension | `extension/` in the data folder | replaced on each update |
-| Log | `daemon.log` in the data folder (macOS service) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
+| Log | `daemon.log` in the data folder (written by the background service on macOS and Windows) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
 | API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
 | Recordings waiting to be sent | the browser's extension storage (IndexedDB), up to 500 MB, when the pleed program is not running | sent and removed when it is back |
 
@@ -43,7 +43,7 @@ Folders, per OS:
 | OS | Config folder | Data folder |
 |---|---|---|
 | macOS | `~/Library/Application Support/pleed` | `~/Library/Application Support/pleed` |
-| Windows | `%LOCALAPPDATA%\pleed\pleed` | `%LOCALAPPDATA%\pleed\pleed` |
+| Windows | `%LOCALAPPDATA%\pleed\config` | `%LOCALAPPDATA%\pleed\data` |
 | any, with `PLEED_HOME` set | `$PLEED_HOME/config` | `$PLEED_HOME/data` |
 
 To delete one call completely, remove its folder `sessions/<id>/` from the data folder and its files from your output folders. `pleed uninstall` removes the service, pairings, settings, all sessions, the engine keys and the calendar addresses in one go; your transcripts stay. Models stay in their caches (`~/.cache/huggingface`, `~/.cache/gigaam`).

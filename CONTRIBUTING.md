@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. pleed is two programs: a browser extension (`extension/`, TypeScript, no runtime dependencies) and a local daemon (`daemon/`, Python 3.11+, a uv project). How they fit together: [docs/architecture.md](docs/architecture.md); the wire contract between them: [docs/protocol.md](docs/protocol.md).
+Thanks for helping. pleed is two programs: a browser extension (`extension/`, TypeScript, no runtime dependencies) and a local daemon (`daemon/`, Python 3.11 to 3.14, a uv project). How they fit together: [docs/architecture.md](docs/architecture.md); the wire contract between them: [docs/protocol.md](docs/protocol.md).
 
 ## Where to start
 
@@ -31,6 +31,12 @@ To run your checkout as the installed `pleed`, install the daemon editable:
 
 ```sh
 uv tool install --editable "pleed[mlx,openai] @ ./daemon"
+```
+
+That is the Apple-silicon form (on an Intel Mac use `faster` instead of `mlx`). On Windows, in PowerShell:
+
+```powershell
+uv tool install --python 3.12 --editable "pleed[faster,openai] @ ./daemon"
 ```
 
 **Every extension change rebuilds and commits the bundle.** The built extension is committed in `daemon/src/pleed/extension_dist/`, because `uv tool install … @ git+…` builds the daemon package without running Node. After changing anything under `extension/` (or `daemon/src/pleed/web/tokens.css`, which the extension copies), run
@@ -69,7 +75,7 @@ An output turns a finished transcript into one file. The writers live in `daemon
 
 ## Pull requests
 
-- Fork the repository, make your change on a branch, and open a pull request against `main`. `main` accepts changes only through pull requests whose CI checks pass (`daemon`, `extension`, `package`, `e2e-harness`); the pull request template has the checklist. Pull requests are squash-merged.
+- Fork the repository, make your change on a branch, and open a pull request against `main`. `main` accepts changes only through pull requests whose CI checks pass (`daemon`, `extension`, `package`, `e2e-harness`; the `daemon-windows` job also runs on every push but is not required); the pull request template has the checklist. Pull requests are squash-merged.
 - One change per pull request, with tests. Run the daemon and extension suites and the link check before you push; CI runs them on every push.
 - Docs change with the code: a new setting goes into [docs/settings.md](docs/settings.md), a new doctor check into [docs/troubleshooting.md](docs/troubleshooting.md), and both READMEs stay in step (`README.md` and `README.ru.md`).
 - The install command in the README is pinned by a test to `extension/src/shared/install.ts`; change both together.

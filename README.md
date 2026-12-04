@@ -17,7 +17,7 @@ pleed turns your browser calls into transcripts where every line is under the ri
 
 | Call platform | Chromium family (Chrome 116+, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser) | Firefox family (Firefox 128+, Zen, LibreWolf, Floorp) |
 |---|---|---|
-| Google Meet | Works: tested live in Chrome on 2026-12-04 ([an early-end bug found there is fixed](docs/troubleshooting.md#chrome-a-call-was-marked-as-ended-while-it-went-on-fixed), not yet re-tested live) | Works: tested live in Zen on 2026-12-04. With Meet in a language other than English or Russian, Zen's transcript can come up to 15 minutes late ([why](docs/troubleshooting.md#the-transcript-comes-15-minutes-after-a-call-in-zen)) |
+| Google Meet | Works: tested live in Chrome on 2026-12-04 ([an early-end bug found there is fixed](docs/troubleshooting.md#chrome-a-call-is-marked-as-ended-while-it-goes-on), not yet re-tested live) | Works: tested live in Zen on 2026-12-04. With Meet in a language other than English or Russian, Zen's transcript can come up to 15 minutes late ([why](docs/troubleshooting.md#the-transcript-comes-15-minutes-after-a-call-in-zen)) |
 | Yandex Telemost | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. 16 of 16 guest phrases under the right speaker; leaving and rejoining, or reloading the page, gives one transcript ([limits](#platform-limits)) |
 | Discord (web) | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. A track per person, speakers attributed right; leaving and rejoining gives one transcript ([limits](#platform-limits); needs Firefox 142+) |
 | Zoom (web client) | Works: tested live in Chrome on 2026-12-04, in the mixed-recording mode (one recording cut by Zoom's active-speaker signal: approximate, [limits](#platform-limits)). Every guest phrase went to one consistent speaker; the ends of turns after a pause went to `Unattributed`, a timing bug fixed since and not yet re-tested live | Records: tested live in Zen on 2026-12-04, in the same mixed-recording mode, with the speaker attributed; not graded ([limits](#platform-limits)) |
@@ -25,13 +25,13 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Operating system | Status |
 |---|---|
 | macOS (Apple silicon or Intel) | Supported. Apple silicon uses `mlx-whisper` on the GPU, Intel uses `faster-whisper`. The background service starts at login. |
-| Windows 11 (10 not tested) | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (every guest phrase under the right speaker). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
+| Windows 11 (10 not tested) | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (all 20 guest phrases it transcribed under the right speaker; the `small` model on the CPU missed 4 of 24). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
 
 ### Platform limits
 
-«Works: tested live» means a real call in that browser on macOS gave a transcript with the right speakers. «Built; not yet tested live» means the adapter is in the extension and passes its automated tests on synthetic calls, but no live call has been run in that browser family yet. Google Meet has passed live in both families; Telemost and Discord so far only in the Firefox family (Zen), and Zoom has been tested live in both, only in its mixed-recording mode ([the rule](docs/adding-a-platform.md#testing-expectations), [the checklists](docs/testing.md#live-acceptance-telemost-discord-and-zoom)).
+«Works: tested live» means a real call in that browser on the OS named in the cell gave a transcript with the right speakers. «Built; not yet tested live» means the adapter is in the extension and passes its automated tests on synthetic calls, but no live call has been run in that browser family yet. Google Meet has passed live in both families; Telemost and Discord so far only in the Firefox family (Zen), and Zoom has been tested live in both, only in its mixed-recording mode ([the rule](docs/adding-a-platform.md#testing-expectations), [the checklists](docs/testing.md#live-acceptance-telemost-discord-and-zoom)).
 
 - **Telemost** (`telemost.yandex.ru`, `telemost.360.yandex.ru`): Telemost sends the extension one mixed recording of everyone else, so pleed cuts it up by Telemost's own "who is speaking" signal. When two people talk at once the line is one segment named `Anna + Boris`. With more than 12 people, or during a screen share in a narrow window (Telemost then has no speaking slot for some participants), their speech is `Unattributed`. Your own microphone is a separate track, as everywhere.
 - **Discord** (`discord.com`, `ptb`, `canary`, in the browser; not the desktop app): one track per person, as on Meet. Needs Firefox 142 or newer in the Firefox family (Discord's own requirement for its encrypted voice). A user you have muted locally is not recorded, because Discord stops sending their audio. A user with a default avatar may stay `Speaker N`, because the name is found through the avatar. Audio of someone's Go Live stream is not recorded.
@@ -55,7 +55,7 @@ You need [uv](https://docs.astral.sh/uv/) (`brew install uv`, or `curl -LsSf htt
 uv tool install "pleed[mlx,openai] @ git+https://github.com/Zaitun101/pleed#subdirectory=daemon"
 ```
 
-On an Intel Mac, use `pleed[faster,openai]` instead of `pleed[mlx,openai]`. The built browser extension comes with it; Node.js is not needed. While the repository is private, git needs access to it (a logged-in `gh`, an SSH key or a token).
+On an Intel Mac, use `pleed[faster,openai]` instead of `pleed[mlx,openai]`. The built browser extension comes with it; Node.js is not needed.
 
 **2. Run the setup.**
 
@@ -168,7 +168,7 @@ On Apple silicon, the default `mlx-whisper` (fast, local). On other machines, `f
 Press **Stop recording** in the popup. Add the meeting title or code to "Never record" (`recording.exclude`) to keep it out for good.
 
 **Is it in the Chrome Web Store or on addons.mozilla.org?**
-Not yet. Chromium browsers load the extension unpacked from the folder `pleed setup` prepares. Firefox keeps an unsigned extension only until a restart (Zen, LibreWolf, Floorp, Developer Edition and Nightly can keep it for good); a signed Firefox build comes with the first release.
+Not yet. Chromium browsers load the extension unpacked from the folder `pleed setup` prepares. Firefox keeps an unsigned extension only until a restart (Zen, LibreWolf, Floorp, Developer Edition and Nightly can keep it for good); a signed Firefox build is planned for the first release.
 
 ## Documentation
 

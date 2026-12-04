@@ -7,7 +7,7 @@
 | Система | `config.toml` |
 |---|---|
 | macOS | `~/Library/Application Support/pleed/config.toml` |
-| Windows | `%LOCALAPPDATA%\pleed\pleed\config.toml` |
+| Windows | `%LOCALAPPDATA%\pleed\config\config.toml` |
 
 Если задана переменная окружения `PLEED_HOME`, всё переезжает в эту папку: настройки в `$PLEED_HOME/config/`, записи в `$PLEED_HOME/data/`, папка расшифровок по умолчанию в `$PLEED_HOME/transcripts/`. Удобно для второй, отдельной установки или чтобы что-то попробовать.
 
@@ -108,7 +108,7 @@ exclude = ["1:1 с HR", "abc-defg-hij"]
 
 ## platforms
 
-По одной таблице на платформу: `meet`, `telemost`, `discord`, `zoom`. Адаптеры есть у всех четырёх платформ (Телемост, Discord и Zoom сделаны и ждут живой приёмки; см. [README](../README.ru.md#ограничения-платформ)).
+По одной таблице на платформу: `meet`, `telemost`, `discord`, `zoom`. Адаптеры есть у всех четырёх платформ, и каждый проверен вживую хотя бы в одном браузере (что где работает, см. в [README](../README.ru.md#ограничения-платформ)).
 
 | Ключ | По умолчанию | Допустимо | Что делает | Страница настроек |
 |---|---|---|---|---|
@@ -249,7 +249,13 @@ Authorization = "keychain:webhook-token"
 "$(uv tool dir)/pleed/bin/python" -c "import keyring, getpass; keyring.set_password('pleed', 'webhook-token', getpass.getpass('Header value: '))"
 ```
 
-Команда спросит значение (например `Bearer <токен>`), не показывая его, и оно не попадёт в историю оболочки. Или используйте приложение «Связка ключей» в macOS (пароль со службой `pleed` и учётной записью `webhook-token`). Само значение никогда не пишется в журнал и не показывается; обычные значения заголовков страница настроек показывает скрытыми.
+Команда спросит значение (например `Bearer <токен>`), не показывая его, и оно не попадёт в историю оболочки. В Windows, в PowerShell, интерпретатор лежит в другом месте:
+
+```powershell
+& "$(uv tool dir)\pleed\Scripts\python.exe" -c "import keyring, getpass; keyring.set_password('pleed', 'webhook-token', getpass.getpass('Header value: '))"
+```
+
+Или используйте системное средство: в macOS приложение «Связка ключей» (пароль со службой `pleed` и учётной записью `webhook-token`); в Windows значение лежит в диспетчере учётных данных, куда его кладёт `keyring`. Само значение никогда не пишется в журнал и не показывается; обычные значения заголовков страница настроек показывает скрытыми.
 
 ```sh
 pleed hooks test                    # обе на самом новом закончившемся созвоне

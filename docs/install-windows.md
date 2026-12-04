@@ -29,7 +29,7 @@ uv tool install --python 3.12 "pleed[faster,openai] @ git+https://github.com/Zai
 
 `faster` is the local engine (faster-whisper), `openai` adds the OpenAI cloud engine (it needs no extra packages; the other cloud engines are always included). `--python 3.12` pins a Python that every speech package supports; without it uv may pick a brand-new Python that some packages have no build for yet.
 
-The built browser extension comes with the package, so Node.js is not needed. While the repository is private, git needs access to it: a logged-in `gh`, an SSH key, or Git Credential Manager (it comes with Git for Windows and asks you to sign in once).
+The built browser extension comes with the package, so Node.js is not needed.
 
 If PowerShell then says `pleed: The term 'pleed' is not recognized`, run `uv tool update-shell` and open a new PowerShell window (it adds uv's tool folder, `%USERPROFILE%\.local\bin`, to your `PATH`).
 
@@ -72,13 +72,13 @@ Run `pleed setup` again whenever you like: it keeps your settings, keys and reco
 
 The full wizard, for when you would rather choose in the terminal: ten steps that ask about each choice; Enter takes what it recommends. A cloud engine's API key is asked with hidden input and stored in the Windows Credential Manager, and a test request is sent only after you agree.
 
-For scripts, `pleed setup --non-interactive` asks nothing and uses the flags you give, else the current settings, else the recommendation for the machine (it never sends a test request to a cloud engine). Useful flags: `--engine <name>`, `--model <size or repo>`, `--output-dir <folder>`, `--formats markdown,json`, `--no-service`, `--no-extension`, `--yes`, `--calendar-url-stdin` (reads a calendar address from standard input, never as an argument). With the extension step it still waits up to 10 minutes for pairing; add `--no-extension` and run `pleed extension open` and `pleed pair` later if nobody is at the browser. See `pleed setup --help`.
+A plain `pleed setup` needs a terminal; run without one (from a script or another program) it changes nothing and points to `--non-interactive`. For scripts, `pleed setup --non-interactive` asks nothing and uses the flags you give, else the current settings, else the recommendation for the machine (it never sends a test request to a cloud engine). Useful flags: `--engine <name>`, `--model <size or repo>`, `--output-dir <folder>`, `--formats markdown,json`, `--no-service`, `--no-extension`, `--yes` (with `--custom`: download and install without asking), `--calendar-url-stdin` (reads a calendar address from standard input, never as an argument). With the extension step it still waits up to 10 minutes for pairing; add `--no-extension` and run `pleed extension open` and `pleed pair` later if nobody is at the browser. See `pleed setup --help`.
 
 Where pleed keeps its files: settings in `%LOCALAPPDATA%\pleed\config`, sessions, recordings, the extension and the service log (`daemon.log`) in `%LOCALAPPDATA%\pleed\data`, API keys in the Windows Credential Manager.
 
 ## 3. Load the extension in your browser
 
-The setup's step 9 does the copying and prints these steps with the real paths. To do it again later, or for another browser, run `pleed extension open` (add `--browser chrome`, `--browser edge` and so on; `pleed extension --help` lists the names). The extension lives in `%LOCALAPPDATA%\pleed\data\extension\` and keeps its path across updates.
+`pleed setup` does the copying and prints these steps with the real paths. To do it again later, or for another browser, run `pleed extension open` (add `--browser chrome`, `--browser edge` and so on; `pleed extension --help` lists the names). The extension lives in `%LOCALAPPDATA%\pleed\data\extension\` and keeps its path across updates.
 
 **Chrome and other Chromium browsers**
 

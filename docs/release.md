@@ -30,16 +30,12 @@ Load `dist/chrome` with "Load unpacked" in `chrome://extensions` (developer mode
 
 `node scripts/bundle.mjs` (in `extension/`) builds both targets into `daemon/src/pleed/extension_dist/`, which is committed: a `uv tool install … @ git+…` builds the daemon without Node, so the package must find the extension already built. Every extension change rebuilds and commits it in the same commit; `npm test` (`tests/bundle.test.ts`) fails when the committed copy differs byte for byte from a fresh build. Before tagging a release, run `node scripts/bundle.mjs` once more and check that `git status` shows no change.
 
-## Before making the repository public
+## Release checklist
 
-The repository is private. Its history was squashed to one clean root commit on 2026-12-04; later commits are normal. Before the visibility changes:
-
-1. Check that every commit since the clean root uses the public author name and the GitHub noreply email; rewrite any that do not.
-2. Re-run the privacy grep over the whole history, not only the working tree, for personal names, handles, employers, email addresses, the branch prefix and home paths, for example `git log --all -p | grep -iE "<pattern>"`, and over every branch and tag that will remain. `docs/plans/` must be gone by then (the link checker skips it, and working notes there carry the branch prefix). Also grep the committed bundle `daemon/src/pleed/extension_dist/` (it should hold only the repository URL).
-3. Confirm that no `fixtures/private/` content, recording or private key (`*.pem`) is tracked or in any commit (`git log --all --stat -- '*fixtures/private*' '*.pem'` prints nothing).
+1. `node scripts/bundle.mjs` once more: `git status` must show no change in `daemon/src/pleed/extension_dist/` (see above).
+2. The git install command works as is (the extension bundle is committed). If it changes (a release wheel, a tag, PyPI), change it everywhere at once: it is pinned by `extension/tests/onboarding.test.ts` to `extension/src/shared/install.ts`, and appears in `README.md`, `README.ru.md`, `docs/install-macos.md`, `docs/install-macos.ru.md`, `docs/install-windows.md` and `docs/install-windows.ru.md`.
+3. Grep the working tree and the committed bundle (`daemon/src/pleed/extension_dist/`, which should hold only the repository URL) for personal names, handles, employers, email addresses and home paths. Confirm that no `fixtures/private/` content, recording or private key (`*.pem`) is tracked (`git ls-files | grep -E 'fixtures/private|\.pem$'` prints nothing).
 4. The bundled engine test sample `daemon/src/pleed/assets/sample.wav` and the test clip `daemon/tests/fixtures/audio/speech_ru.wav` are macOS `say` output. Confirm that the licence of the macOS voices allows redistributing that audio, or replace both with a CC0 clip.
-5. The links in the settings page's About section, the extension's onboarding page and the README point at the GitHub repository; they work for other people only once it is public. Open each after the switch.
-6. The git install command works as is (the extension bundle is committed). If the install command changes (a release wheel, a tag, PyPI), change it everywhere at once: it is pinned by `extension/tests/onboarding.test.ts` to `extension/src/shared/install.ts`, and appears in `README.md`, `README.ru.md`, `docs/install-macos.md` and `docs/install-macos.ru.md`.
-7. PyPI: GigaAM is not an extra of pleed (its upstream is git-only, installed by a separate command). If pleed is published to PyPI, check that no direct-URL dependency remains in `daemon/pyproject.toml` (PyPI refuses them).
-8. Run `python3 scripts/check_links.py --external` and fix what it reports.
-9. Only then change the repository's visibility, and publish the release assets.
+5. PyPI: GigaAM is not an extra of pleed (its upstream is git-only, installed by a separate command). If pleed is published to PyPI, check that no direct-URL dependency remains in `daemon/pyproject.toml` (PyPI refuses them).
+6. Run `python3 scripts/check_links.py --external` and fix what it reports.
+7. Tag the release and publish the release assets.

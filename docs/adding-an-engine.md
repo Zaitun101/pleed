@@ -15,7 +15,7 @@ class Engine(Protocol):
     def transcribe(self, audio: np.ndarray, language: str | None) -> str: ...
 ```
 
-`EngineInfo` fields: `name` (registry key and the name users put in `transcription.engines`), `kind` (`"local"` or `"cloud"`), `languages` (list of ISO 639-1 codes, or `"*"`), `platforms` (tags such as `darwin-arm64`, `linux-x86_64`, `windows-amd64`, or `"any"`; see `current_platform()`), `needs_key` (the keychain entry name holding its API key, or `None`).
+`EngineInfo` fields: `name` (registry key and the name users put in `transcription.engines`), `kind` (`"local"` or `"cloud"`), `languages` (list of ISO 639-1 codes, or `"*"`), `platforms` (tags such as `darwin-arm64`, `windows-amd64`, or `"any"`; see `current_platform()`), `needs_key` (the keychain entry name holding its API key, or `None`).
 
 The constructor takes one argument, the engine's options: `cls(options)`, where `options` is the `[transcription.options.<name>]` table of the user's config (a mapping, possibly empty).
 

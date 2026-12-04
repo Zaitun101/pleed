@@ -30,7 +30,7 @@ Intel:
 uv tool install "pleed[faster,openai] @ git+https://github.com/Zaitun101/pleed#subdirectory=daemon"
 ```
 
-The built browser extension comes with the package, so Node.js is not needed. You need git; while the repository is private, git also needs access to it: a logged-in `gh`, an SSH key, or a token.
+The built browser extension comes with the package, so Node.js is not needed. You need git.
 
 If the shell then says `command not found: pleed`, run `uv tool update-shell` and open a new terminal (it adds uv's tool folder to your `PATH`).
 
@@ -69,7 +69,7 @@ Run `pleed setup` again whenever you like: it keeps your settings, keys and reco
 
 ### `pleed setup --custom`
 
-The full wizard, for when you would rather choose in the terminal: ten steps (welcome, system check, engine and model, language and your name, folder, file names and formats, recording per platform, calendar, service, browser extension, summary) that ask about each choice; Enter takes what it recommends. A cloud engine's API key is asked with hidden input and stored in the keychain, and a test request is sent only after you agree. On a re-run it offers to keep and repair, go through every step, or continue an unfinished run.
+The full wizard, for when you would rather choose in the terminal: ten steps (welcome, system check, engine and model, language and your name, folder with file names and formats, recording per platform, calendar, service, browser extension, summary) that ask about each choice; Enter takes what it recommends. A cloud engine's API key is asked with hidden input and stored in the keychain, and a test request is sent only after you agree. On a re-run it offers to keep and repair, go through every step, or continue an unfinished run.
 
 A plain `pleed setup` needs a terminal; run without one (from a script or another program) it changes nothing and points to `--non-interactive`. For scripts, `pleed setup --non-interactive` asks nothing and uses the flags you give, else the current settings, else the recommendation for the machine (it never sends a test request to a cloud engine). Useful flags: `--engine <name>`, `--model <size or repo>`, `--output-dir <folder>`, `--formats markdown,json`, `--no-service`, `--no-extension`, `--yes` (with `--custom`: download and install without asking), `--calendar-url-stdin` (reads a calendar address from standard input, never as an argument). See `pleed setup --help`.
 
@@ -90,7 +90,7 @@ These keep an unsigned extension for good. Open `about:addons`, press the gear, 
 
 **Firefox (release)**
 
-Firefox keeps only signed extensions installed, and the signed build comes with the first release. Until then: open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on…** and choose `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`. It is gone after a browser restart; repeat the step then.
+Firefox keeps only signed extensions installed, and a signed build is planned for the first release. Until then: open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on…** and choose `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`. It is gone after a browser restart; repeat the step then.
 
 When the extension is installed it opens its welcome page:
 

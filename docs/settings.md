@@ -7,7 +7,7 @@ All settings live in one TOML file, `config.toml`, created with the defaults bel
 | OS | `config.toml` |
 |---|---|
 | macOS | `~/Library/Application Support/pleed/config.toml` |
-| Windows | `%LOCALAPPDATA%\pleed\pleed\config.toml` |
+| Windows | `%LOCALAPPDATA%\pleed\config\config.toml` |
 
 With the environment variable `PLEED_HOME` set, everything moves under that folder instead: the config in `$PLEED_HOME/config/`, recordings in `$PLEED_HOME/data/`, the default transcript folder in `$PLEED_HOME/transcripts/`. Handy for a second, separate setup or for trying things out.
 
@@ -108,7 +108,7 @@ exclude = ["1:1 with HR", "abc-defg-hij"]
 
 ## platforms
 
-One table per call platform: `meet`, `telemost`, `discord`, `zoom`. All four platforms have an adapter (Telemost, Discord and Zoom are built and await their live acceptance run; see the [README](../README.md#platform-limits)).
+One table per call platform: `meet`, `telemost`, `discord`, `zoom`. All four platforms have an adapter, each tested live in at least one browser (see the [README](../README.md#platform-limits) for what works where).
 
 | Key | Default | Allowed | What it does | Settings page |
 |---|---|---|---|---|
@@ -249,7 +249,13 @@ Store the keychain value with the `keyring` package that comes with pleed, using
 "$(uv tool dir)/pleed/bin/python" -c "import keyring, getpass; keyring.set_password('pleed', 'webhook-token', getpass.getpass('Header value: '))"
 ```
 
-It asks for the value (for example `Bearer <token>`) without showing it and keeps it out of your shell history. Or use the macOS Keychain Access app (a password item with the service `pleed` and the account `webhook-token`). The resolved value is never logged or shown; the settings page shows plain header values masked.
+It asks for the value (for example `Bearer <token>`) without showing it and keeps it out of your shell history. On Windows, in PowerShell, the interpreter is in a different place:
+
+```powershell
+& "$(uv tool dir)\pleed\Scripts\python.exe" -c "import keyring, getpass; keyring.set_password('pleed', 'webhook-token', getpass.getpass('Header value: '))"
+```
+
+Or use the system's own tool: on macOS the Keychain Access app (a password item with the service `pleed` and the account `webhook-token`); on Windows the value lives in the Credential Manager, where `keyring` puts it. The resolved value is never logged or shown; the settings page shows plain header values masked.
 
 ```sh
 pleed hooks test                    # run both against the newest finished call

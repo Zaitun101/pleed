@@ -91,7 +91,7 @@ then run `pleed setup` to restart the service. The extension is built for 47811,
 
 **Cause.** Setup was run with `--no-extension` or the pairing step was skipped, or `pleed uninstall` removed the pairings.
 
-**Fix.** Run `pleed pair` and type the 6-digit code into the extension's toolbar popup (valid 10 minutes, once). The extension itself: `pleed extension open` ([install-macos.md](install-macos.md#3-load-the-extension-in-your-browser)).
+**Fix.** Run `pleed pair` and type the 6-digit code into the extension's toolbar popup (valid 10 minutes, once). The extension itself: `pleed extension open` ([macOS](install-macos.md#3-load-the-extension-in-your-browser), [Windows](install-windows.md#3-load-the-extension-in-your-browser)).
 
 ### extension_build
 
@@ -136,7 +136,7 @@ pleed is not running on this computer: see [daemon_reachable](#daemon_reachable)
 
 ### The popup says the daemon or the extension needs an update
 
-The two speak different protocol versions; the message says which side is older. Update pleed ([install-macos.md](install-macos.md#update)) and reload the extension.
+The two speak different protocol versions; the message says which side is older. Update pleed ([macOS](install-macos.md#update), [Windows](install-windows.md#update)) and reload the extension.
 
 ### `pleed extension open` says the extension files are missing
 
@@ -145,9 +145,13 @@ Every install carries the built extension, so this means something removed it.
 - *"This installed pleed is missing its extension files"*: the install is broken. Run the reinstall command the message prints (for a uv install, the same `uv tool install --force …` you installed with).
 - *"This pleed checkout has no built extension"*: you run pleed from a clone and its `daemon/src/pleed/extension_dist/` folder was deleted. Restore it with `git checkout -- daemon/src/pleed/extension_dist`, or rebuild it with the command the message prints (needs Node.js).
 
-### Chrome: a call was marked as ended while it went on (fixed)
+### Chrome: a call is marked as ended while it goes on
 
-In a live test in Chrome on 2026-12-04, when the host admitted guests into the Meet call, the extension sent an early "call ended" signal (`session_end` with reason `page_closed`) while the call went on. Meet changes its page without reloading it, and the extension took that for the page being closed. The transcript of that call was complete and correct. Fixed in the next build: the extension now ends a call for a closed tab only when the tab is closed or its page is really replaced. The fix has not been re-tested live yet. If a Chrome transcript is still missing the end of a call, update the extension (`pleed setup`, then reload it) and send the details of that call (`pleed sessions`) with the bug report.
+**Symptom.** In a Chrome call, `events.jsonl` has a `session_end` with reason `page_closed` before the call is over, typically right after the host admits guests into a Meet call. The transcript is not affected.
+
+**Cause.** Meet changes its page without reloading it, and an older extension build took that for the page being closed. Current builds end a call for a closed tab only when the tab is closed or its page is really replaced.
+
+**Fix.** Update the extension (`pleed setup`, then reload it in `chrome://extensions`) and reload the open call tabs. If a Chrome transcript is still missing the end of a call, send the details of that call (`pleed sessions`) with the bug report.
 
 ### The transcript comes 15 minutes after a call in Zen
 
@@ -155,7 +159,7 @@ Zen (and other Firefox-family browsers that keep the call's connection after you
 
 ### Firefox, Zen: the popup says "Allow pleed on call sites" (or the record button stays grey on a call page)
 
-Firefox treats an extension's site access as optional, and it does not grant the sites that an update adds. After pleed gained Telemost, Discord and Zoom, an extension installed earlier kept access to Google Meet only: the extension never ran on the new sites, so the **Record this call** button stayed grey and nothing said why. Now the extension notices: the popup shows a card **Allow pleed on call sites** naming the platforms (and the pleed app on this computer) that are not allowed, and the toolbar icon shows a `!`. Press **Allow** and confirm the browser's prompt, then reload the open call tabs: a page that was open before the grant has no extension code in it. Chromium browsers grant everything at install, so this normally does not appear there (it can, if you restricted the extension's site access in the browser's extension settings).
+Firefox treats an extension's site access as optional, and it does not grant the sites that an update adds. An extension installed before a platform was added keeps access only to the sites it had: it never runs on the new ones, so the **Record this call** button stays grey. When that happens the popup shows a card **Allow pleed on call sites** naming the platforms (and the pleed app on this computer) that are not allowed, and the toolbar icon shows a `!`. Press **Allow** and confirm the browser's prompt, then reload the open call tabs: a page that was open before the grant has no extension code in it. Chromium browsers grant everything at install, so this normally does not appear there (it can, if you restricted the extension's site access in the browser's extension settings).
 
 If the card does not go away after you pressed Allow, or you would rather do it by hand: open `about:addons`, pleed, **Permissions**, and switch on access to the sites.
 

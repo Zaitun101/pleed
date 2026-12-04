@@ -6,18 +6,18 @@ Two layers: automated tests that run on every push (no browser, no microphone, n
 
 | Suite | Where | Run | What it covers |
 |---|---|---|---|
-| Daemon | `daemon/tests/` | `cd daemon && uv run pytest` | protocol, store and queue, decode/timeline/VAD/echo/assemble pipeline, engines (fake engine; real models are marked `local` and skipped when absent), outputs, server and auth, CLI, macOS service manager, doctor. Also `uv run ruff check`. |
-| Extension | `extension/tests/` | `cd extension && npm test`, `npm run typecheck`, `npm run build` | page core and recorder, relay, background outbox and API client, popup, Meet adapter on synthetic fixtures. |
+| Daemon | `daemon/tests/` | `cd daemon && uv run pytest` | protocol, store and queue, decode/timeline/VAD/echo/assemble pipeline, engines (fake engine; real models are marked `local` and skipped when absent), outputs, server and auth, CLI, the macOS and Windows service managers and Windows helpers, doctor. Also `uv run ruff check`. |
+| Extension | `extension/tests/` | `cd extension && npm test`, `npm run typecheck`, `npm run build` | page core and recorder, relay, background outbox and API client, popup, consent banner, the committed bundle, and the Meet, Telemost, Discord and Zoom adapters on synthetic fixtures. |
 | Shared fixtures | `tests/fixtures/protocol/` | used by both of the above | one set of protocol messages that the daemon accepts and the extension produces. |
 | Acceptance grader | `tests/e2e/test_*.py` | `cd tests/e2e && uv sync && uv run pytest` | the script file, the cue list, the grader on synthetic transcripts (right speaker, wrong speaker, missing phrase, STT-noisy phrase, owner line to someone else, coverage), the CPU sampler's parser, and the guests' mute check on a fake page. No network, no macOS needed. |
 
-CI runs the Linux daemon job, the extension job and the e2e-harness job on every push and pull request. The macOS daemon job (`daemon-macos`) runs only when started by hand (Actions, ci, Run workflow). The Windows daemon job (`daemon-windows`, `windows-latest`) runs on every push and pull request too.
+CI has six jobs. Four run on every push and pull request and must pass before a pull request can merge ([CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests)): `daemon` (the daemon tests and lint on a Linux runner), `extension` (type-check, tests, build), `package` (builds the wheel and checks that it carries the extension, the model, the licence and the settings page) and `e2e-harness` (the acceptance grader's tests). `daemon-windows` (`windows-latest`) runs on every push and pull request too, but is not required. `daemon-macos` runs only when started by hand (Actions, ci, Run workflow).
 
 `tests/fixtures/private/` (gitignored) is the only place for real captured payloads. `tests/e2e/audio/` (gitignored) holds the generated guest wavs.
 
 ## Documentation links
 
-`python3 scripts/check_links.py` checks every relative link and `#anchor` in `README*.md`, `CONTRIBUTING.md` and `docs/` (planning documents in `docs/plans/` are skipped) and exits 1 on a broken one. `--external` also tries every `http(s)` link with a short timeout and only reports failures, so a flaky network never fails the run. Standard library only, no install needed.
+`python3 scripts/check_links.py` checks every relative link and `#anchor` in `README*.md`, `CONTRIBUTING.md` and `docs/` and exits 1 on a broken one. `--external` also tries every `http(s)` link with a short timeout and only reports failures, so a flaky network never fails the run. Standard library only, no install needed.
 
 ## Committed extension bundle
 
@@ -114,6 +114,12 @@ Extra check: the transcript must include minute 0 to 2 (the page buffers audio u
 
 Run each as a normal Step 3 call (Chrome, mode `always`) with the guests.
 
+On Windows the service is the Task Scheduler task `pleed`: `pleed status` shows `service: running` or `stopped`, and `schtasks /Query /TN pleed` lists the task. Where a step below uses `launchctl` or macOS paths (PowerShell):
+
+- Stop the daemon the way the service manager does, with the Python of the pleed install: `& "$(uv tool dir)\pleed\Scripts\python.exe" -c "from pleed.service.windows import request_stop; print(request_stop())"` prints `True` when the daemon heard it. Task Scheduler starts the daemon again by itself within 5 minutes; to keep it down longer (step d), run `schtasks /Change /TN pleed /DISABLE` first.
+- Start it again with `schtasks /Run /TN pleed` (after `schtasks /Change /TN pleed /ENABLE` if you disabled it).
+- The session folder `S` is `%LOCALAPPDATA%\pleed\data\sessions\<sid>`. The hard browser kill in step b is `taskkill /F /IM chrome.exe`.
+
 a. Daemon restart. At about minute 2:
 
 ```sh
@@ -171,7 +177,7 @@ Goal: the Meet tab's renderer process, with and without the extension, same kind
 
 ### Step 8: record the results
 
-Fill the table below, then commit with `test: macOS end-to-end acceptance report`.
+Fill the table below (date, browser, start mode, the numbers of the run) and commit it.
 
 ## Acceptance results
 
@@ -179,9 +185,10 @@ Targets: right speaker >= 99 % (of the guest phrases found), guest and owner rec
 
 | Date | Browser | Start mode | Guests right speaker % | Owner misattributed | Coverage | Resilience (a restart / b kill / c tab close / d cold backlog / e sleep / f pre-consent) | CPU delta | Notes |
 |---|---|---|---|---|---|---|---|---|
-| 2026-12-04 (live test 15b, run 1) | Chrome 158, host | ask | not graded | not graded | not graded | not run | not run | FAILED: every remote lane was digital silence and no `activity` events were emitted. Root cause: Meet in Chrome takes the receivers' encoded audio (`createEncodedStreams`) and decodes it in its own worker, so the receiver track is silent. Fixed in Task 0a (encoded-frame tap). Re-run: run 3. |
-| 2026-12-04 (live test 15b, run 2) | Zen | ask | 24/24 phrases right, 24/24 found (100 %) | 0 (owner 10/10 heard) | 1.0 | not run | not run | PASS. The owner left the call but no `session_end` came (the likely cause is that Zen sends no `pagehide` and keeps the peer connection; not confirmed. Closing the tab did not send it either); the session was closed by hand, which is the manual `session_end` workaround used (`POST /v1/sessions/<id>/events` with a JSON array holding one `session_end`, reason `page_closed`, which is what the recorded log shows). Fixed in Task 0b (adapter ends on the post-call screen, or after every lane is `muted` and the mic is gone for 15 s; the background closes the session when the tab closes). Fireflies comparison: pending. |
-| 2026-12-04 12:14 (live test 15b, run 3) | Chrome 158, host, with the encoded-frame tap | always | 24/24 phrases right, 24/24 found (100 %) | 0 (owner 10/10 heard) | 1.0 | not run | not run | PASS. Known issue: when the host admitted the guests, Chrome sent a spurious early `session_end` (reason `page_closed`) during the call. The transcript was not affected. Fixed afterwards (the background no longer forgets a tab on Meet's same-document navigations); not yet re-tested live. |
+| 2026-12-04 (Meet, run 1) | Chrome 158, host | ask | not graded | not graded | not graded | not run | not run | FAILED: every remote lane was digital silence and no `activity` events were emitted. Root cause: Meet in Chrome takes the receivers' encoded audio (`createEncodedStreams`) and decodes it in its own worker, so the receiver track is silent. Fixed afterwards: the extension now reads the encoded audio frames itself (the encoded-frame tap). Re-run: run 3. |
+| 2026-12-04 (Meet, run 2) | Zen | ask | 24/24 phrases right, 24/24 found (100 %) | 0 (owner 10/10 heard) | 1.0 | not run | not run | PASS. The owner left the call but no `session_end` came (the likely cause is that Zen sends no `pagehide` and keeps the peer connection; not confirmed. Closing the tab did not send it either); the session was closed by hand, which is the manual `session_end` workaround used (`POST /v1/sessions/<id>/events` with a JSON array holding one `session_end`, reason `page_closed`, which is what the recorded log shows). Fixed afterwards (the adapter ends on the post-call screen, or after every lane is `muted` and the mic is gone for 15 s; the background closes the session when the tab closes). |
+| 2026-12-04 12:14 (Meet, run 3) | Chrome 158, host, with the encoded-frame tap | always | 24/24 phrases right, 24/24 found (100 %) | 0 (owner 10/10 heard) | 1.0 | not run | not run | PASS. Known issue: when the host admitted the guests, Chrome sent a spurious early `session_end` (reason `page_closed`) during the call. The transcript was not affected. Fixed afterwards (the background no longer forgets a tab on Meet's same-document navigations); not yet re-tested live. |
+| 2026-12-04 (Windows 11 laptop, 8 GB; Meet with the scripted guests) | Chrome, host | not recorded | 20/20 phrases right, 20 of 24 found (100 % of the found) | 0 (the owner's own phrases were not part of the run) | not recorded | not run | not run | The full gate was not run. Guest recall was 20/24: the 4 missing phrases were not transcribed by the `small` model, which setup picked for this laptop (CPU). The owner's phrases were not part of the run (the host's microphone was off), so owner recall and the owner's attribution were not measured. |
 
 Known issues from these runs:
 
@@ -207,7 +214,7 @@ Host in Chrome (the owner creates the Telemost call and copies its `/j/<digits>`
 | T2 | Calibrate `TELEMOST_MIX` | First or last words of a turn under the wrong speaker or `Unattributed`: for a few phrases take the time of the `activity` event that names the guest (`jq -c 'select(.type=="activity")' "$S/events.jsonl"`) minus the phrase's real start (time of `GO` plus the phrase start in `script_ru.txt`) | Onset about 350 ms late, off-hangover about 1.5 s (the code declares 350 and 1200: keep the 300 ms margin on the off side). Put the measured values into `TELEMOST_MIX` in `extension/src/page/adapters/telemost/goloom.ts`; a re-run puts the first and last words of every turn under the right speaker. |
 | T3 | Overlap | A second device joins under its own name and talks over a guest once | One segment named `Анна + <device name>`, both people listed in `participants`, not split by voice. |
 | T4 | The host's own voice | The owner talks while the guests are silent; listen to `$S/streams/mix.webm` and check the `activity` sources against the owner's participant id | The remote mix does not contain the owner's voice, and no `activity` event lists the owner's id (the owner is the `mic` stream only). If it does, say so: self-voice would be double-recorded. |
-| T5 | E1: screen share audio | A second device shares a tab with audio (music) while someone talks (`per-speaker-research.md`, E1): does `audio_AB` carry it? Look for the raw event `telemost.extra_audio` and watch `inbound-rtp` per mid in `chrome://webrtc-internals` | `audio_AB` carries packets only while audio is shared and never a voice (the recon's hypothesis). The adapter ignores it either way (`EXTRA_AUDIO_MID`); if `audio_AB` ever carries a voice, report it: the design changes. |
+| T5 | Screen share audio | A second device shares a tab with audio (music) while someone talks: does `audio_AB` carry it? Look for the raw event `telemost.extra_audio` and watch `inbound-rtp` per mid in `chrome://webrtc-internals` | `audio_AB` carries packets only while audio is shared and never a voice (the recon's hypothesis). The adapter ignores it either way (`EXTRA_AUDIO_MID`); if `audio_AB` ever carries a voice, report it: the design changes. |
 | T6 | Other domain | Open the same call at `telemost.yandex.com/j/<digits>` and look at the frame tree | Add `telemost.yandex.com` to `host_permissions`, both Telemost content-script `matches` and `TELEMOST_HOSTS` only if the call runs in the same `/private-join/<digits>` frame there; otherwise leave it out and note that. |
 | T7 | `session_end` from the iframe | End the call by the leave button, then in another run close the tab mid-call | Leave: last event of `events.jsonl` is `session_end` with reason `left`. Tab closed: `page_closed` from the iframe's `pagehide` (or, if Zen sends none, from the background when the tab closes) within a minute, not after the 15-minute idle close. Note Chrome and Zen separately. |
 | T8 | goloom shapes | DevTools, Network, the call iframe's WebSocket frames: `hello.participantId` is a string, `hello.participantMeta.name` is the display name, `leaveRoom` goes out on leaving | The directory has an `is_self: true` entry carrying the owner's name, and a leave ends the session `left`. Other key names: fix `selfOf` / `isLeave` and their fixtures. |

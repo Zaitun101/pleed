@@ -13,7 +13,7 @@ Events (JSON, field `type`):
 - `activity {t, changes: [{stream, sources: string[]}]}`: the set of platform source ids audible on each stream right now (Meet: CSRCs as decimal strings). Emitted only on change.
 - `directory {t, entries: [{participant, name?, is_self?, sources?: string[]}]}`: upsert. Unknown fields are kept.
 - `title {t, title, meeting_code?}`: `meeting_code` is optional and additive: the adapter sends it once when a call that began without a code (Meet's `/new` page) gets one. The daemon stores it only while the session's meeting code is empty; a daemon that predates it keeps it as an unknown field and ignores it.
-- `raw {t, kind, data}`: platform payloads kept for diagnostics and reprocessing. Unused by the step-1 pipeline.
+- `raw {t, kind, data}`: platform payloads kept for diagnostics and reprocessing. The daemon ignores them except `lost_audio`.
   One `kind` is read by the daemon: `lost_audio` (sent by the extension when it had to drop audio of the session, e.g. its buffer was full; `data: {reason, stream, first_seq}`). It marks the session `lost_audio`, and its transcript `incomplete`. Example: `tests/fixtures/protocol/lost_audio_marker.json`.
 - `consent {t, mode, decision: "yes"|"no"|"timeout", buffered_from}`
 - `session_end {t, reason: "left"|"page_closed"|"no_media"|"user_stop"}`
@@ -27,8 +27,11 @@ HTTP (all except `/v1/health` and `/v1/pair` need `Authorization: Bearer <token>
 - `POST /v1/sessions/{sid}/events` body: JSON array of events
 - `PUT` chunk (above)
 - `GET /v1/sessions?limit=20`, `POST /v1/sessions/{sid}/retry`
+- `POST /v1/sessions/{sid}/reveal`: body `{path?}`, shows one of the session's output files in the file manager (default: the first). Only a path listed in the session's `outputs` is accepted (`403 not_an_output`).
 - `POST /v1/ui-token → {token, expires_in}`: a settings-page token valid for 1 hour (`expires_in` seconds). Only an extension token (from `/v1/pair`) may ask; a page token gets `403 extension_token_required`. The popup opens `/ui/#token=<that token>`, so the extension's permanent token never appears in a URL. Added within v1 (a new endpoint; nothing existing changed).
 - `GET /v1/status`, `GET /v1/engines`, `GET|PUT /v1/settings`
+- `POST /v1/engines/{name}/test`: runs the bundled speech sample through one engine (`auto` for the one `auto` picks) and returns `{engine, kind, ok, text?, seconds?, audio_seconds?, error_code?, error?, fix?}`. A cloud engine needs the body `{"confirm": "<engine>"}` (`409 confirm_required` otherwise), because the test sends audio to its provider. One test at a time (`409 busy`).
+- `GET /v1/doctor[?lang=en|ru] → [{id, ok, warn, message, fix}]`: the `pleed doctor` checks, worded by the daemon.
 - Calendars (settings page; added within v1, new endpoints only): `GET /v1/calendars → [{id, label, self_emails, enabled, url_hint, last_sync: {at, ok, error, error_code, fix, event_count} | null}]`; `POST /v1/calendars {url, label?, self_emails?, id?} → 201` (the calendar as listed; the https address is checked with one fetch, `400 bad_feed` with `detail` when it is not an iCalendar feed; `id` of an existing calendar replaces its address); `DELETE /v1/calendars/{id} → {ok}`; `POST /v1/calendars/{id}/test → {ok, error, error_code, fix, at, event_count, next: [{title, start, end, has_call_link}]}` (syncs now). `error_code` is stable for translation (`bad_address`, `link_rejected`, `web_page`, `not_ical`, `unreadable`, `redirects`, `http_error`, `timeout`, `too_large`, `network`, `not_modified`, `no_secret`, `unexpected`); `fix` is the English repair hint (null when the sync worked). The secret address is never returned: `url_hint` is `https://host/…`. `PUT /v1/settings` may edit only a calendar's `label`, `self_emails` and `enabled`: another key (such as `url`) is `400 calendar_field_read_only`, adding or dropping calendars `400 calendars_managed`.
 - `GET /ui/` (static settings page; it reads its token from the URL fragment)
 
