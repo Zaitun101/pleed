@@ -84,7 +84,9 @@ def task(fake: FakeOS) -> ET.Element:
     return ET.fromstring(fake.xml.split("?>", 1)[1])
 
 
-def test_task_runs_the_daemon_at_logon_windowless_and_comes_back(stops, tmp_path):
+def test_task_runs_the_daemon_at_logon_windowless_and_comes_back(stops, tmp_path, monkeypatch):
+    monkeypatch.setenv("USERDOMAIN", "PC")  # Windows always sets both; CI on macOS and Linux does not
+    monkeypatch.setenv("USERNAME", "sam")
     fake = FakeOS()
     exe_dir = tmp_path / "venv" / "Scripts"
     exe_dir.mkdir(parents=True)

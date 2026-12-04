@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -393,7 +394,9 @@ def test_current_plan_under_launchds_path(monkeypatch, tmp_path):
 def test_uv_tool_dir_without_uv_on_windows_is_in_roaming_appdata(monkeypatch, tmp_path):
     r"""uv keeps its tools in %APPDATA%\uv\tools on Windows (``uv tool dir``), not under platformdirs'
     local folder."""
-    monkeypatch.setattr(install_method.os, "name", "nt")
+    # Only install_method sees Windows: patching the real os.name would make pathlib build WindowsPath,
+    # which cannot be created on macOS or Linux.
+    monkeypatch.setattr(install_method, "os", SimpleNamespace(name="nt", environ=os.environ))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.delenv("UV_TOOL_DIR", raising=False)
     install_method._uv_tool_dir.cache_clear()
