@@ -786,7 +786,7 @@ def test_the_bot_wall_patterns_match_the_extension_constant():
     source = (guests.HERE.parents[1] / "extension/src/page/adapters/zoom/dom.ts").resolve()
     if not source.is_file():
         pytest.skip("Task 13's dom.ts is not in this checkout")
-    text = source.read_text()
+    text = source.read_text(encoding="utf-8")
     assert "BOT_WALL_TEXTS" in text
     for pattern in zoom.BOT_WALL_TEXTS:
         assert f"/{pattern.pattern}/i" in text
