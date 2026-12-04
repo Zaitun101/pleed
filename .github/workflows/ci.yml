@@ -21,6 +21,21 @@ jobs:
       - name: Test
         run: uv run pytest
 
+  daemon-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check
+      - name: Test
+        run: uv run pytest
+
   # macOS runners are scarce and slow: this job runs only when started by hand (Actions > ci > Run workflow).
   daemon-macos:
     if: github.event_name == 'workflow_dispatch'
