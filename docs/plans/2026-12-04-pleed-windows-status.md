@@ -19,19 +19,21 @@ Machine: Windows 11 Pro 23H2 (10.0.22631), GeForce MX250 (driver 451.67, CUDA 11
 | wizard_system (`pwd`, `getuid`) | done: display name via GetUserNameExW |
 | browsers / extension_install / reveal | done: default browser from registry, file-dialog hint per OS |
 | Engines: faster-whisper, CUDA | done: CUDA only with driver CUDA>=12, VRAM>=4 GB, cuBLAS+cuDNN; CPU int8 fallback |
-| keyring on Credential Manager | open |
+| keyring on Credential Manager | done: WinVaultKeyring set/get/delete works |
 | Processes | done: Job Objects, no console windows, stop event instead of SIGTERM |
 | CI `windows-latest` job | added |
-| Docs: install-windows (en/ru), README, troubleshooting | open |
+| Docs: install-windows (en/ru), README, troubleshooting, architecture, testing | done (express setup from main merged in) |
 | Live: install, setup, doctor | install OK (after Python cap); `pleed setup --non-interactive` OK: model, service, extension copy; doctor all green except pairing |
 | Live: service survives sign-out / reboot | owner (agent may not reboot) |
 | Live: Chrome pairing | done: loaded unpacked, paired with `pleed pair`, doctor fully green |
-| Live: consent, calls via e2e bots | open |
+| Live: consent banner | done: Ask mode banner shown on Meet, "Yes" started recording (old banner; the new top-centre banner from main is installed but Chrome has not reloaded it yet) |
+| Live: Meet with e2e guests | done 2026-12-04: guests right speaker 20/20 = 100 %, coverage 1.0, owner misattributed 0, not incomplete. Guest recall 20/24 (4 phrases missed by `small` on CPU, the model setup picks for this 8 GB laptop). Owner phrases not read (host mic off), so the full gate was not run. Guest names were typed by hand as 1/2; graded after mapping ids to names by content |
+| Live: upgrade while the service runs | done: `uv tool upgrade pleed` + `pleed setup --non-interactive` with the daemon running: no file locks, doctor green |
+| Live: Telemost, Zoom, Discord | open (not run on Windows) |
+| Live: kill daemon mid-call, close browser mid-call | open |
 | Firefox family | skipped (not installed; owner's call) |
 
 ## Decisions
-
-## Open questions / for the owner
 - Service = per-user Task Scheduler logon task from XML: works without admin (tested). `RestartOnFailure` does not restart a process that exits with an error (tested), so the trigger repeats every 5 min with `IgnoreNew`.
 - Graceful stop on Windows: named event `Local\pleed-stop-<hash of config dir>`; the manager sets it, waits 30 s, then `schtasks /End`.
 - Children in Job Objects: a venv `python.exe` is a launcher; killing it alone left the real interpreter running.
@@ -39,3 +41,9 @@ Machine: Windows 11 Pro 23H2 (10.0.22631), GeForce MX250 (driver 451.67, CUDA 11
 - `requires-python <3.15`: without a Python uv picked 3.15, onnxruntime has no wheels for it. Docs will use `--python 3.12`.
 - `.gitattributes` `* text=auto eol=lf`: autocrlf broke the bundle byte-for-byte check.
 - Bugs fixed: os.replace access denied while a reader has the file open; pipeline JSON in the ANSI code page; `uv tool dir` decoding; Windows model path taken for a size name; CLI crash on ✓ when output is piped.
+- e2e harness on Windows: Meet now shows "Continue as guest" before the name box (guests.py clicks it); guests log in UTF-8; Playwright's Chromium cannot start from a packaged app's redirected AppData (`spawn UNKNOWN`), so `PLAYWRIGHT_BROWSERS_PATH` points to a plain folder.
+
+## For the owner
+- Sign out and in, and reboot: `pleed doctor` should be green without doing anything (task `pleed` in Task Scheduler).
+- Reload the pleed extension in Chrome (the merged build has the new consent banner).
+- Not run on Windows yet: Telemost, Zoom, Discord calls; killing the daemon or closing the browser mid-call.

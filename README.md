@@ -25,7 +25,7 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Operating system | Status |
 |---|---|
 | macOS (Apple silicon or Intel) | Supported. Apple silicon uses `mlx-whisper` on the GPU, Intel uses `faster-whisper`. The background service starts at login. |
-| Windows | In progress ([details](docs/install-windows.md)) |
+| Windows 10 / 11 | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (every guest phrase under the right speaker). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
 | Linux | Not yet ([details](docs/install-linux.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
@@ -70,7 +70,7 @@ It asks nothing. It checks the machine, picks the speech engine and model recomm
 
 ### Windows and Linux
 
-Windows support is in progress; Linux is not supported yet. See [docs/install-windows.md](docs/install-windows.md) and [docs/install-linux.md](docs/install-linux.md) for what works already.
+Windows: follow [docs/install-windows.md](docs/install-windows.md) (the same steps in PowerShell, with `uv tool install --python 3.12`). Linux is not supported yet: [docs/install-linux.md](docs/install-linux.md).
 
 ## What you get
 

@@ -25,7 +25,7 @@ pleed превращает созвоны в браузере в расшифр�
 | Система | Статус |
 |---|---|
 | macOS (Apple silicon или Intel) | Поддерживается. На Apple silicon работает `mlx-whisper` на видеокарте, на Intel `faster-whisper`. Фоновая служба запускается при входе в систему. |
-| Windows | В работе ([подробнее](docs/install-windows.ru.md)) |
+| Windows 10 / 11 | Работает: Meet проверен вживую в Chrome на Windows 11 4 декабря 2026 (все фразы гостей у правильного говорящего). `faster-whisper` на процессоре (CUDA, где позволяют видеокарта и библиотеки). Фоновая служба — задача Планировщика заданий, запускается при входе в систему. В Windows ещё не проверены: Телемост, Discord, Zoom, браузеры на Firefox, служба после перезагрузки ([установка](docs/install-windows.ru.md)) |
 | Linux | Пока нет ([подробнее](docs/install-linux.ru.md)) |
 
 Safari не поддерживается. Остальные браузеры обоих семейств используют те же сборки, но не проверялись.
@@ -78,7 +78,7 @@ pleed setup
 
 ### Windows и Linux
 
-Поддержка Windows в работе; Linux пока не поддерживается. Что уже работает: [docs/install-windows.ru.md](docs/install-windows.ru.md) и [docs/install-linux.ru.md](docs/install-linux.ru.md).
+Windows: см. [docs/install-windows.ru.md](docs/install-windows.ru.md) (те же шаги в PowerShell, с `uv tool install --python 3.12`). Linux пока не поддерживается: [docs/install-linux.ru.md](docs/install-linux.ru.md).
 
 ## Что получается
 
