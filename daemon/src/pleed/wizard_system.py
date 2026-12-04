@@ -144,6 +144,29 @@ def _has_nvidia() -> bool:
     return cuda_usable()
 
 
+def _windows_display_name() -> str:
+    """The account's display name (``NameDisplay``: «Ольга Петрова»), empty when Windows has none:
+    a local account without a full name, or a Microsoft account whose name is not cached."""
+    try:
+        from ctypes import wintypes
+
+        secur32 = ctypes.WinDLL("secur32")  # type: ignore[attr-defined]
+        get = secur32.GetUserNameExW
+        get.argtypes = [ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG)]
+        get.restype = wintypes.BOOLEAN
+        name_display = 3
+        size = wintypes.ULONG(0)
+        get(name_display, None, ctypes.byref(size))
+        if not size.value:
+            return ""
+        buffer = ctypes.create_unicode_buffer(size.value + 1)
+        if not get(name_display, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value.strip()
+    except (AttributeError, OSError):
+        return ""
+
+
 def _free_disk() -> int:
     probe = paths.data_dir()
     while not probe.exists() and probe != probe.parent:
@@ -256,8 +279,15 @@ class RealSystem:
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",  # uv writes UTF-8
             errors="replace",
-            start_new_session=True,  # `uv tool install --force` cut midway leaves no pleed behind
+            # its own session (process group on Windows): `uv tool install --force` cut midway by the
+            # terminal's Ctrl-C would leave no pleed behind
+            **(
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if sys.platform == "win32"
+                else {"start_new_session": True}
+            ),
         )
         presses = 0
         try:
@@ -312,11 +342,13 @@ class RealSystem:
         secrets.set(name, value)
 
     def user_full_name(self) -> str:
+        if sys.platform == "win32":
+            return _windows_display_name()
         try:
             import pwd
 
             return pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
-        except Exception:  # Windows, or no passwd entry
+        except Exception:  # no passwd entry
             return ""
 
     def ensure_dir(self, path: Path) -> None:

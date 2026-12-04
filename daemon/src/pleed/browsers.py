@@ -283,15 +283,46 @@ def _xdg_default() -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+# Windows: the ProgId of the https handler (``UserChoice``) starts with the browser's own prefix;
+# Firefox-family ProgIds end with an install hash (``FirefoxURL-308046B0AF4A39CB``).
+_WINDOWS_PROGIDS = (
+    ("chromehtml", "chrome"),
+    ("msedgehtm", "edge"),
+    ("bravehtml", "brave"),
+    ("vivaldihtm", "vivaldi"),
+    ("opera", "opera"),
+    ("chromiumhtm", "chromium"),
+    ("yandexhtml", "yandex"),
+    ("firefoxurl", "firefox"),
+    ("zen", "zen"),
+    ("librewolf", "librewolf"),
+    ("floorp", "floorp"),
+)
+_USER_CHOICE = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+
+
+def _windows_progid() -> str:
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _USER_CHOICE) as key:
+            value, _ = winreg.QueryValueEx(key, "ProgId")
+    except (ImportError, OSError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
 def default_browser_id(
     system: str | None = None,
     *,
     launch_services: Path | None = None,
     xdg: Callable[[], str] = _xdg_default,
+    progid: Callable[[], str] = _windows_progid,
 ) -> str | None:
     """The id of the system's default web browser when it is one we support; None when unknown.
 
-    macOS: the ``https`` handler in LaunchServices; Linux: ``xdg-settings``; Windows: not looked up.
+    macOS: the ``https`` handler in LaunchServices; Linux: ``xdg-settings``; Windows: the ``https``
+    ``UserChoice`` ProgId in the registry.
     """
     system = system or current_system()
     if system == "Darwin":
@@ -312,4 +343,7 @@ def default_browser_id(
             return None
         spec = next((s for s in _SPEC_LIST if desktop in s.linux or desktop == s.id), None)
         return spec.id if spec else None
+    if system == "Windows":
+        value = progid().strip().lower()
+        return next((found for prefix, found in _WINDOWS_PROGIDS if value and value.startswith(prefix)), None)
     return None

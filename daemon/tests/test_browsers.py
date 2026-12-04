@@ -172,4 +172,9 @@ def test_default_browser_on_linux_from_xdg_settings():
     assert browsers.default_browser_id("Linux", xdg=lambda: "google-chrome.desktop\n") == "chrome"
     assert browsers.default_browser_id("Linux", xdg=lambda: "firefox.desktop") == "firefox"
     assert browsers.default_browser_id("Linux", xdg=lambda: "") is None
-    assert browsers.default_browser_id("Windows") is None
+    assert browsers.default_browser_id("Windows", progid=lambda: "") is None
+    assert browsers.default_browser_id("Windows", progid=lambda: "ChromeHTML") == "chrome"
+    assert browsers.default_browser_id("Windows", progid=lambda: "MSEdgeHTM") == "edge"
+    assert browsers.default_browser_id("Windows", progid=lambda: "FirefoxURL-308046B0AF4A39CB") == "firefox"
+    assert browsers.default_browser_id("Windows", progid=lambda: "YandexHTML") == "yandex"
+    assert browsers.default_browser_id("Windows", progid=lambda: "IE.HTTPS") is None
