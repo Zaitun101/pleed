@@ -16,6 +16,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -34,6 +35,7 @@ import pleed
 from pleed import calendar, config, engine_sample, engines, extension_builds, hooks, reveal
 from pleed.protocol import ProtocolMismatch
 from pleed.queue import retry_problem
+from pleed.recorder import RecorderError, Recorders, chrome_path, guest_label, room_of
 from pleed.server import auth, summary
 from pleed.store import CorruptSession, SessionStore, UnknownSession
 
@@ -171,11 +173,13 @@ class GuardMiddleware(BaseHTTPMiddleware):
     """Host and origin checks, CORS headers, preflight, bearer-token check."""
 
     def __init__(
-        self, app: Any, *, pairing: auth.PairingManager, chrome_extension_ids: tuple[str, ...]
+        self, app: Any, *, pairing: auth.PairingManager, chrome_extension_ids: tuple[str, ...],
+        recorders: Recorders,
     ) -> None:
         super().__init__(app)
         self.pairing = pairing
         self.chrome_extension_ids = chrome_extension_ids
+        self.recorders = recorders
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         host = request.headers.get("host")
@@ -185,14 +189,20 @@ class GuardMiddleware(BaseHTTPMiddleware):
         if not auth.origin_allowed(origin, host, self.chrome_extension_ids):
             return _error(403, "forbidden_origin")
 
+        token = auth.bearer_token(request.headers.get("authorization")) or ""
+        scoped = self.recorders.scoped(token)
         if request.method == "OPTIONS" and origin is not None:
             response: Response = Response(status_code=204)
             response.headers["Access-Control-Allow-Methods"] = CORS_METHODS
             response.headers["Access-Control-Allow-Headers"] = CORS_HEADERS
             response.headers["Access-Control-Max-Age"] = "600"
-        elif not self._is_open(request.url.path) and not self.pairing.valid(
-            auth.bearer_token(request.headers.get("authorization")) or ""
+        elif scoped and not (
+            request.url.path in ("/v1/extension-config", "/v1/health") or re.fullmatch(
+                r"/v1/sessions/[^/]+/(?:events|streams/[^/]+/chunks/[^/]+)", request.url.path
+            )
         ):
+            response = _error(403, "wrong_scope")
+        elif not self._is_open(request.url.path) and not scoped and not self.pairing.valid(token):
             response = _error(401, "unauthorized")
         else:
             try:
@@ -357,6 +367,15 @@ def create_app(
     engine_test_lock = threading.Lock()
     # None: the known ids (unpacked and store); a string (tests): only that one, "" for none.
     chrome_ids = pleed.CHROME_EXTENSION_IDS if chrome_extension_id is None else (chrome_extension_id,)
+    recorders = Recorders(store, settings_provider.load, pairing.dir, extension_bundle)
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette):
+        yield
+        await run_in_threadpool(recorders.shutdown)
+
+    def request_token(request: Request) -> str:
+        return auth.bearer_token(request.headers.get("authorization")) or ""
 
     async def health(request: Request) -> Response:
         return JSONResponse({"ok": True, "version": pleed.__version__, "protocol": pleed.PROTOCOL_VERSION})
@@ -405,6 +424,23 @@ def create_app(
         await run_in_threadpool(remember_build, request)
         bundled = await run_in_threadpool(extension_builds.bundled, extension_bundle)
         platforms = {name: {"enabled": p.enabled, "start": p.start} for name, p in settings.platforms.items()}
+        telemost = settings.telemost
+        managed = recorders.scoped(request_token(request))
+        chooser = request.query_params.get("recording_chooser") == "1"
+        recorder = {}
+        if managed:
+            platforms = {
+                "telemost": {"enabled": telemost.enabled, "start": "manual", "choose_recorder": True},
+            }
+            recorder = {"recorder": {"attempt": managed.id, "code": managed.room[1], "name": managed.name}}
+        elif telemost.choose_recorder:
+            if chooser:
+                platforms["telemost"].update(
+                    choose_recorder=True, guest_available=await run_in_threadpool(chrome_path) is not None,
+                    guest_name=guest_label(telemost.recorder_name, settings.general.ui_language),
+                )
+            else:
+                platforms["telemost"]["enabled"] = False
         return JSONResponse(
             {
                 "protocol": pleed.PROTOCOL_VERSION,
@@ -413,8 +449,37 @@ def create_app(
                 "exclude": list(settings.recording.exclude),
                 # The extension build carried per target: the popup warns when its own differs.
                 "bundled_builds": bundled,
+                **recorder,
             }
         )
+
+    async def recorder_control(request: Request) -> Response:
+        token = request_token(request)
+        if pairing.token_kind(token) != "extension":
+            raise ApiError(403, "extension_token_required")
+        if request.method == "GET":
+            body: Any = {"url": request.query_params.get("url")}
+        else:
+            body = await read_json(request, 4096)
+        room = room_of(body.get("url")) if isinstance(body, dict) else None
+        if room is None:
+            raise ApiError(400, "invalid_room")
+        match request.method:
+            case "GET" | "DELETE":
+                status = await run_in_threadpool(
+                    recorders.guest_status, room, stop=request.method == "DELETE",
+                )
+                return JSONResponse(status)
+            case "POST" if body.get("role") == "personal" and isinstance(body.get("title"), str):
+                attempt = await run_in_threadpool(
+                    recorders.personal_start, room, body.get("session"), body["title"], token,
+                )
+                return JSONResponse({"attempt": attempt})
+            case "POST" if body.get("role") == "guest":
+                status = await run_in_threadpool(recorders.guest_start, room, request.url.port or 47811)
+                return JSONResponse(status)
+            case _:
+                raise ApiError(400, "invalid_role")
 
     async def post_events(request: Request) -> Response:
         sid = request.path_params["sid"]
@@ -422,7 +487,7 @@ def create_app(
         if not isinstance(events, list):
             raise ApiError(400, "bad_request", "body must be a JSON array of events")
         batch_id = request.query_params.get("batch")
-        await run_in_threadpool(lambda: store.append_events(sid, events, now_ms=clock(), batch_id=batch_id))
+        await run_in_threadpool(recorders.events, sid, events, request_token(request), clock(), batch_id)
         return JSONResponse({"ok": True, "accepted": len(events)})
 
     async def put_chunk(request: Request) -> Response:
@@ -430,7 +495,9 @@ def create_app(
         seq = _int_param(request.path_params["seq"], "seq")
         t = _int_param(request.query_params.get("t"), "t")
         data = await read_body(request, CHUNK_LIMIT)
-        stored = await run_in_threadpool(lambda: store.put_chunk(sid, stream, seq, t, data, now_ms=clock()))
+        stored = await run_in_threadpool(
+            recorders.chunk, sid, stream, seq, t, data, request_token(request), clock(),
+        )
         return JSONResponse({"duplicate": not stored})
 
     async def list_sessions(request: Request) -> Response:
@@ -659,6 +726,7 @@ def create_app(
         Route("/v1/health", health, methods=["GET"]),
         Route("/v1/pair", pair, methods=["POST"]),
         Route("/v1/extension-config", extension_config, methods=["GET"]),
+        Route("/v1/recorder", recorder_control, methods=["GET", "POST", "DELETE"]),
         Route("/v1/ui-token", new_ui_token, methods=["POST"]),
         Route(f"{sessions}/events", post_events, methods=["POST"]),
         Route(f"{sessions}/streams/{{stream}}/chunks/{{seq}}", put_chunk, methods=["PUT"]),
@@ -698,10 +766,16 @@ def create_app(
     def on_corrupt(request: Request, exc: CorruptSession) -> Response:
         return _error(500, "corrupt_session")
 
-    return Starlette(
+    def on_recorder_error(request: Request, exc: RecorderError) -> Response:
+        return _error(exc.status, exc.code)
+
+    app = Starlette(
         routes=routes,
+        lifespan=lifespan,
         middleware=[
-            Middleware(GuardMiddleware, pairing=pairing, chrome_extension_ids=chrome_ids),
+            Middleware(
+                GuardMiddleware, pairing=pairing, chrome_extension_ids=chrome_ids, recorders=recorders,
+            ),
         ],
         exception_handlers={
             ApiError: on_api_error,
@@ -710,5 +784,8 @@ def create_app(
             ValueError: on_value_error,
             UnknownSession: on_unknown_session,
             CorruptSession: on_corrupt,
+            RecorderError: on_recorder_error,
         },
     )
+    app.state.recorders = recorders
+    return app

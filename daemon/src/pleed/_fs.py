@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
 
-__all__ = ["replace"]
+__all__ = ["read_text", "replace"]
 
 REPLACE_RETRY_S = 2.0
 _WINDOWS = os.name == "nt"
+_T = TypeVar("_T")
 
 
 def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
@@ -20,15 +24,22 @@ def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
     ``session.json`` in the daemon, ``pleed status`` reading the same file, Defender scanning a fresh
     transcript. The replace succeeds as soon as that handle is closed.
     """
+    _retry_access(lambda: os.replace(src, dst))
+
+
+def read_text(path: Path, *, encoding: str) -> str:
+    """Read metadata through a brief Windows sharing violation during an atomic replace."""
+    return _retry_access(lambda: path.read_text(encoding=encoding))
+
+
+def _retry_access(operation: Callable[[], _T]) -> _T:
     if not _WINDOWS:
-        os.replace(src, dst)
-        return
+        return operation()
     deadline = time.monotonic() + REPLACE_RETRY_S
     delay = 0.002
     while True:
         try:
-            os.replace(src, dst)
-            return
+            return operation()
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise

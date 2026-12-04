@@ -59,6 +59,7 @@ export function createTelemostAdapter(env?: TelemostEnv): Adapter {
       session = new TelemostSession(env ?? { win: window as unknown as TelemostWindow }, ctx);
       session.attach();
     },
+    prepareAgain: () => session?.prepareAgain(),
   };
 }
 
@@ -253,7 +254,11 @@ class TelemostSession {
     this.backlog = [];
     this.reportSlots();
     this.publishActivity();
-    this.mic.follow(senderAudioTrack(this.pcs, this.report)); // a mic that is already on is recorded from the start
+    this.followMic();
+  }
+
+  prepareAgain(): void {
+    if (this.active && this.mix?.track.readyState === "live") this.begin(this.mix.track);
   }
 
   private end(reason: EndReason): void {
@@ -356,8 +361,23 @@ class TelemostSession {
     for (const pc of this.pcs) if (pc.connectionState === "closed") this.pcs.delete(pc);
     if (!this.active) return;
     this.adoptStandby();
-    this.mic.follow(senderAudioTrack(this.pcs, this.report));
+    this.followMic();
     this.checkMedia();
+  }
+
+  private followMic(): void {
+    if (!this.ctx.remoteOnly?.()) {
+      this.mic.follow(senderAudioTrack(this.pcs, this.report));
+      return;
+    }
+    this.mic.reset();
+    for (const pc of this.pcs) {
+      if (pc.getSenders().some(({ track }) => track?.readyState === "live")) {
+        this.ctx.notice("guest_outgoing");
+        this.end("left");
+        return;
+      }
+    }
   }
 
   /** Over when the mix is gone and no peer connection is (being) connected for a few seconds. */

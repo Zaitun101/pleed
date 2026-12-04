@@ -7,6 +7,7 @@
 import {
   stateFromError,
   stateFromHealth,
+  DaemonError,
   type DaemonClient,
   type DaemonState,
   type ExtensionConfig,
@@ -34,6 +35,7 @@ import {
 import { DAEMON_KIND, originKind, platformOfUrl } from "../shared/permissions";
 import type { StartMode } from "../shared/protocol";
 import type { Lang } from "../popup/i18n";
+import { telemostRoomUrl } from "../shared/recording-choice";
 
 export interface ControllerDeps {
   local: KeyValueStore;
@@ -183,7 +185,17 @@ export class Controller {
           paired: this.auth.token !== null,
           platforms: this.config.platforms,
           exclude: this.config.exclude,
+          ...(this.config.recorder ? { recorder: this.config.recorder } : {}),
         } satisfies ConfigReply;
+      }
+      case "personal_start": {
+        const url = telemostRoomUrl(senderUrl);
+        if (!url || typeof message.title !== "string" || typeof message.session !== "string") return { error: "invalid_room" };
+        try {
+          return await this.api.personalStart(url, message.session, message.title);
+        } catch (error) {
+          return { error: error instanceof DaemonError ? error.message : "unavailable" };
+        }
       }
       case "set_platform_start":
         return { ok: await this.setPlatformStart(message.platform, message.start, senderUrl) } satisfies OkReply;

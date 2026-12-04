@@ -39,6 +39,8 @@ start = "ask"
 [platforms.telemost]
 enabled = true
 start = "ask"
+choose_recorder = false
+recorder_name = "pleed"
 
 [platforms.discord]
 enabled = true
@@ -115,6 +117,8 @@ One table per call platform: `meet`, `telemost`, `discord`, `zoom`. All four pla
 | `enabled` | `true` | `true`, `false` | Record calls on this platform at all. | Recording → Platforms → On (also the switch in the extension popup) |
 | `start` | `"ask"` | `"always"`, `"ask"`, `"manual"` | How a recording starts: **always** records every call; **ask** shows a banner "Record this call?" in each call; **manual** records only when you press **Record this call** in the popup. With `ask` and `manual` nothing leaves the page until you agree, see [privacy.md](privacy.md#consent-and-start-modes). | Recording → Platforms → Start |
 | `engines` | not set | list of engine names | The engine chain for this platform's calls, replacing `transcription.engines`. Not set or empty: the main chain. | Transcription → Per platform |
+| `telemost.choose_recorder` | `false` | `true`, `false` | Show the recording chooser in the popup for Telemost. Each call waits for a mode selection, even with `start = "always"`. Both modes respect the platform switch and meeting exclusions. | Recording → Telemost recording mode |
+| `telemost.recorder_name` | `"pleed"` | 1–24 characters | Name shown for the visible guest, with a transcription notice at the front. The prefix is `Стенограмма ·` by default and `Transcribing ·` when `general.ui_language = "en"`. The settings page shows the full name before saving. | Recording → Telemost recording mode |
 
 ```toml
 [platforms.meet]

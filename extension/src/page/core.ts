@@ -73,6 +73,7 @@ interface Session {
   used: Set<string>;
   /** The adapter ended the call while the recorders were finishing a stop. */
   endRequested?: boolean;
+  remoteOnly?: boolean;
 }
 
 
@@ -85,6 +86,7 @@ export class Core {
   private recorderInstance: Recorders | null = null;
   private session: Session | null = null;
   private platform: string | null = null;
+  private adapter: Adapter | null = null;
   private audioTap: AudioTap | null = null;
   private readonly callbacks: Set<PeerCallback>;
 
@@ -111,6 +113,7 @@ export class Core {
       }
     });
     if (!adapter) return;
+    this.adapter = adapter;
     this.platform = adapter.platform;
     this.hookPeerConnection();
     // Next to the hook, before the page script runs: Meet takes a receiver's encoded audio right
@@ -167,6 +170,7 @@ export class Core {
       onPeerConnection: (callback) => void this.callbacks.add(callback),
       now: this.now,
       sessionId: () => this.session?.id ?? null,
+      remoteOnly: () => this.session?.remoteOnly === true,
       startSession: (meta) => this.startSession(adapter.platform, meta),
       endSession: (reason) => void this.endSession(reason),
       notice: (kind, code) => this.send(code === undefined ? { type: "notice", kind } : { type: "notice", kind, code }),
@@ -205,6 +209,7 @@ export class Core {
   private recordTrack(stream: string, kind: StreamKind, track: MediaStreamTrack, participant?: string, mixed?: MixedSpec): void {
     const session = this.session;
     if (!session || (session.phase !== "asking" && session.phase !== "live")) return;
+    if (session.remoteOnly && kind !== "lane") return;
     if (session.used.has(stream)) {
       // A second recorder under the same name would restart at seq 0 with a new WebM header, and
       // the daemon would answer «duplicate» for every chunk it has already seen: silent loss.
@@ -361,6 +366,21 @@ export class Core {
     }
     const session = this.session;
     if (!session || session.id !== command.session) return;
+    if (command.cmd === "prepare") {
+      if (session.phase === "stopped" && this.adapter?.prepareAgain) {
+        this.session = null;
+        this.adapter.prepareAgain();
+      }
+      return;
+    }
+    if (command.cmd === "remote_only") {
+      if (session.phase !== "asking") return;
+      session.remoteOnly = true;
+      for (const [stream, entry] of session.tracks) {
+        if (entry.kind !== "lane") session.tracks.delete(stream);
+      }
+      return;
+    }
     if (command.cmd === "allow") {
       if (session.phase !== "asking") return;
       if (!command.allow) {

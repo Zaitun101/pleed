@@ -89,7 +89,7 @@ describe("page notices on the bridge", () => {
   const notice = (fields: Record<string, unknown>) => ({ __ct: BRIDGE_TAG, from: "page", type: "notice", ...fields });
 
   it("lists the notice kinds", () => {
-    expect([...PAGE_NOTICES]).toEqual(["discord_dropped", "zoom_blocked"]);
+    expect([...PAGE_NOTICES]).toEqual(["discord_dropped", "zoom_blocked", "guest_outgoing"]);
   });
 
   it("notice with a known kind passes, unknown kind or non-integer code is rejected", () => {

@@ -1042,7 +1042,8 @@
       attach: (ctx) => {
         session = new TelemostSession(env ?? { win: window }, ctx);
         session.attach();
-      }
+      },
+      prepareAgain: () => session?.prepareAgain()
     };
   }
   var TelemostSession = class {
@@ -1215,7 +1216,10 @@
       this.backlog = [];
       this.reportSlots();
       this.publishActivity();
-      this.mic.follow(senderAudioTrack(this.pcs, this.report));
+      this.followMic();
+    }
+    prepareAgain() {
+      if (this.active && this.mix?.track.readyState === "live") this.begin(this.mix.track);
     }
     end(reason) {
       if (!this.active) return;
@@ -1304,8 +1308,22 @@
       for (const pc of this.pcs) if (pc.connectionState === "closed") this.pcs.delete(pc);
       if (!this.active) return;
       this.adoptStandby();
-      this.mic.follow(senderAudioTrack(this.pcs, this.report));
+      this.followMic();
       this.checkMedia();
+    }
+    followMic() {
+      if (!this.ctx.remoteOnly?.()) {
+        this.mic.follow(senderAudioTrack(this.pcs, this.report));
+        return;
+      }
+      this.mic.reset();
+      for (const pc of this.pcs) {
+        if (pc.getSenders().some(({ track }) => track?.readyState === "live")) {
+          this.ctx.notice("guest_outgoing");
+          this.end("left");
+          return;
+        }
+      }
     }
     /** Over when the mix is gone and no peer connection is (being) connected for a few seconds. */
     checkMedia() {
@@ -2932,6 +2950,9 @@
         return isSession(data.session) && typeof data.allow === "boolean" ? { cmd: "allow", session: data.session, allow: data.allow } : null;
       case "stop":
         return isSession(data.session) ? { cmd: "stop", session: data.session } : null;
+      case "remote_only":
+      case "prepare":
+        return isSession(data.session) ? { cmd: data.cmd, session: data.session } : null;
       default:
         return null;
     }
@@ -3349,6 +3370,7 @@
     recorderInstance = null;
     session = null;
     platform = null;
+    adapter = null;
     audioTap = null;
     callbacks;
     /** Hook the page and attach the adapter that matches it. Never throws. */
@@ -3363,6 +3385,7 @@
         }
       });
       if (!adapter) return;
+      this.adapter = adapter;
       this.platform = adapter.platform;
       this.hookPeerConnection();
       this.audioTap = adapter.encodedTap ? installAudioTap(this.win, this.log) : null;
@@ -3406,6 +3429,7 @@
         onPeerConnection: (callback) => void this.callbacks.add(callback),
         now: this.now,
         sessionId: () => this.session?.id ?? null,
+        remoteOnly: () => this.session?.remoteOnly === true,
         startSession: (meta) => this.startSession(adapter.platform, meta),
         endSession: (reason) => void this.endSession(reason),
         notice: (kind, code) => this.send(code === void 0 ? { type: "notice", kind } : { type: "notice", kind, code })
@@ -3441,6 +3465,7 @@
     recordTrack(stream, kind, track, participant, mixed) {
       const session = this.session;
       if (!session || session.phase !== "asking" && session.phase !== "live") return;
+      if (session.remoteOnly && kind !== "lane") return;
       if (session.used.has(stream)) {
         this.log(`stream ${stream} is already used in this session; stream ids are unique per session`);
         return;
@@ -3577,6 +3602,21 @@
       }
       const session = this.session;
       if (!session || session.id !== command.session) return;
+      if (command.cmd === "prepare") {
+        if (session.phase === "stopped" && this.adapter?.prepareAgain) {
+          this.session = null;
+          this.adapter.prepareAgain();
+        }
+        return;
+      }
+      if (command.cmd === "remote_only") {
+        if (session.phase !== "asking") return;
+        session.remoteOnly = true;
+        for (const [stream, entry] of session.tracks) {
+          if (entry.kind !== "lane") session.tracks.delete(stream);
+        }
+        return;
+      }
       if (command.cmd === "allow") {
         if (session.phase !== "asking") return;
         if (!command.allow) {

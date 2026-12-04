@@ -25,6 +25,7 @@ describe("release packages", () => {
     expect(manifest.key).toBeUndefined();
     expect(manifest.manifest_version).toBe(3);
     expect(unzipText(done.chromeZip, "BUILD")).toBe(readFileSync(join(bundle, "chrome", "BUILD"), "utf8"));
+    expect(unzipText(done.chromeZip, "recorder.html")).toContain("<!doctype html>");
     expect(unzipText(done.sourceZip, "pleed/extension/package.json")).toContain('"name"');
   }, 30_000);
 

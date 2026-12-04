@@ -26,6 +26,7 @@ const ENTRIES = {
 // Pages, their styles and the icons, copied as they are: name in dist/<target>/ -> source in src/.
 export const STATIC_FILES = {
   "popup.html": "src/popup/popup.html",
+  "recorder.html": "src/recorder.html",
   "popup.css": "src/popup/popup.css",
   "onboarding.html": "src/onboarding/onboarding.html",
   "onboarding.css": "src/onboarding/onboarding.css",

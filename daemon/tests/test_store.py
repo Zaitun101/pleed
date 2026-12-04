@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from pleed import paths
+from pleed import _fs, paths
 from pleed.protocol import ProtocolMismatch
 from pleed.store import (
     BATCH_IDS_KEPT,
@@ -79,6 +80,25 @@ def end_event(t, reason="left"):
 @pytest.fixture
 def store(tmp_path) -> SessionStore:
     return SessionStore(tmp_path / "sessions")
+
+
+def test_read_session_retries_a_transient_windows_sharing_violation(store, monkeypatch):
+    append(store, SID, [start_event()])
+    read_text = Path.read_text
+    reads = 0
+
+    def read(path, *args, **kwargs):
+        nonlocal reads
+        if path.name == "session.json":
+            reads += 1
+            if reads == 1:
+                raise PermissionError("test sharing violation")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(_fs, "_WINDOWS", True)
+    monkeypatch.setattr(Path, "read_text", read)
+    assert store.get(SID).state == "recording"
+    assert reads == 2
 
 
 @pytest.fixture

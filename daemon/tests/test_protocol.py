@@ -44,6 +44,15 @@ def test_valid_fixture_parses():
     assert not any(isinstance(e, UnknownEvent) for e in events)
 
 
+def test_recorder_fixture():
+    start, directory, stream, end = [parse_event(d) for d in load("valid_recorder.json")]
+    assert start.recording_role == "guest"
+    assert start.recording_attempt == "badc0ffee0ddf00d1234567890abcdef"
+    assert directory.entries[0].is_self
+    assert stream.kind == "lane"
+    assert end.reason == "user_stop"
+
+
 def test_valid_fixture_fields_and_extras_kept():
     events = [parse_event(d) for d in load("valid_session.json")]
     start, _lane, participant, mic, directory, activity = events[:6]

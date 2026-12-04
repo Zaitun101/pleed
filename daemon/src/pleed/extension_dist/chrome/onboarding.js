@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-153ede34de13" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-74054a607dd0" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -87,8 +87,17 @@
     /** The query naming this build and browser is additive: a daemon that predates it ignores it. */
     extensionConfig() {
       const id = this.identity;
-      const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}` : "";
+      const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}&recording_chooser=1` : "?recording_chooser=1";
       return this.json("GET", `/v1/extension-config${query}`);
+    }
+    guestStatus(url) {
+      return this.json("GET", `/v1/recorder?url=${encodeURIComponent(url)}`);
+    }
+    guestCommand(url, start) {
+      return this.json(start ? "POST" : "DELETE", "/v1/recorder", { body: { url, role: "guest" } });
+    }
+    personalStart(url, session, title) {
+      return this.json("POST", "/v1/recorder", { body: { url, session, title, role: "personal" } });
     }
     /** `batchId` makes a retry after a lost answer a no-op on the daemon. */
     async postEvents(sid, events, batchId) {
@@ -194,6 +203,31 @@
 
   // src/popup/i18n.ts
   var en = {
+    recorder_choice: "Choose how to record",
+    recorder_guest: "Invite a visible recorder",
+    recorder_personal: "Record from my tab",
+    recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
+    recorder_invite: "Invite recorder",
+    recorder_confirm: "I\u2019ve told the participants. Start recording",
+    recorder_joining: "Opening the recorder",
+    recorder_waiting: "Waiting for admission",
+    recorder_recording: "Recorder is recording",
+    recorder_saving: "Saving the recording",
+    recorder_stopped: "Recorder stopped",
+    recorder_failed: "Recorder stopped with an error",
+    recorder_error_busy: "This room already has a recording, or the recorder is in another room.",
+    recorder_error_unavailable: "The recording mode is unavailable. Join the call or check the recording settings.",
+    recorder_error_chrome_unavailable: "Could not start the bundled recorder in Google Chrome on Windows.",
+    recorder_error_device_restriction: "Could not verify that all recording participant devices were off.",
+    recorder_error_identity_unverified: "Could not verify the guest form, room or recorder\u2019s display name.",
+    recorder_error_admission_denied: "The recorder was denied admission.",
+    recorder_error_admission_timeout: "The recorder was not admitted in time.",
+    recorder_error_room_unavailable: "The recorder could not reach the Telemost guest call.",
+    recorder_error_left_room: "The recorder lost its connection to the room.",
+    recorder_error_interrupted: "The daemon restarted. Review any saved portion in recent calls.",
+    recorder_error_incomplete: "Some of the recording could not be saved. Check recent calls.",
+    recorder_error_excluded: "This meeting is on your exclude list.",
+    recorder_error_invalid_room: "Open a supported Telemost room link.",
     state_ok: "Daemon connected (v{version})",
     state_unpaired: "Not paired: enter the code from \xABpleed pair\xBB",
     state_unreachable: "Daemon not reachable: is it running? Recording is kept in the extension until it is back",
@@ -281,6 +315,31 @@
     copied: "Copied"
   };
   var ru = {
+    recorder_choice: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0438\u0441\u0438",
+    recorder_guest: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+    recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0438\u0437 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
+    recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_invite: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+    recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
+    recorder_joining: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442",
+    recorder_waiting: "\u041E\u0436\u0438\u0434\u0430\u0435\u0442 \u0434\u043E\u043F\u0443\u0441\u043A\u0430",
+    recorder_recording: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442",
+    recorder_saving: "\u0417\u0430\u043F\u0438\u0441\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F",
+    recorder_stopped: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D",
+    recorder_failed: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u0438\u0437-\u0437\u0430 \u043E\u0448\u0438\u0431\u043A\u0438",
+    recorder_error_busy: "\u0412 \u044D\u0442\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435 \u0443\u0436\u0435 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u043B\u0438 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043D\u044F\u0442 \u0432 \u0434\u0440\u0443\u0433\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_unavailable: "\u0420\u0435\u0436\u0438\u043C \u0437\u0430\u043F\u0438\u0441\u0438 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_error_chrome_unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u0432 Google Chrome \u043D\u0430 Windows.",
+    recorder_error_device_restriction: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C, \u0447\u0442\u043E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D, \u043A\u0430\u043C\u0435\u0440\u0430 \u0438 \u0432\u044B\u0432\u043E\u0434 \u0437\u0432\u0443\u043A\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u044B.",
+    recorder_error_identity_unverified: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0433\u043E\u0441\u0442\u0435\u0432\u0443\u044E \u0444\u043E\u0440\u043C\u0443, \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0438\u043B\u0438 \u0438\u043C\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430.",
+    recorder_error_admission_denied: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043D\u0435 \u0434\u043E\u043F\u0443\u0441\u0442\u0438\u043B\u0438 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443.",
+    recorder_error_admission_timeout: "\u0412\u0440\u0435\u043C\u044F \u043E\u0436\u0438\u0434\u0430\u043D\u0438\u044F \u0434\u043E\u043F\u0443\u0441\u043A\u0430 \u0438\u0441\u0442\u0435\u043A\u043B\u043E.",
+    recorder_error_room_unavailable: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043D\u0435 \u0441\u043C\u043E\u0433 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u0433\u043E\u0441\u0442\u0435\u0432\u043E\u0439 \u0432\u0441\u0442\u0440\u0435\u0447\u0435 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
+    recorder_error_left_room: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043F\u043E\u0442\u0435\u0440\u044F\u043B \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_interrupted: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0443\u0441\u0442\u0438\u043B\u0430\u0441\u044C. \u0421\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u0430\u044F \u0447\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430 \u0432 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0445 \u0432\u0441\u0442\u0440\u0435\u0447\u0430\u0445.",
+    recorder_error_incomplete: "\u0427\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u043C\u043E\u0433\u043B\u0430 \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C\u0441\u044F. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0435 \u0432\u0441\u0442\u0440\u0435\u0447\u0438.",
+    recorder_error_excluded: "\u042D\u0442\u0430 \u0432\u0441\u0442\u0440\u0435\u0447\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0439.",
+    recorder_error_invalid_room: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u0443\u044E \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
     state_ok: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0430 (v{version})",
     state_unpaired: "\u0411\u0440\u0430\u0443\u0437\u0435\u0440 \u043D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D: \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u043E\u0434 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F \u0438\u0437 \xABpleed pair\xBB",
     state_unreachable: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043D\u0435 \u043E\u0442\u0432\u0435\u0447\u0430\u0435\u0442: \u043E\u043D\u0430 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430? \u0417\u0430\u043F\u0438\u0441\u044C \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0432 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0438, \u043F\u043E\u043A\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u0432\u0435\u0440\u043D\u0451\u0442\u0441\u044F",

@@ -32,6 +32,8 @@ export type RelayToPage =
   | { cmd: "probe" }
   /** Answer to `session_start`: may recorders run for this session? */
   | { cmd: "allow"; session: string; allow: boolean }
+  | { cmd: "remote_only"; session: string }
+  | { cmd: "prepare"; session: string }
   /** Stop all recorders of the session; the page answers `stopped`. */
   | { cmd: "stop"; session: string };
 
@@ -58,6 +60,8 @@ export function parsePageMessage(data: unknown): PageToRelay | null {
         : null;
     case "event": {
       if (!isObj(data.event) || data.event.type === "consent") return null;
+      if (data.event.type === "session_start" &&
+        ("recording_role" in data.event || "recording_attempt" in data.event)) return null;
       return validateEvent(data.event) === null ? { type: "event", event: data.event as ProtocolEvent } : null;
     }
     case "chunk": {
@@ -100,6 +104,9 @@ export function parseRelayMessage(data: unknown): RelayToPage | null {
         : null;
     case "stop":
       return isSession(data.session) ? { cmd: "stop", session: data.session } : null;
+    case "remote_only":
+    case "prepare":
+      return isSession(data.session) ? { cmd: data.cmd, session: data.session } : null;
     default:
       return null;
   }

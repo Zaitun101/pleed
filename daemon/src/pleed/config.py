@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import tomli_w
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, field_validator, model_validator
 
 from . import _fs, paths
 
@@ -50,6 +50,11 @@ class PlatformSettings(_Section):
     # Engine names for this platform's sessions, in order (same names as ``transcription.engines``);
     # unset (or empty) means the global ``transcription.engines``.
     engines: list[str] | None = None
+
+
+class TelemostSettings(PlatformSettings):
+    choose_recorder: bool = False
+    recorder_name: str = Field("pleed", min_length=1, max_length=24, pattern=r"^[^\x00-\x1f\x7f]+$")
 
 
 class Transcription(_Section):
@@ -135,7 +140,7 @@ class CalendarSettings(BaseModel):
 
 
 def _default_platforms() -> dict[str, PlatformSettings]:
-    return {name: PlatformSettings() for name in PLATFORM_NAMES}
+    return {name: TelemostSettings() if name == "telemost" else PlatformSettings() for name in PLATFORM_NAMES}
 
 
 def _default_outputs() -> list[OutputSettings]:
@@ -149,13 +154,25 @@ class Settings(_Section):
 
     general: General = Field(default_factory=General)
     recording: Recording = Field(default_factory=Recording)
-    platforms: dict[str, PlatformSettings] = Field(default_factory=_default_platforms)
+    platforms: dict[str, SerializeAsAny[PlatformSettings]] = Field(default_factory=_default_platforms)
     transcription: Transcription = Field(default_factory=Transcription)
     outputs: list[OutputSettings] = Field(default_factory=_default_outputs)
     aliases: dict[str, str] = Field(default_factory=dict)
     hooks: Hooks = Field(default_factory=Hooks)
     server: Server = Field(default_factory=Server)
     calendars: list[CalendarSettings] = Field(default_factory=list)
+
+    @field_validator("platforms")
+    @classmethod
+    def _telemost_settings(cls, value: dict[str, PlatformSettings]) -> dict[str, PlatformSettings]:
+        value["telemost"] = TelemostSettings.model_validate(value["telemost"].model_dump())
+        return value
+
+    @property
+    def telemost(self) -> TelemostSettings:
+        entry = self.platforms["telemost"]
+        assert isinstance(entry, TelemostSettings)
+        return entry
 
     @field_validator("calendars")
     @classmethod

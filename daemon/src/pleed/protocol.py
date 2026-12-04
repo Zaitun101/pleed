@@ -77,6 +77,14 @@ class SessionStart(_Base):
     started_at: Millis
     ext_version: StrictStr
     browser: StrictStr
+    recording_role: Literal["personal", "guest"] | None = None
+    recording_attempt: Annotated[StrictStr, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+
+    @model_validator(mode="after")
+    def _recording_identity(self) -> SessionStart:
+        if (self.recording_role is None) != (self.recording_attempt is None):
+            raise ValueError("recording_role and recording_attempt must be supplied together")
+        return self
 
     @field_validator("session")
     @classmethod

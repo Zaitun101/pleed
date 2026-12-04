@@ -8,6 +8,31 @@ import { pickLang, type Lang } from "../shared/lang";
 export { pickLang, type Lang };
 
 const en = {
+  recorder_choice: "Choose how to record",
+  recorder_guest: "Invite a visible recorder",
+  recorder_personal: "Record from my tab",
+  recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
+  recorder_invite: "Invite recorder",
+  recorder_confirm: "I’ve told the participants. Start recording",
+  recorder_joining: "Opening the recorder",
+  recorder_waiting: "Waiting for admission",
+  recorder_recording: "Recorder is recording",
+  recorder_saving: "Saving the recording",
+  recorder_stopped: "Recorder stopped",
+  recorder_failed: "Recorder stopped with an error",
+  recorder_error_busy: "This room already has a recording, or the recorder is in another room.",
+  recorder_error_unavailable: "The recording mode is unavailable. Join the call or check the recording settings.",
+  recorder_error_chrome_unavailable: "Could not start the bundled recorder in Google Chrome on Windows.",
+  recorder_error_device_restriction: "Could not verify that all recording participant devices were off.",
+  recorder_error_identity_unverified: "Could not verify the guest form, room or recorder’s display name.",
+  recorder_error_admission_denied: "The recorder was denied admission.",
+  recorder_error_admission_timeout: "The recorder was not admitted in time.",
+  recorder_error_room_unavailable: "The recorder could not reach the Telemost guest call.",
+  recorder_error_left_room: "The recorder lost its connection to the room.",
+  recorder_error_interrupted: "The daemon restarted. Review any saved portion in recent calls.",
+  recorder_error_incomplete: "Some of the recording could not be saved. Check recent calls.",
+  recorder_error_excluded: "This meeting is on your exclude list.",
+  recorder_error_invalid_room: "Open a supported Telemost room link.",
   state_ok: "Daemon connected (v{version})",
   state_unpaired: "Not paired: enter the code from «pleed pair»",
   state_unreachable: "Daemon not reachable: is it running? Recording is kept in the extension until it is back",
@@ -110,6 +135,31 @@ const en = {
 export type StringKey = keyof typeof en;
 
 const ru: Record<StringKey, string> = {
+  recorder_choice: "Выберите способ записи",
+  recorder_guest: "Пригласить видимого протоколиста",
+  recorder_personal: "Записать из моей вкладки",
+  recorder_notice: "Предупредите участников, что pleed запишет звук для стенограммы. Затем подтвердите начало записи.",
+  recorder_invite: "Пригласить протоколиста",
+  recorder_confirm: "Участники предупреждены. Начать запись",
+  recorder_joining: "Запускается протоколист",
+  recorder_waiting: "Ожидает допуска",
+  recorder_recording: "Протоколист записывает",
+  recorder_saving: "Запись сохраняется",
+  recorder_stopped: "Протоколист остановлен",
+  recorder_failed: "Протоколист остановлен из-за ошибки",
+  recorder_error_busy: "В этой комнате уже идёт запись или протоколист занят в другой комнате.",
+  recorder_error_unavailable: "Режим записи недоступен. Войдите во встречу или проверьте настройки записи.",
+  recorder_error_chrome_unavailable: "Не удалось запустить встроенного протоколиста в Google Chrome на Windows.",
+  recorder_error_device_restriction: "Не удалось подтвердить, что микрофон, камера и вывод звука протоколиста отключены.",
+  recorder_error_identity_unverified: "Не удалось проверить гостевую форму, комнату или имя протоколиста.",
+  recorder_error_admission_denied: "Протоколиста не допустили во встречу.",
+  recorder_error_admission_timeout: "Время ожидания допуска истекло.",
+  recorder_error_room_unavailable: "Протоколист не смог подключиться к гостевой встрече Телемоста.",
+  recorder_error_left_room: "Протоколист потерял подключение к комнате.",
+  recorder_error_interrupted: "Фоновая программа перезапустилась. Сохранённая часть записи доступна в недавних встречах.",
+  recorder_error_incomplete: "Часть записи могла не сохраниться. Проверьте недавние встречи.",
+  recorder_error_excluded: "Эта встреча в списке исключений.",
+  recorder_error_invalid_room: "Откройте ссылку на поддерживаемую комнату Телемоста.",
   state_ok: "Фоновая программа pleed подключена (v{version})",
   state_unpaired: "Браузер не подключён: введите код подключения из «pleed pair»",
   state_unreachable:
@@ -227,6 +277,11 @@ export function fill(template: string, params: Record<string, string | number> =
 
 export function t(lang: Lang, key: StringKey, params: Record<string, string | number> = {}): string {
   return fill(strings[lang][key], params);
+}
+
+export function recorderErrorText(lang: Lang, code: string): string {
+  const key = `recorder_error_${code}`;
+  return t(lang, key in strings[lang] ? key as StringKey : "recorder_error_unavailable");
 }
 
 /** A platform's display name ("Google Meet"); an unknown platform is shown by its id. */

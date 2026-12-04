@@ -8,6 +8,7 @@ from pleed import deps
 
 deps.install_startup_hook()
 
+import asyncio
 import contextlib
 import getpass
 import logging
@@ -201,15 +202,22 @@ class _Server(uvicorn.Server):
         server_config: uvicorn.Config,
         on_exit: Callable[[], None],
         on_started: Callable[[], None] = lambda: None,
+        before_shutdown: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__(server_config)
         self._on_exit = on_exit
         self._on_started = on_started
+        self._before_shutdown = before_shutdown
 
     async def startup(self, sockets: list | None = None) -> None:
         await super().startup(sockets)
         if self.started:  # listening: this is the one daemon of the port (a failed bind exits)
             self._on_started()
+
+    async def shutdown(self, sockets: list | None = None) -> None:
+        # The recorder's final audio must reach the HTTP server before its listener closes.
+        await asyncio.to_thread(self._before_shutdown)
+        await super().shutdown(sockets)
 
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
@@ -283,7 +291,7 @@ def serve(
         # of the first in the file, and a daemon whose stop event was taken is still found.
         forget_pid.append(record_daemon())
 
-    server = _Server(server_config, shutdown, started)
+    server = _Server(server_config, shutdown, started, web.state.recorders.shutdown)
     queue.start()
     stop_sweeper = _start_sweeper(store)
     stop_calendars = calendar.start_refresher(config.load).stop

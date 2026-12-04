@@ -1,0 +1,6 @@
+[
+  {"type":"session_start","protocol":1,"session":"telemost-20261204T090000-m4x2","platform":"telemost","meeting_code":"12345678901234","title":"","url":"https://telemost.yandex.ru/private-join/12345678901234","started_at":1796374800000,"ext_version":"0.1.1","browser":"chrome/158","recording_role":"guest","recording_attempt":"badc0ffee0ddf00d1234567890abcdef"},
+  {"type":"directory","t":1796374800010,"entries":[{"participant":"r1","name":"Стенограмма · Учебный pleed","is_self":true},{"participant":"r2","name":"Тест Анна","sources":["r2"]}]},
+  {"type":"stream_added","t":1796374800100,"stream":"mix","kind":"lane","recorder_start":1796374800100,"mixed":{"signal":"multi","on_lag_ms":350,"off_lag_ms":1200}},
+  {"type":"session_end","t":1796374900000,"reason":"user_stop"}
+]

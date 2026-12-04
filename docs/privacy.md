@@ -6,7 +6,7 @@ pleed records other people's voices, so here is exactly what it keeps, where, fo
 
 ## What leaves your computer
 
-Nothing about you or your calls. pleed has no telemetry, no analytics, no accounts and no update check; the only request it makes on its own is the download of the signed Firefox extension described below. Three things you can turn on send data out, each only to the place you chose:
+pleed has no telemetry, analytics, accounts or update check. Inviting the visible Telemost guest opens a separate connection to Telemost and shares the guest's display name and normal meeting connection data with Telemost. These optional integrations send data to the place you choose:
 
 | You configure | What is sent | To whom |
 |---|---|---|
@@ -19,7 +19,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 ## Inside your computer
 
 - The extension records in the call page and sends the audio to the extension's background, which sends it over `127.0.0.1` to the pleed program on the same computer. The program listens only on the loopback address, so other machines on your network cannot reach it.
-- Every request needs a token created by pairing (a 6-digit code, valid 10 minutes, usable once). Requests from web pages other than the extension and the settings page are refused.
+- Recording requests need a token created by pairing (a 6-digit code, valid 10 minutes, usable once). The daemon issues a separate token for the managed guest, scoped to configuration and to ingesting that attempt. Requests from web pages other than the extension and the settings page are refused.
 - The call page cannot command the extension: it can only pass audio and call events, and only after recording is allowed.
 
 ## What is stored where
@@ -37,6 +37,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Log | `daemon.log` in the data folder (written by the background service on macOS and Windows) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
 | API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
 | Recordings waiting to be sent | the browser's extension storage (IndexedDB), up to 500 MB, when the pleed program is not running | sent and removed when it is back |
+| Telemost guest profile | `recorder/guest` under the config folder, with its own extension and guest session | removed after stop or during recovery. On interruption, recent calls can still contain the audio already received by the daemon. |
 
 Folders, per OS:
 
@@ -60,8 +61,10 @@ Each platform has a start mode (`platforms.<name>.start`, or **Recording → Pla
 
 In `ask` and `manual` the page holds the audio and call events in memory while it waits, for at most 10 minutes (and at most 64 MB). Until you agree, none of it leaves the page: not to the extension's storage, not to the pleed program. On **No**, after 10 minutes, or when the limit is reached, it is discarded. This is what lets a late **Record** still give you the whole call.
 
+The optional Telemost recording chooser takes precedence over those start modes. In **Record from my tab**, audio capture and buffering begin only after you confirm that you've warned the participants. **Invite a visible recorder** opens a private Chrome profile with its microphone, camera and playback disabled. It starts saving its received audio after the guest is admitted and pleed sees the verified transcription label in the meeting. The popup stops the recording and saves the accepted audio. The same retention, exclusions and engine settings apply to both modes.
+
 **Stop recording** in the popup stops a running recording at any time. `recording.exclude` ("Never record" on the settings page) keeps calls whose title or meeting code contains one of your patterns out for good: nothing is recorded or kept. `platforms.<name>.enabled = false` switches a platform off.
 
 ## Recording laws
 
-Laws about recording conversations differ between countries and regions: some allow recording a call you take part in, others require every participant's consent, and workplaces often have their own rules. pleed does not announce itself in the call and does not tell the other participants; whether and how to inform them is your responsibility. This page is not legal advice; when in doubt, ask everyone first.
+Laws about recording conversations differ between countries and regions. Some allow recording a call you take part in, others require every participant's consent, and workplaces often have their own rules. With tab recording you give the notice yourself. The guest recorder identifies its purpose in the participant list. You are responsible for obtaining any required consent.

@@ -13,12 +13,13 @@ import { SERVE_COMMAND, SETUP_COMMAND } from "../shared/install";
 import type { PageNotice, PageStatus, StatusReply, ToPage } from "../shared/messages";
 import { SUPPORTED_PLATFORMS } from "../shared/protocol";
 import { BUILD_ID, buildStale, versionNewer } from "../shared/build";
+import { telemostRoomUrl, type GuestStatus } from "../shared/recording-choice";
 import { commandLine } from "../ui/command";
 import { h, type Child } from "../ui/dom";
 import { daemonClient, type UiEnv } from "../ui/env";
 import { icon, type IconName } from "../ui/icons";
 import { pairingForm } from "../ui/pairing";
-import { platformName, sessionStateText, stateText, t, type StringKey } from "./i18n";
+import { platformName, recorderErrorText, sessionStateText, stateText, t, type StringKey } from "./i18n";
 
 export const POLL_MS = 2000;
 /** After Record/Stop: give the page a moment to change state, then look again. */
@@ -54,6 +55,8 @@ interface View {
   platforms: ExtensionConfig["platforms"] | null;
   /** Null: could not be loaded. */
   sessions: SessionSummary[] | null;
+  room: string | null;
+  guest: GuestStatus | null;
 }
 
 /** `12:34`, `02:05`, `1:00:05`. */
@@ -79,6 +82,8 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   let shownKey = "";
   let inFlight: Promise<void> | null = null;
   let api: DaemonClient | null = null;
+  let selected: "guest" | "personal" | undefined;
+  let selectedRoom: string | null = null;
   /** Shown above the footer; cleared by the next successful render. */
   const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -144,7 +149,10 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     const missing = background?.missingOrigins ?? [];
     const reload = background?.reloadOrigins ?? [];
     const stale = buildStale(env.buildId ?? BUILD_ID, config?.bundled_builds);
-    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions };
+    const room = telemostRoomUrl(tabUrl);
+    const guest = ready && room
+      ? await client.api.guestStatus(room).catch(() => null) : null;
+    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions, room, guest };
   }
 
   async function refresh(): Promise<void> {
@@ -245,7 +253,71 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
         return [heroShell("warn", icon("alert"), [tr("hero_attention")], stateText(v.daemon, lang), v.daemon.kind === "protocol" ? versionsLine(v) : null)];
       }
     }
+    const guestActive = v.guest && v.guest.state !== "stopped" && v.guest.state !== "failed";
+    if (v.room && (guestActive || v.platforms?.telemost?.choose_recorder && v.platforms.telemost.enabled && page?.state !== "disabled" && page?.state !== "excluded")) {
+      return [choiceHero(v, v.room)];
+    }
     return [pageHero(page, v)];
+  }
+
+  function choiceHero(v: View, room: string): HTMLElement {
+    const entry = v.platforms?.telemost;
+    if (selectedRoom !== room) {
+      selectedRoom = room;
+      selected = undefined;
+    }
+    const guest = v.guest;
+    const active = guest && guest.state !== "stopped" && guest.state !== "failed";
+    const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
+    const selector = h("select", { attrs: { "aria-label": tr("recorder_choice") } },
+      h("option", { value: "guest", disabled: !entry?.guest_available }, tr("recorder_guest")),
+      h("option", { value: "personal" }, tr("recorder_personal")),
+    );
+    selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
+    const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
+    const hint = h("p", { class: "empty-line" });
+    function update(): void {
+      const personal = selector.value === "personal";
+      hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
+      button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
+      button.disabled = personal ? v.page?.state !== "choose" : !entry?.guest_available;
+    }
+    selector.addEventListener("change", () => {
+      selected = selector.value === "guest" ? "guest" : "personal";
+      error.hidden = true;
+      update();
+    });
+    update();
+    if (active) {
+      button.textContent = tr("stop_button");
+      button.disabled = guest.state === "saving";
+    }
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      error.hidden = true;
+      void (async () => {
+        if (active || selector.value === "guest") {
+          await api?.guestCommand(room, !active);
+        } else {
+          const tab = await env.activeTabId();
+          const reply = tab === undefined ? undefined
+            : await env.sendToTab<{ ok?: boolean; error?: string }>(tab, { kind: "record_personal" });
+          if (!reply?.ok) throw new Error(reply?.error ?? "unavailable");
+        }
+        setTimeout(() => void refresh(), AFTER_COMMAND_MS);
+      })().catch((failure: unknown) => {
+        error.textContent = recorderErrorText(lang, reasonOf(failure));
+        error.hidden = false;
+        if (active) button.disabled = false;
+        else update();
+      });
+    });
+    const state = guest ? tr(`recorder_${guest.state}` as StringKey) : tr("recorder_choice");
+    return heroShell(
+      "ready", icon("check"), [state],
+      active ? guest.name : guest?.error ? recorderErrorText(lang, guest.error) : null,
+      active ? null : selector, active ? null : hint, button, error,
+    );
   }
 
   /** The hero for the call page (or its absence) when nothing else takes precedence. */
@@ -261,6 +333,8 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
         return heroShell("ready", icon("check"), [tr("hero_ready")], tr("sub_disabled", { platform }), bigButton("record", true));
       case "excluded":
         return heroShell("ready", icon("lock"), [tr("hero_ready")], tr("sub_excluded"), bigButton("record", true));
+      case "choose":
+        return heroShell("ready", icon("check"), [tr("recorder_choice")], tr("recorder_error_unavailable"));
       default:
         return heroShell("ready", icon("check"), [tr("hero_ready")], noAccessText(v) ?? tr("sub_no_call"), bigButton("record", true));
     }
@@ -324,7 +398,8 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   /** A line under the call status about something the page reported (`PAGE_NOTICES`). */
   function noticeLine(notice: PageNotice | undefined): HTMLElement | null {
     if (!notice) return null;
-    const text = notice.kind === "discord_dropped" ? tr("notice_discord_dropped", { code: notice.code ?? "?" }) : tr("notice_zoom_blocked");
+    const text = notice.kind === "discord_dropped" ? tr("notice_discord_dropped", { code: notice.code ?? "?" })
+      : notice.kind === "zoom_blocked" ? tr("notice_zoom_blocked") : tr("recorder_error_device_restriction");
     return h("div", { class: "note warn page-notice", attrs: { role: "status" } }, icon("alert"), h("div", {}, text));
   }
 
@@ -450,7 +525,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "top", key: env.extensionVersion, build: () => [topBar()] },
       { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
       { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
+      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost], build: () => hero(v) },
       { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
       { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env.extensionVersion }) : tr("note_build_stale"))) : null] },
       { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("note_lost_audio"))) : null] },

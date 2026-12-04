@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-5933aa554a4f" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-0944e75de43b" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -116,8 +116,17 @@
     /** The query naming this build and browser is additive: a daemon that predates it ignores it. */
     extensionConfig() {
       const id = this.identity;
-      const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}` : "";
+      const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}&recording_chooser=1` : "?recording_chooser=1";
       return this.json("GET", `/v1/extension-config${query}`);
+    }
+    guestStatus(url) {
+      return this.json("GET", `/v1/recorder?url=${encodeURIComponent(url)}`);
+    }
+    guestCommand(url, start) {
+      return this.json(start ? "POST" : "DELETE", "/v1/recorder", { body: { url, role: "guest" } });
+    }
+    personalStart(url, session, title) {
+      return this.json("POST", "/v1/recorder", { body: { url, session, title, role: "personal" } });
     }
     /** `batchId` makes a retry after a lost answer a no-op on the daemon. */
     async postEvents(sid, events, batchId) {
@@ -238,6 +247,31 @@
 
   // src/popup/i18n.ts
   var en = {
+    recorder_choice: "Choose how to record",
+    recorder_guest: "Invite a visible recorder",
+    recorder_personal: "Record from my tab",
+    recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
+    recorder_invite: "Invite recorder",
+    recorder_confirm: "I\u2019ve told the participants. Start recording",
+    recorder_joining: "Opening the recorder",
+    recorder_waiting: "Waiting for admission",
+    recorder_recording: "Recorder is recording",
+    recorder_saving: "Saving the recording",
+    recorder_stopped: "Recorder stopped",
+    recorder_failed: "Recorder stopped with an error",
+    recorder_error_busy: "This room already has a recording, or the recorder is in another room.",
+    recorder_error_unavailable: "The recording mode is unavailable. Join the call or check the recording settings.",
+    recorder_error_chrome_unavailable: "Could not start the bundled recorder in Google Chrome on Windows.",
+    recorder_error_device_restriction: "Could not verify that all recording participant devices were off.",
+    recorder_error_identity_unverified: "Could not verify the guest form, room or recorder\u2019s display name.",
+    recorder_error_admission_denied: "The recorder was denied admission.",
+    recorder_error_admission_timeout: "The recorder was not admitted in time.",
+    recorder_error_room_unavailable: "The recorder could not reach the Telemost guest call.",
+    recorder_error_left_room: "The recorder lost its connection to the room.",
+    recorder_error_interrupted: "The daemon restarted. Review any saved portion in recent calls.",
+    recorder_error_incomplete: "Some of the recording could not be saved. Check recent calls.",
+    recorder_error_excluded: "This meeting is on your exclude list.",
+    recorder_error_invalid_room: "Open a supported Telemost room link.",
     state_ok: "Daemon connected (v{version})",
     state_unpaired: "Not paired: enter the code from \xABpleed pair\xBB",
     state_unreachable: "Daemon not reachable: is it running? Recording is kept in the extension until it is back",
@@ -325,6 +359,31 @@
     copied: "Copied"
   };
   var ru = {
+    recorder_choice: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0438\u0441\u0438",
+    recorder_guest: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+    recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0438\u0437 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
+    recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_invite: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+    recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
+    recorder_joining: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442",
+    recorder_waiting: "\u041E\u0436\u0438\u0434\u0430\u0435\u0442 \u0434\u043E\u043F\u0443\u0441\u043A\u0430",
+    recorder_recording: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442",
+    recorder_saving: "\u0417\u0430\u043F\u0438\u0441\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F",
+    recorder_stopped: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D",
+    recorder_failed: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u0438\u0437-\u0437\u0430 \u043E\u0448\u0438\u0431\u043A\u0438",
+    recorder_error_busy: "\u0412 \u044D\u0442\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435 \u0443\u0436\u0435 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u043B\u0438 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043D\u044F\u0442 \u0432 \u0434\u0440\u0443\u0433\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_unavailable: "\u0420\u0435\u0436\u0438\u043C \u0437\u0430\u043F\u0438\u0441\u0438 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_error_chrome_unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u0432 Google Chrome \u043D\u0430 Windows.",
+    recorder_error_device_restriction: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C, \u0447\u0442\u043E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D, \u043A\u0430\u043C\u0435\u0440\u0430 \u0438 \u0432\u044B\u0432\u043E\u0434 \u0437\u0432\u0443\u043A\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u044B.",
+    recorder_error_identity_unverified: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0433\u043E\u0441\u0442\u0435\u0432\u0443\u044E \u0444\u043E\u0440\u043C\u0443, \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0438\u043B\u0438 \u0438\u043C\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430.",
+    recorder_error_admission_denied: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043D\u0435 \u0434\u043E\u043F\u0443\u0441\u0442\u0438\u043B\u0438 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443.",
+    recorder_error_admission_timeout: "\u0412\u0440\u0435\u043C\u044F \u043E\u0436\u0438\u0434\u0430\u043D\u0438\u044F \u0434\u043E\u043F\u0443\u0441\u043A\u0430 \u0438\u0441\u0442\u0435\u043A\u043B\u043E.",
+    recorder_error_room_unavailable: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043D\u0435 \u0441\u043C\u043E\u0433 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u0433\u043E\u0441\u0442\u0435\u0432\u043E\u0439 \u0432\u0441\u0442\u0440\u0435\u0447\u0435 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
+    recorder_error_left_room: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043F\u043E\u0442\u0435\u0440\u044F\u043B \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_interrupted: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0443\u0441\u0442\u0438\u043B\u0430\u0441\u044C. \u0421\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u0430\u044F \u0447\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430 \u0432 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0445 \u0432\u0441\u0442\u0440\u0435\u0447\u0430\u0445.",
+    recorder_error_incomplete: "\u0427\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u043C\u043E\u0433\u043B\u0430 \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C\u0441\u044F. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0435 \u0432\u0441\u0442\u0440\u0435\u0447\u0438.",
+    recorder_error_excluded: "\u042D\u0442\u0430 \u0432\u0441\u0442\u0440\u0435\u0447\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0439.",
+    recorder_error_invalid_room: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u0443\u044E \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
     state_ok: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0430 (v{version})",
     state_unpaired: "\u0411\u0440\u0430\u0443\u0437\u0435\u0440 \u043D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D: \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u043E\u0434 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F \u0438\u0437 \xABpleed pair\xBB",
     state_unreachable: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043D\u0435 \u043E\u0442\u0432\u0435\u0447\u0430\u0435\u0442: \u043E\u043D\u0430 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430? \u0417\u0430\u043F\u0438\u0441\u044C \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0432 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0438, \u043F\u043E\u043A\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u0432\u0435\u0440\u043D\u0451\u0442\u0441\u044F",
@@ -420,6 +479,10 @@
   }
   function t(lang, key, params = {}) {
     return fill(strings[lang][key], params);
+  }
+  function recorderErrorText(lang, code) {
+    const key = `recorder_error_${code}`;
+    return t(lang, key in strings[lang] ? key : "recorder_error_unavailable");
   }
   function platformName(platform, lang) {
     const key = `platform_${platform}`;
@@ -517,6 +580,13 @@
   // src/shared/install.ts
   var SETUP_COMMAND = "pleed setup";
   var SERVE_COMMAND = "pleed serve";
+
+  // src/shared/recording-choice.ts
+  function telemostRoomUrl(url) {
+    if (!url) return null;
+    const [clean] = url.split(/[?#]/, 1);
+    return clean && /^https:\/\/telemost(?:\.360)?\.yandex\.ru\/(?:j|private-join)\/[0-9]{1,32}\/?$/.test(clean) ? clean : null;
+  }
 
   // src/ui/dom.ts
   function h(tag, props = {}, ...children) {
@@ -874,6 +944,8 @@
     let shownKey = "";
     let inFlight = null;
     let api = null;
+    let selected;
+    let selectedRoom = null;
     const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
     const reasonOf = (error) => error instanceof Error ? error.message : String(error);
     const openSettings = (section) => {
@@ -933,7 +1005,9 @@
       const missing = background?.missingOrigins ?? [];
       const reload = background?.reloadOrigins ?? [];
       const stale = buildStale(env2.buildId ?? BUILD_ID, config?.bundled_builds);
-      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions };
+      const room = telemostRoomUrl(tabUrl);
+      const guest = ready && room ? await client.api.guestStatus(room).catch(() => null) : null;
+      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions, room, guest };
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -1023,7 +1097,76 @@
           return [heroShell("warn", icon2("alert"), [tr("hero_attention")], stateText(v.daemon, lang), v.daemon.kind === "protocol" ? versionsLine(v) : null)];
         }
       }
+      const guestActive = v.guest && v.guest.state !== "stopped" && v.guest.state !== "failed";
+      if (v.room && (guestActive || v.platforms?.telemost?.choose_recorder && v.platforms.telemost.enabled && page?.state !== "disabled" && page?.state !== "excluded")) {
+        return [choiceHero(v, v.room)];
+      }
       return [pageHero(page, v)];
+    }
+    function choiceHero(v, room) {
+      const entry = v.platforms?.telemost;
+      if (selectedRoom !== room) {
+        selectedRoom = room;
+        selected = void 0;
+      }
+      const guest = v.guest;
+      const active = guest && guest.state !== "stopped" && guest.state !== "failed";
+      const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
+      const selector = h(
+        "select",
+        { attrs: { "aria-label": tr("recorder_choice") } },
+        h("option", { value: "guest", disabled: !entry?.guest_available }, tr("recorder_guest")),
+        h("option", { value: "personal" }, tr("recorder_personal"))
+      );
+      selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
+      const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
+      const hint = h("p", { class: "empty-line" });
+      function update() {
+        const personal = selector.value === "personal";
+        hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
+        button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
+        button.disabled = personal ? v.page?.state !== "choose" : !entry?.guest_available;
+      }
+      selector.addEventListener("change", () => {
+        selected = selector.value === "guest" ? "guest" : "personal";
+        error.hidden = true;
+        update();
+      });
+      update();
+      if (active) {
+        button.textContent = tr("stop_button");
+        button.disabled = guest.state === "saving";
+      }
+      button.addEventListener("click", () => {
+        button.disabled = true;
+        error.hidden = true;
+        void (async () => {
+          if (active || selector.value === "guest") {
+            await api?.guestCommand(room, !active);
+          } else {
+            const tab = await env2.activeTabId();
+            const reply = tab === void 0 ? void 0 : await env2.sendToTab(tab, { kind: "record_personal" });
+            if (!reply?.ok) throw new Error(reply?.error ?? "unavailable");
+          }
+          setTimeout(() => void refresh(), AFTER_COMMAND_MS);
+        })().catch((failure) => {
+          error.textContent = recorderErrorText(lang, reasonOf(failure));
+          error.hidden = false;
+          if (active) button.disabled = false;
+          else update();
+        });
+      });
+      const state = guest ? tr(`recorder_${guest.state}`) : tr("recorder_choice");
+      return heroShell(
+        "ready",
+        icon2("check"),
+        [state],
+        active ? guest.name : guest?.error ? recorderErrorText(lang, guest.error) : null,
+        active ? null : selector,
+        active ? null : hint,
+        button,
+        error
+      );
     }
     function pageHero(page, v) {
       const platform = page ? platformName(page.platform, lang) : "";
@@ -1037,6 +1180,8 @@
           return heroShell("ready", icon2("check"), [tr("hero_ready")], tr("sub_disabled", { platform }), bigButton("record", true));
         case "excluded":
           return heroShell("ready", icon2("lock"), [tr("hero_ready")], tr("sub_excluded"), bigButton("record", true));
+        case "choose":
+          return heroShell("ready", icon2("check"), [tr("recorder_choice")], tr("recorder_error_unavailable"));
         default:
           return heroShell("ready", icon2("check"), [tr("hero_ready")], noAccessText(v) ?? tr("sub_no_call"), bigButton("record", true));
       }
@@ -1085,7 +1230,7 @@
     }
     function noticeLine(notice) {
       if (!notice) return null;
-      const text = notice.kind === "discord_dropped" ? tr("notice_discord_dropped", { code: notice.code ?? "?" }) : tr("notice_zoom_blocked");
+      const text = notice.kind === "discord_dropped" ? tr("notice_discord_dropped", { code: notice.code ?? "?" }) : notice.kind === "zoom_blocked" ? tr("notice_zoom_blocked") : tr("recorder_error_device_restriction");
       return h("div", { class: "note warn page-notice", attrs: { role: "status" } }, icon2("alert"), h("div", {}, text));
     }
     function offlineFix() {
@@ -1185,7 +1330,7 @@
         { id: "top", key: env2.extensionVersion, build: () => [topBar()] },
         { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
         { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
+        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost], build: () => hero(v) },
         { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
         { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env2.extensionVersion }) : tr("note_build_stale"))) : null] },
         { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("note_lost_audio"))) : null] },

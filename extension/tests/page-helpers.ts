@@ -176,6 +176,7 @@ export function makeRig(
     exclude?: string[];
     config?: ConfigReply | "hang" | "fail";
     random?: () => number;
+    platform?: string;
   } = {},
 ) {
   const win = new FakeWindow();
@@ -200,7 +201,8 @@ export function makeRig(
     },
   });
   const recorders = new FakeRecorders();
-  const page = testAdapter();
+  const page = testAdapter(options.platform ? { platform: options.platform } : {});
+  if (options.platform === "telemost") win.location.href = "https://telemost.yandex.ru/private-join/12345678901234";
   const core = new Core({ win, adapters: [page.adapter], recorders: () => recorders, log, random: options.random });
   relay.start();
   core.start();

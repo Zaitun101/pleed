@@ -36,6 +36,7 @@ export interface AdapterContext {
   /** The current session's id; it stays set after a «no» or a stop until `endSession`, so an
    *  adapter that checks `sessionId() === null` before `startSession` does not ask again. */
   sessionId(): string | null;
+  remoteOnly?(): boolean;
   /** Tells the popup something about this page (`PAGE_NOTICES`). Posted at once, whatever the session
    *  phase, even with no session; the relay keeps the last one for 30 minutes. */
   notice(kind: PageNoticeKind, code?: number): void;
@@ -49,6 +50,8 @@ export interface Adapter {
   platform: string;
   matches(loc: Location): boolean;
   attach(ctx: AdapterContext): void;
+  /** Expose the tracks of a still-connected call to a new, gated session after a user stop. */
+  prepareAgain?(): void;
   /** True: the core installs the encoded-frame tap (`ctx.audioTap`) before the page script runs.
    *  Only for a platform whose page takes the receivers' encoded audio and leaves the tracks
    *  silent (Meet); the tap puts a stream between the page and its frames, so an adapter whose

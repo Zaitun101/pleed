@@ -45,6 +45,8 @@ export interface SessionStart {
   started_at: number;
   ext_version: string;
   browser: string;
+  recording_role?: "personal" | "guest";
+  recording_attempt?: string;
 }
 /** A lane that mixes several people: how its activity signal behaves. Lags are 0..10000 ms. */
 export interface MixedSpec {
@@ -164,6 +166,10 @@ const RULES: Record<string, (e: Obj) => string | null> = {
     if (!isStr(e.session) || !SESSION_ID_RE.test(e.session)) return "bad session id";
     for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
       if (!isStr(e[key])) return `${key} must be a string`;
+    }
+    if (e.recording_role != null || e.recording_attempt != null) {
+      if (e.recording_role !== "personal" && e.recording_role !== "guest") return "bad recording role";
+      if (!isStr(e.recording_attempt) || !/^[a-f0-9]{32}$/.test(e.recording_attempt)) return "bad recording attempt";
     }
     return isMillis(e.started_at) ? null : "started_at must be epoch ms";
   },

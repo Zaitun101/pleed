@@ -3,6 +3,7 @@
 import { PROTOCOL_VERSION, type ProtocolEvent } from "../shared/protocol";
 import { BUILD_ID, DEV_BUILD } from "../shared/build";
 import { browserOf } from "../shared/browser";
+import type { GuestStatus, ManagedRecorder, PlatformRecording } from "../shared/recording-choice";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -14,7 +15,8 @@ export interface Health {
 
 export interface ExtensionConfig {
   protocol: number;
-  platforms: Record<string, { enabled: boolean; start: string }>;
+  platforms: Record<string, PlatformRecording>;
+  recorder?: ManagedRecorder;
   /** The page core records no meeting whose title or code contains one of these (case-insensitive). */
   exclude: string[];
   /** The build id the daemon carries per target (`chrome`, `firefox`); absent from a daemon that predates build ids. */
@@ -152,8 +154,20 @@ export class DaemonClient {
   /** The query naming this build and browser is additive: a daemon that predates it ignores it. */
   extensionConfig(): Promise<ExtensionConfig> {
     const id = this.identity;
-    const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}` : "";
+    const query = id ? `?build=${encodeURIComponent(id.build)}&browser=${encodeURIComponent(id.browser)}&recording_chooser=1` : "?recording_chooser=1";
     return this.json<ExtensionConfig>("GET", `/v1/extension-config${query}`);
+  }
+
+  guestStatus(url: string): Promise<GuestStatus | null> {
+    return this.json("GET", `/v1/recorder?url=${encodeURIComponent(url)}`);
+  }
+
+  guestCommand(url: string, start: boolean): Promise<GuestStatus | null> {
+    return this.json(start ? "POST" : "DELETE", "/v1/recorder", { body: { url, role: "guest" } });
+  }
+
+  personalStart(url: string, session: string, title: string): Promise<{ attempt: string }> {
+    return this.json("POST", "/v1/recorder", { body: { url, session, title, role: "personal" } });
   }
 
   /** `batchId` makes a retry after a lost answer a no-op on the daemon. */

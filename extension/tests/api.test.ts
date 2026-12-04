@@ -64,13 +64,13 @@ describe("DaemonClient requests", () => {
     const api = new DaemonClient(BASE, "tok", fetchMock as unknown as FetchLike, { build: "chrome-0123456789ab", browser: "chrome/120" });
     const config = await api.extensionConfig();
     expect(config.bundled_builds).toEqual({ chrome: "chrome-0123456789ab" });
-    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(`${BASE}/v1/extension-config?build=chrome-0123456789ab&browser=chrome%2F120`);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(`${BASE}/v1/extension-config?build=chrome-0123456789ab&browser=chrome%2F120&recording_chooser=1`);
   });
 
-  it("an unbuilt client (tests, no build id) asks for the config without a query", async () => {
+  it("an unbuilt client advertises the chooser without a build id", async () => {
     const { api, fetchMock } = client(() => reply(200, { protocol: 1, platforms: {}, exclude: [] }));
     await api.extensionConfig();
-    expect(fetchMock.mock.calls[0]![0]).toBe(`${BASE}/v1/extension-config`);
+    expect(fetchMock.mock.calls[0]![0]).toBe(`${BASE}/v1/extension-config?recording_chooser=1`);
   });
 
   it("posts events as a JSON array with a retry-safe batch id", async () => {

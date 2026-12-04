@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   // src/shared/messages.ts
-  var PAGE_NOTICES = ["discord_dropped", "zoom_blocked"];
+  var PAGE_NOTICES = ["discord_dropped", "zoom_blocked", "guest_outgoing"];
   function isExtensionPage(sender, runtimeId, origin) {
     if (sender.id !== runtimeId) return false;
     if (typeof sender.url === "string") return sender.url.startsWith(origin);
@@ -34,6 +34,10 @@
       if (!isStr(e.session) || !SESSION_ID_RE.test(e.session)) return "bad session id";
       for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
         if (!isStr(e[key])) return `${key} must be a string`;
+      }
+      if (e.recording_role != null || e.recording_attempt != null) {
+        if (e.recording_role !== "personal" && e.recording_role !== "guest") return "bad recording role";
+        if (!isStr(e.recording_attempt) || !/^[a-f0-9]{32}$/.test(e.recording_attempt)) return "bad recording attempt";
       }
       return isMillis(e.started_at) ? null : "started_at must be epoch ms";
     },
@@ -101,6 +105,7 @@
         return typeof data.platform === "string" && /^[a-z][a-z0-9]*$/.test(data.platform) ? { type: "hello", platform: data.platform } : null;
       case "event": {
         if (!isObj2(data.event) || data.event.type === "consent") return null;
+        if (data.event.type === "session_start" && ("recording_role" in data.event || "recording_attempt" in data.event)) return null;
         return validateEvent(data.event) === null ? { type: "event", event: data.event } : null;
       }
       case "chunk": {
@@ -427,6 +432,13 @@
     return { host, root, close };
   }
 
+  // src/shared/recording-choice.ts
+  function telemostRoomUrl(url) {
+    if (!url) return null;
+    const [clean] = url.split(/[?#]/, 1);
+    return clean && /^https:\/\/telemost(?:\.360)?\.yandex\.ru\/(?:j|private-join)\/[0-9]{1,32}\/?$/.test(clean) ? clean : null;
+  }
+
   // src/content/relay.ts
   var MAX_BUFFER_MS = 10 * 60 * 1e3;
   var TITLE_WAIT_MS = 1e4;
@@ -497,7 +509,20 @@
           const status = this.status();
           if (status) sendResponse(status);
         } else if (command?.kind === "page_session") sendResponse(this.pageSession());
-        else if (command?.kind === "record_start") {
+        else if (command?.kind === "record_personal" && owns) {
+          void this.choosePersonal().then(sendResponse, () => sendResponse({ ok: false, error: "unavailable" }));
+          return true;
+        } else if (command?.kind === "guest_status" && this.session?.managed) {
+          sendResponse({ failure: this.session.unsafe, drained: this.session.phase === "closed" && this.outboxChars === 0 });
+        } else if (command?.kind === "guest_start" && this.session) {
+          const { session } = this;
+          const { managed } = session;
+          if (!managed) return false;
+          if (session.phase === "pending" && !session.unsafe && session.selfName === managed.name) {
+            this.startChoice(session, "guest", managed.attempt);
+          }
+          sendResponse({ ok: session.phase === "live", failure: session.unsafe });
+        } else if (command?.kind === "record_start") {
           const ok = this.recordStart();
           if (owns) sendResponse({ ok });
         } else if (command?.kind === "record_stop") {
@@ -528,8 +553,9 @@
       if (!session) return "idle";
       switch (session.phase) {
         case "gate":
-          return "buffering";
+          return session.platform === "telemost" && !session.captureAllowed ? "idle" : "buffering";
         case "pending":
+          if (session.chooser) return "choose";
           return session.mode === "ask" ? "consent" : "buffering";
         case "live":
         case "stopping":
@@ -541,7 +567,7 @@
     /** Popup «Record this call»: the same as «Record» on the banner. */
     recordStart() {
       const session = this.session;
-      if (!session) return false;
+      if (!session || session.chooser || session.platform === "telemost" && !session.configKnown) return false;
       if (session.phase === "gate") {
         session.consented = true;
         return true;
@@ -549,6 +575,23 @@
       if (session.phase !== "pending") return false;
       this.goLive(session);
       return true;
+    }
+    async choosePersonal() {
+      const session = this.session;
+      if (!session || !session.chooser || session.managed || session.phase !== "pending" || session.selecting) {
+        return { ok: false, error: "unavailable" };
+      }
+      session.selecting = true;
+      try {
+        const reply = await this.runtime.sendMessage({ kind: "personal_start", session: session.id, title: session.title });
+        if (this.session !== session || session.phase !== "pending" || !reply?.attempt) {
+          return { ok: false, error: reply?.error ?? "unavailable" };
+        }
+        this.startChoice(session, "personal", reply.attempt);
+        return { ok: true };
+      } finally {
+        session.selecting = false;
+      }
     }
     /** Popup «Stop». */
     recordStop() {
@@ -579,6 +622,10 @@
           if (this.session?.id === message.session && this.session.phase === "stopping") this.finishStop(this.session);
           return;
         case "notice":
+          if (message.kind === "guest_outgoing" && this.session?.managed) {
+            this.session.unsafe = true;
+            if (this.session.phase === "live") this.stopLive(this.session);
+          }
           this.notice = { kind: message.kind, ...message.code === void 0 ? {} : { code: message.code }, at: Date.now() };
       }
     }
@@ -605,6 +652,7 @@
         // A platform that never names its calls (Telemost, Zoom) has nothing to wait for.
         titleKnown: event.title.trim() !== "" || !platformHasTitle(event.platform),
         consented: false,
+        start: event,
         configKnown: false,
         gateSince: Date.now(),
         banner: null,
@@ -612,12 +660,20 @@
       };
       this.session = session;
       if (config === "unknown") {
-        this.startBuffering(session, event);
+        if (event.platform !== "telemost") this.startBuffering(session, event);
         this.retryConfig(session, CONFIG_RETRY_START_MS);
         return;
       }
       if (!this.applyConfig(session, config)) return this.deny(session, session.why ?? "unpaired");
-      this.startBuffering(session, event);
+      this.applyStartPolicy(session);
+    }
+    applyStartPolicy(session) {
+      if (session.chooser) {
+        session.phase = "pending";
+        if (session.managed) this.toPage({ cmd: "remote_only", session: session.id });
+        return;
+      }
+      if (!session.captureAllowed) this.startBuffering(session, session.start);
       this.armTitleWait(session);
     }
     /** Takes the config's mode and exclude list; false (with `why` set) when the call must not be
@@ -626,13 +682,19 @@
       const entry = config?.platforms[session.platform];
       session.mode = entry && MODES.includes(entry.start) ? entry.start : "ask";
       session.exclude = config?.exclude ?? [];
+      session.chooser = entry?.choose_recorder === true;
+      session.managed = config?.recorder;
       session.configKnown = true;
       session.why = !config?.paired ? "unpaired" : !entry?.enabled ? "disabled" : this.excludedNow(session) ? "excluded" : void 0;
+      if (session.managed && (session.platform !== "telemost" || session.managed.code !== session.code)) {
+        session.why = "disabled";
+      }
       return session.why === void 0;
     }
     /** The page may record; audio and events wait in the buffer for at most 10 minutes, counted from
      *  the call's start. `ext_version` is stamped here: the page has no extension API. */
     startBuffering(session, event) {
+      session.captureAllowed = true;
       this.toPage({ cmd: "allow", session: session.id, allow: true });
       this.bufferEvent(session, { ...event, ext_version: this.runtime.version });
       const waited = Math.max(0, Date.now() - event.started_at);
@@ -651,7 +713,7 @@
           void this.fetchConfig().then((config) => {
             if (this.session !== session || session.phase !== "gate" || this.dead) return;
             if (config === "unknown") return this.retryConfig(session, Math.min(CONFIG_RETRY_MAX_MS, delay * 2));
-            if (this.applyConfig(session, config)) return this.armTitleWait(session);
+            if (this.applyConfig(session, config)) return this.applyStartPolicy(session);
             this.close(session, session.why ?? "unpaired", true);
           });
         }, delay)
@@ -667,8 +729,27 @@
         if (this.excludedNow(session)) return this.exclude(session);
       }
       if (event.type === "session_end") return this.onSessionEnd(session, event);
+      if (event.type === "directory" && session.managed) {
+        for (const entry of event.entries) {
+          if (!entry.is_self) continue;
+          session.selfName = entry.name;
+          if (entry.name !== session.managed.name) {
+            session.unsafe = true;
+            if (session.phase === "live") this.stopLive(session);
+            return;
+          }
+        }
+      }
+      if (session.managed && event.type === "stream_added" && event.kind !== "lane") return;
       if (session.phase === "live") this.forwardEvent(session, event);
-      else this.bufferEvent(session, event);
+      else if (session.chooser || !session.captureAllowed) {
+        if (event.type === "directory") {
+          const directory = session.choiceDirectory ??= /* @__PURE__ */ new Map();
+          for (const entry of event.entries) {
+            if (directory.has(entry.participant) || directory.size < 512) directory.set(entry.participant, entry);
+          }
+        } else if (event.type === "activity") session.choiceActivity = event;
+      } else this.bufferEvent(session, event);
       if (event.type === "title" && session.titleKnown && session.phase === "gate") this.openGate(session);
     }
     bufferEvent(session, event) {
@@ -680,7 +761,7 @@
     }
     onChunk(message) {
       const session = this.session;
-      if (!session || session.id !== message.session) return;
+      if (!session || !session.captureAllowed || session.id !== message.session) return;
       const chunk = { kind: "chunk", ...message };
       if (session.phase === "live" || session.phase === "stopping") {
         this.send(chunk);
@@ -752,7 +833,7 @@
       const events = buffered.flatMap((item) => item.kind === "event" ? [item.event] : []);
       for (const batch of splitBySize(events, FLUSH_BATCH_CHARS)) this.send({ kind: "events", session: session.id, events: batch });
       for (const item of buffered) if (item.kind === "chunk") this.send(item.message);
-      if (session.mode !== "always") {
+      if (session.mode !== "always" && !session.managed) {
         const consent = {
           type: "consent",
           t: Date.now(),
@@ -762,6 +843,29 @@
         };
         this.forwardEvent(session, consent);
       }
+    }
+    startChoice(session, role, attempt) {
+      const url = telemostRoomUrl(this.win.location.href) ?? telemostRoomUrl(session.start.url);
+      if (!url) return;
+      const t = Date.now();
+      session.bufferedFrom = t;
+      session.mode = "manual";
+      session.captureAllowed = true;
+      this.bufferEvent(session, {
+        ...session.start,
+        url,
+        title: session.title,
+        started_at: t,
+        ext_version: this.runtime.version,
+        recording_role: role,
+        recording_attempt: attempt
+      });
+      if (session.choiceDirectory?.size) {
+        this.bufferEvent(session, { type: "directory", t, entries: [...session.choiceDirectory.values()] });
+      }
+      if (session.choiceActivity) this.bufferEvent(session, { ...session.choiceActivity, t });
+      this.goLive(session);
+      this.toPage({ cmd: "allow", session: session.id, allow: true });
     }
     // ---- ending -------------------------------------------------------------------------
     /** A live recording is stopped on the user's word (or by a late exclude match): the page
@@ -775,6 +879,9 @@
       if (session.phase !== "stopping") return;
       this.forwardEvent(session, { type: "session_end", t: Date.now(), reason: "user_stop" });
       this.close(session, "stopped", false);
+      if (session.chooser && !session.managed) {
+        this.toPage({ cmd: "prepare", session: session.id });
+      }
     }
     /** The meeting matches the exclude list. Before the first forward nothing ever leaves. A live
      *  recording ends at once as `user_stop`: the page is told to stop, no further chunk is

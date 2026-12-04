@@ -10,6 +10,7 @@
 
 import type { DaemonState, Update } from "../background/api";
 import type { ProtocolEvent, StartMode } from "./protocol";
+import type { ManagedRecorder, PlatformRecording } from "./recording-choice";
 
 /** What a tab with a supported call page reports for the badge. Absent = idle. */
 export type TabState = "recording" | "consent";
@@ -60,6 +61,12 @@ export interface SetPlatformStartMessage {
   start: StartMode;
 }
 
+interface PersonalStartMessage {
+  kind: "personal_start";
+  session: string;
+  title: string;
+}
+
 /** The popup: the user dismissed the «reload open call tabs» hint. */
 export interface DismissReloadMessage {
   kind: "dismiss_reload";
@@ -73,11 +80,13 @@ export type ToBackground =
   | GetStatusMessage
   | AuthChangedMessage
   | DismissReloadMessage
+  | PersonalStartMessage
   | SetPlatformStartMessage;
 
 export interface ConfigReply {
   paired: boolean;
-  platforms: Record<string, { enabled: boolean; start: StartMode | string }>;
+  platforms: Record<string, PlatformRecording>;
+  recorder?: ManagedRecorder;
   /** Case-insensitive substrings: do not record a meeting whose title or code contains one. */
   exclude: string[];
 }
@@ -110,6 +119,9 @@ export interface OkReply {
 /** Popup -> the call page of the active tab. */
 export type ToPage =
   | { kind: "record_start" } // «Record this call»
+  | { kind: "record_personal" }
+  | { kind: "guest_start" }
+  | { kind: "guest_status" }
   | { kind: "record_stop" } // «Stop»
   | { kind: "page_status" }
   | { kind: "page_session" }; // the background, after the tab started loading something
@@ -137,13 +149,14 @@ export type PageState =
   | "buffering" // audio kept in page memory until consent
   | "consent" // consent prompt shown
   | "recording"
+  | "choose"
   | "disabled" // platform switched off in settings
   | "excluded"; // title or code matches `exclude`
 
 /** Things the popup should tell the user about a call page that the page state alone does not say.
  *  `discord_dropped`: Discord closed this tab's voice connection (`code` is the close code);
  *  `zoom_blocked`: the meeting sits behind the host's anti-bot wall, so nothing can be recorded. */
-export const PAGE_NOTICES = ["discord_dropped", "zoom_blocked"] as const;
+export const PAGE_NOTICES = ["discord_dropped", "zoom_blocked", "guest_outgoing"] as const;
 export type PageNoticeKind = (typeof PAGE_NOTICES)[number];
 
 export interface PageNotice {
@@ -183,6 +196,7 @@ export const FROM_CONTENT_SCRIPTS: ReadonlySet<ToBackground["kind"]> = new Set([
   "tab_state",
   "get_config",
   "set_platform_start",
+  "personal_start",
 ]);
 const FROM_EXTENSION_PAGES: ReadonlySet<ToBackground["kind"]> = new Set(["auth_changed", "get_status", "dismiss_reload"]);
 
@@ -222,6 +236,7 @@ export function isToBackground(message: unknown): message is ToBackground {
     kind === "get_status" ||
     kind === "auth_changed" ||
     kind === "dismiss_reload" ||
+    kind === "personal_start" ||
     kind === "set_platform_start"
   );
 }

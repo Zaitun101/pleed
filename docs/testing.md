@@ -299,3 +299,15 @@ Host in Chrome on a meeting from the owner's own account (a meeting whose host h
 | 2026-12-04 | Chrome | not recorded | `wasm` | one mixed recording, cut by Zoom's DOM active-speaker signal | 7/7 guest phrases under one consistent speaker each (bot guests; their display names were typed by hand and swapped, not an attribution error) | not graded | 76 % | not graded | not applicable (`wasm`) | not measured | not run | Tails of turns after pauses went to `Unattributed`. Root cause: Chrome's 60 ms Opus frames broke the chunk clock. Fixed afterwards (the clock is fit from packet timestamps); not re-run live after the fix. |
 | 2026-12-04 (first try) | Zen | not recorded | not recorded | nothing recorded | not graded | not graded | not graded | not graded | not graded | not measured | not run | Did not record: Firefox plays Zoom's audio through a page `MediaStreamAudioDestinationNode` into an off-DOM `<audio>` with `setSinkId`, which the extension did not tap. Fixed. |
 | 2026-12-04 (after the fix) | Zen | not recorded | `wasm` | mix lane | not graded | not graded | not graded | not graded | not applicable (`wasm`) | not measured | not run | Records: the consent banner showed and the active speaker was attributed. No mic lane in that session (the owner was muted). Not graded. |
+
+## Telemost recording chooser on Windows
+
+On 2026-12-05, both modes were run in a Telemost training room with stock Google Chrome 158.0.8127.38, clean profiles and synthetic Russian speech. The chooser was enabled with the legacy start mode set to `always`.
+
+| Check | Result |
+|---|---|
+| Record from my tab | The confirmation started separate remote mix and transmitted microphone tracks. A synthetic marker played before confirmation was absent from both. The daemon refused a simultaneous guest request for the same room. |
+| Invite a visible recorder | A separate guest with the configured transcription label appeared in the ordinary participant's roster. Admission and the remote track led to one mix stream. The marker played into the ordinary participant's muted microphone was absent, and their speech reached the recorder after unmuting. |
+| Stop and process | A repeat invite returned the active guest. Stopping in the ordinary popup drained and closed the guest without disconnecting the other participants. Both sessions reached local GigaAM v4 RNN-T and produced Markdown and JSON, each with two test utterances under the expected speakers. |
+
+Automated tests cover all three legacy start modes with the chooser enabled, admission gating, excluded rooms, attempt-scoped ingest, isolation of role metadata and interrupted attempt status. Live acceptance covered one guest-enabled `telemost.yandex.ru` room. Rooms with required sign-in, a mediated lobby or a provider-enforced recording restriction, reconnect behavior and the alternate Telemost host need separate live acceptance.

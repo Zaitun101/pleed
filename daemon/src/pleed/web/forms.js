@@ -63,6 +63,18 @@ function startModes(current) {
 export function renderRecording() {
   const { settings } = state.draft;
   const rec = settings.recording;
+  const telemost = settings.platforms.telemost;
+  const preview = h("p", { class: "field-hint", "aria-live": "polite" });
+  const showRecorderName = (value) => {
+    const prefix = settings.general.ui_language === "en" ? "Transcribing" : "Стенограмма";
+    preview.textContent = t("rec.recorder_preview", { name: `${prefix} · ${value.trim() || "pleed"}` });
+  };
+  const recorderName = textInput(telemost?.recorder_name ?? "pleed", (value) => {
+    telemost.recorder_name = value.trim() || "pleed";
+    showRecorderName(value);
+    hooks.changed();
+  }, { maxlength: 24 });
+  showRecorderName(recorderName.value);
   const platformRows = Object.entries(settings.platforms).map(([name, p]) => {
     const toggleId = nextId("platform");
     return h(
@@ -112,6 +124,16 @@ export function renderRecording() {
       description: t("rec.start_hint"),
       body: h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, t("rec.platform")), h("th", {}, t("rec.enabled")), h("th", {}, t("rec.start")))), h("tbody", {}, platformRows))),
     }),
+    telemost && Object.hasOwn(telemost, "choose_recorder") ? card({
+      title: t("rec.recorder_title"),
+      rows: [
+        row(t("rec.recorder_choose"), t("rec.recorder_hint"), toggle(telemost.choose_recorder, (value) => {
+          telemost.choose_recorder = value;
+          hooks.changed();
+        }, { label: t("rec.recorder_choose") })),
+      ],
+      body: h("div", {}, field(t("rec.recorder_name"), recorderName), preview),
+    }) : null,
     card({
       title: t("rec.audio"),
       rows: [

@@ -343,6 +343,8 @@ def test_settings_get_marks_hooks_readonly(client, auth):
     assert set(body) == {"settings", "schema", "readonly", "config_path", "revision"}
     assert body["readonly"] == ["hooks"]
     assert body["settings"]["platforms"]["meet"] == {"enabled": True, "start": "ask", "engines": None}
+    assert body["settings"]["platforms"]["telemost"]["choose_recorder"] is False
+    assert body["settings"]["platforms"]["telemost"]["recorder_name"] == "pleed"
     assert body["schema"]["$defs"]["PlatformSettings"]["properties"]["engines"]["anyOf"][0]["type"] == "array"
     assert body["schema"]["type"] == "object"
     assert "platforms" in body["schema"]["properties"]

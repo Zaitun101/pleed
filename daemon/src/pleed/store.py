@@ -160,6 +160,8 @@ class SessionInfo(BaseModel):
     hook_errors: list[HookError] = []  # the last run's failed hooks; cleared by a clean re-run
     # The pipeline found the call on the exclude list: audio deleted, nothing written. Never reopened.
     excluded: bool = False
+    recording_role: Literal["personal", "guest"] | None = None
+    recording_attempt: str | None = None
 
 
 def _check_sid(sid: str) -> None:
@@ -277,7 +279,10 @@ class SessionStore:
 
         canonical, join = self._route(sid)
         if start is not None and not self._exists(canonical):
-            self.resolve_session(sid, start.platform, start.meeting_code, start.started_at, now_ms=now_ms)
+            self.resolve_session(
+                sid, start.platform, start.meeting_code, start.started_at,
+                now_ms=now_ms, role=start.recording_role, attempt=start.recording_attempt,
+            )
             canonical, join = self._route(sid)
         if start is None and not self._exists(canonical):
             raise UnknownSession(sid)
@@ -427,6 +432,21 @@ class SessionStore:
         infos.sort(key=lambda i: (i.created_at, i.id), reverse=True)
         return infos[:limit]
 
+    def has_recording(self, platform: str, meeting_code: str) -> bool:
+        with self._resolve_lock:
+            return any(
+                (meta := self._try_meta(sid)) is not None and meta["state"] == "recording"
+                for sid in self._by_meeting.get((platform, meeting_code), ())
+            )
+
+    def mark_incomplete(self, sid: str) -> None:
+        canonical, _ = self._route(sid)
+        with self._lock(canonical):
+            meta = self._try_meta(canonical)
+            if meta is not None and not meta["incomplete"]:
+                meta["incomplete"] = True
+                self._write_meta(canonical, meta)
+
     def finished_candidates(self, now_ms: int) -> list[str]:
         """Sessions ready for processing, oldest first.
 
@@ -508,7 +528,8 @@ class SessionStore:
         return True
 
     def resolve_session(
-        self, sid: str, platform: str, meeting_code: str, started_at: float, *, now_ms: int
+        self, sid: str, platform: str, meeting_code: str, started_at: float, *, now_ms: int,
+        role: str | None = None, attempt: str | None = None,
     ) -> str:
         """Map a starting session to its canonical id.
 
@@ -535,7 +556,11 @@ class SessionStore:
             for cand in self._by_meeting.get((platform, meeting_code), []):
                 meta = self._try_meta(cand)
                 newer = best is None or (meta is not None and meta["last_write_ms"] > best[0])
-                if meta is not None and _continuable(meta, now_ms, started_at) and newer:
+                if (
+                    meta is not None and meta.get("recording_role") == role
+                    and meta.get("recording_attempt") == attempt and _continuable(meta, now_ms, started_at)
+                    and newer
+                ):
                     best = (meta["last_write_ms"], cand)
             if best is None:
                 return sid
@@ -580,7 +605,7 @@ class SessionStore:
     def _read_meta(self, sid: str) -> dict[str, Any] | None:
         """``None`` when the session does not exist; ``CorruptSession`` when its file is bad."""
         try:
-            raw = (self.root / sid / "session.json").read_text(encoding="utf-8")
+            raw = _fs.read_text(self.root / sid / "session.json", encoding="utf-8")
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as exc:
@@ -626,6 +651,8 @@ class SessionStore:
             "platform": start.platform,
             "meeting_code": start.meeting_code,
             "title": start.title,
+            "recording_role": start.recording_role,
+            "recording_attempt": start.recording_attempt,
             "state": "recording",
             "incomplete": False,
             "lost_audio": False,

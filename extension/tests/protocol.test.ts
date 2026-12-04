@@ -22,6 +22,12 @@ describe("protocol fixtures validate", () => {
     }
   });
 
+  it("accepts a scoped recorder session", () => {
+    for (const event of load("valid_recorder.json") as unknown[]) {
+      expect(validateEvent(event), JSON.stringify(event)).toBeNull();
+    }
+  });
+
   const invalid = readdirSync(FIXTURES).filter((n) => n.startsWith("invalid_"));
 
   it("finds the shared invalid fixtures", () => {
