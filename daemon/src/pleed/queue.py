@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import subprocess
 import sys
 import threading
@@ -37,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pleed._proc import kill_group_of_file, kill_tree, reap
+from pleed._proc import child_options, kill_group_of_file, kill_tree, reap, track
 from pleed.hooks import COMMAND_PID_FILE, HOOKS_FAILED
 from pleed.store import REUSE_MARKERS, SessionInfo, SessionStore, UnknownSession
 
@@ -142,10 +141,11 @@ def subprocess_runner(
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            start_new_session=os.name == "posix",
+            **child_options(),
         )
     except OSError as exc:
         return RunResult(ok=False, error=_tail(f"cannot start the pipeline: {exc}"))
+    track(proc)
     with _children_lock:
         _children[proc.pid] = (proc, Path(session_dir))
     try:

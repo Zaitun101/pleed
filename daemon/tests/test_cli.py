@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 
 from pleed import cli as cli_module
 from pleed import client, config, engines, paths, secrets, service
+from pleed._proc import alive
 from pleed.cli import app
 from pleed.engines.base import EngineInfo
 from pleed.queue import JobQueue, RunResult
@@ -826,15 +827,28 @@ def wait_for_health(port, proc, timeout=30):
     raise AssertionError("daemon did not come up")
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
-def test_serve_answers_health_and_stops_the_queue_on_a_signal(sig):
+# How the service manager stops the daemon: a signal on POSIX, the stop event on Windows.
+STOPS = ["event"] if os.name == "nt" else [signal.SIGTERM, signal.SIGINT]
+
+
+def stop_serve(proc, how):
+    if how == "event":
+        from pleed.service import windows
+
+        assert windows.request_stop(), "the daemon does not watch its stop event"
+    else:
+        proc.send_signal(how)
+
+
+@pytest.mark.parametrize("how", STOPS)
+def test_serve_answers_health_and_stops_the_queue_on_a_signal(how):
     port = free_port()
     write_port(port)
     proc = serve_process(port)
     try:
         health = wait_for_health(port, proc)
         assert health == {"ok": True, "version": "0.1.0", "protocol": 1}
-        proc.send_signal(sig)
+        stop_serve(proc, how)
         _, err = proc.communicate(timeout=30)
     finally:
         if proc.poll() is None:
@@ -847,15 +861,12 @@ def test_serve_answers_health_and_stops_the_queue_on_a_signal(sig):
 def _wait_dead(pid, timeout=2.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not alive(pid):
             return True
         time.sleep(0.05)
     return False
 
 
-@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
 def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_path):
     # The daemon's pipeline is replaced by a long sleeper through a sitecustomize in the serve
     # process only; the real pipeline cannot be made to run for minutes in a test.
@@ -889,7 +900,7 @@ def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_pat
         assert store.get(SID).state == "processing"
         child = int(pid_file.read_text())
         started = time.monotonic()
-        proc.send_signal(signal.SIGTERM)
+        stop_serve(proc, STOPS[0])
         _, err = proc.communicate(timeout=30)
         elapsed = time.monotonic() - started
         orphaned = not _wait_dead(child)  # checked before the cleanup below can hide it
@@ -898,8 +909,8 @@ def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_pat
             proc.kill()
             proc.communicate()
         if child is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(child, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                os.kill(child, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
     assert elapsed < 15, f"shutdown took {elapsed:.1f} s"  # well under launchd's ExitTimeOut
     assert "queue stopped" in err
     assert not orphaned, "the pipeline outlived the daemon"

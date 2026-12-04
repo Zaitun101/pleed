@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from pleed import cli as cli_module
 from pleed import config, hooks, secrets
+from pleed._proc import alive as _alive
 from pleed.cli import app
 from pleed.config import Settings
 from pleed.model import Segment, Speaker, Transcript
@@ -93,7 +94,7 @@ def test_webhook_payload_and_retry():
     assert payload["title"] == "Weekly" and payload["platform"] == "meet"
     assert payload["started_at"] == "2026-12-03T10:15:30Z"
     assert payload["duration_s"] == 90.5
-    assert payload["outputs"] == ["/out/a.md", "/out/a.json"]
+    assert payload["outputs"] == [str(Path("/out/a.md")), str(Path("/out/a.json"))]
     assert payload["transcript"]["session_id"] == SID
     assert payload["transcript"]["segments"][0]["text"] == "Hello there"
     assert payload["transcript"]["speakers"][0]["name"] == "Anna"
@@ -235,14 +236,9 @@ def test_hook_timeout_does_not_fail_session(tmp_path):
     assert not result.ok and "timed out" in result.error
     pid = int(pid_file.read_text())
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
+    while _alive(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
-    else:
-        pytest.fail("the timed-out command is still running")
+    assert not _alive(pid), "the timed-out command is still running"
 
 
 # ---- the pipeline step, the session record and the retry path --------------------------
@@ -759,12 +755,6 @@ hooks.run_all(t, [], settings, pid_file=d / hooks.COMMAND_PID_FILE)
 """
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 def test_run_command_is_killed_when_the_queue_kills_the_pipeline(tmp_path):
@@ -878,7 +868,8 @@ def test_the_command_pid_file_holds_the_commands_pid_while_it_runs(tmp_path):
         "import os, sys, time; time.sleep(0.5); "
         f"sys.exit(0 if open({str(pid_file)!r}).read() == str(os.getpid()) else 3)"
     )
-    settings = settings_with(run_command=[sys.executable, "-c", code])
+    # the base interpreter: on Windows a venv's python.exe is a launcher whose pid is not the script's
+    settings = settings_with(run_command=[getattr(sys, "_base_executable", sys.executable), "-c", code])
     (result,) = hooks.run_all(transcript(), [], settings, pid_file=pid_file)
     assert result.ok, result
     assert not pid_file.exists() and list(tmp_path.iterdir()) == []  # removed, no temp file left behind

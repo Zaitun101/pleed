@@ -48,6 +48,7 @@ from pleed.model import Transcript
 from pleed.queue import JobQueue, NotRetryable, has_audio, subprocess_runner
 from pleed.server import auth
 from pleed.server.app import create_app
+from pleed.service.windows import watch_stop_event
 from pleed.store import SessionStore, UnknownSession
 from pleed.wizard_system import RealSystem
 from pleed.wizard_text import Texts
@@ -193,10 +194,29 @@ class _Server(uvicorn.Server):
                 self._on_exit()
 
 
+def _log_to_file(log_file: Path) -> None:
+    """Send stdout and stderr (the logs, uvicorn's and tracebacks) to ``log_file``, appended: the
+    Windows service runs without a console, where both are None."""
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    stream = log_file.open("a", encoding="utf-8", errors="replace", buffering=1)
+    sys.stdout = stream
+    sys.stderr = stream
+
+
 @app.command()
-def serve() -> None:
+def serve(
+    log_file: Annotated[
+        Path | None, typer.Option("--log-file", hidden=True, help="Append all output to this file.")
+    ] = None,
+    home: Annotated[str | None, typer.Option("--home", hidden=True, help="Use this PLEED_HOME.")] = None,
+) -> None:
     """Run the daemon in the foreground: HTTP server, processing queue, hourly retention sweep,
     calendar sync every 10 minutes."""
+    # Both are for the Windows service, which has no environment of its own to carry them.
+    if home:
+        os.environ["PLEED_HOME"] = home
+    if log_file is not None:
+        _log_to_file(log_file)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         settings = config.load()
@@ -232,11 +252,18 @@ def serve() -> None:
     queue.start()
     stop_sweeper = _start_sweeper(store)
     stop_calendars = calendar.start_refresher(config.load).stop
+
+    def stop_requested() -> None:  # Windows: the service manager's stop event (there is no SIGTERM)
+        log.info("stop requested")
+        server.should_exit = True
+
+    stop_watch = watch_stop_event(stop_requested)
     log.info("pleed %s serving on http://%s:%d", pleed.__version__, HOST, settings.server.port)
     try:
         server.run()
     finally:
         shutdown()
+        stop_watch()
 
 
 # ---- setup and pairing -----------------------------------------------------------------

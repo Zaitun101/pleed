@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import platformdirs
@@ -15,13 +16,21 @@ def _home_override() -> Path | None:
     return Path(value).expanduser() if value else None
 
 
+def _windows_root() -> Path | None:
+    r"""Windows: ``%LOCALAPPDATA%\pleed`` holds ``config`` and ``data`` (platformdirs alone would give
+    ``pleed\pleed`` for both, the app name doubling as its author)."""
+    if sys.platform != "win32":
+        return None
+    return Path(platformdirs.user_data_dir(APP_NAME, appauthor=False))
+
+
 def config_dir() -> Path:
-    root = _home_override()
+    root = _home_override() or _windows_root()
     return root / "config" if root else Path(platformdirs.user_config_dir(APP_NAME))
 
 
 def data_dir() -> Path:
-    root = _home_override()
+    root = _home_override() or _windows_root()
     return root / "data" if root else Path(platformdirs.user_data_dir(APP_NAME))
 
 
