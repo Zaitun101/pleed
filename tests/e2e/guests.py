@@ -57,6 +57,8 @@ JOIN = re.compile(r"^(ask to join|join now|join anyway|попросить при
 LOBBY = re.compile(r"please wait until|asking to be let in|someone will let you in|подождите|попросили", re.I)
 LEAVE = re.compile(r"leave call|покинуть|выйти из", re.I)
 GOT_IT = re.compile(r"^(got it|dismiss|понятно|закрыть)$", re.I)
+# newer Meet lobby: the name box appears only after choosing to join without a Google account
+AS_GUEST = re.compile(r"^(continue as guest|продолжить как гость|продолжить в качестве гостя)$", re.I)
 STEP_TIMEOUT_MS = 30_000
 STAY_S = end_s(load_script(DEFAULT_SCRIPT)) + 10
 
@@ -273,6 +275,7 @@ class Guest:
         # Meet re-renders the lobby while it loads and can eat a fill: type, read back, retry
         for attempt in range(1, 6):
             try:
+                self._dismiss_tips(page)
                 box = page.get_by_role("textbox", name=NAME_BOX)
                 box = box.first if box.count() else page.get_by_role("textbox").first
                 box.wait_for(state="visible", timeout=STEP_TIMEOUT_MS)
@@ -338,6 +341,8 @@ class Guest:
     def _dismiss_tips(page) -> None:
         with contextlib.suppress(Exception):
             page.get_by_role("button", name=GOT_IT).first.click(timeout=2000)
+        with contextlib.suppress(Exception):
+            page.get_by_text(AS_GUEST).first.click(timeout=2000)
 
     def _click(self, page, label: re.Pattern[str], done: str, quiet: bool = False) -> None:
         try:
@@ -375,6 +380,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A Windows console or pipe defaults to the ANSI code page; names are Cyrillic.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(argv)
     wavs = {n: args.audio_dir / GUEST_FILES[n] for n in args.guests}
     missing = [str(w) for w in wavs.values() if not w.is_file()]
