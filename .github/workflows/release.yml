@@ -1,0 +1,83 @@
+name: release
+
+# Push a tag `v<version>` (the version in extension/package.json and daemon/pyproject.toml) to:
+# sign the Firefox build on addons.mozilla.org (unlisted: signed for installing from a file, not
+# listed in the catalogue), pack the Chrome Web Store zip and the source, and publish a GitHub
+# Release with all three. `pleed setup` downloads the signed .xpi of its own version from there.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Install
+        working-directory: extension
+        run: npm ci
+
+      - name: The tag is the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ext=$(node -p "require('./extension/package.json').version")
+          daemon=$(sed -n 's/^version = "\(.*\)"$/\1/p' daemon/pyproject.toml | head -1)
+          bundled=$(cat daemon/src/pleed/extension_dist/VERSION)
+          echo "tag $version, extension $ext, daemon $daemon, bundle $bundled"
+          test "$version" = "$ext" && test "$version" = "$daemon" && test "$version" = "$bundled"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: The committed bundle is a fresh build
+        working-directory: extension
+        run: |
+          node scripts/bundle.mjs
+          git diff --exit-code -- ../daemon/src/pleed/extension_dist
+
+      - name: Test
+        working-directory: extension
+        run: npm test
+
+      - name: Chrome Web Store zip and source
+        run: node extension/scripts/release-packages.mjs --out release
+
+      - name: Sign the Firefox build (addons.mozilla.org, unlisted)
+        working-directory: extension
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx web-ext sign \
+            --source-dir ../daemon/src/pleed/extension_dist/firefox \
+            --artifacts-dir ../release/signed \
+            --channel unlisted \
+            --api-key "$AMO_JWT_ISSUER" \
+            --api-secret "$AMO_JWT_SECRET" \
+            --upload-source-code "../release/pleed-source-$VERSION.zip" \
+            --approval-timeout 1800000
+
+      - name: The signed file is this build
+        run: |
+          signed=$(ls release/signed/*.xpi)
+          test "$(echo "$signed" | wc -l)" -eq 1
+          test "$(unzip -p "$signed" BUILD)" = "$(cat daemon/src/pleed/extension_dist/firefox/BUILD)"
+          unzip -l "$signed" | grep -qE "META-INF/(mozilla.rsa|cose.sig)"
+          mv "$signed" "release/pleed-firefox-$VERSION.xpi"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "pleed $VERSION" \
+            --generate-notes \
+            "release/pleed-firefox-$VERSION.xpi" \
+            "release/pleed-chrome-$VERSION.zip" \
+            "release/pleed-source-$VERSION.zip"

@@ -9,6 +9,8 @@ browser profile: loading the extension is the user's step, and ``steps`` lists i
 
 from __future__ import annotations
 
+import io
+import json
 import shlex
 import shutil
 import subprocess
@@ -17,6 +19,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+
+import httpx
 
 from pleed import _fs, paths
 from pleed import browsers as _browsers
@@ -38,6 +42,13 @@ __all__ = [
 ]
 
 XPI_NAME = "pleed.xpi"
+# The Firefox build signed by Mozilla (addons.mozilla.org, unlisted), published with every release:
+# release Firefox keeps only signed extensions across restarts. Downloaded next to the folder.
+SIGNED_XPI_NAME = "pleed-signed.xpi"
+RELEASES_URL = "https://github.com/Zaitun101/pleed/releases/download"
+GECKO_ID = "extension@pleed"
+_SIGNED_MAX_BYTES = 32 * 1024 * 1024
+_SIGNATURES = ("META-INF/mozilla.rsa", "META-INF/cose.sig")
 
 # An argument list, or (Windows explorer only) one command line passed to CreateProcess as it is.
 Runner = Callable[[Sequence[str] | str], bool]
@@ -54,6 +65,8 @@ class Installed:
     version: str
     xpi: Path | None  # the same build zipped (only asked for where a permanent unsigned install works)
     xpi_error: str | None = None  # why the .xpi could not be made; the folder install still succeeded
+    signed_xpi: Path | None = None  # Mozilla-signed .xpi of exactly this build (Firefox, when published)
+    signed_note: str | None = None  # why there is none, when one was asked for (a "signed_notes" key)
 
 
 def bundle_dir() -> Path:
@@ -131,10 +144,76 @@ def install_failed_message(error: Exception, lang: str) -> str:
     return f"Could not install the extension: {error}. Close whatever holds the folder and run it again."
 
 
+def signed_xpi_url(version: str) -> str:
+    """Where the release of ``version`` publishes the signed Firefox build."""
+    return f"{RELEASES_URL}/v{version}/pleed-firefox-{version}.xpi"
+
+
+def _download(url: str) -> bytes | None:
+    """The body at ``url``, or None when nothing is published there (404). Raises on network trouble."""
+    with httpx.stream("GET", url, follow_redirects=True, timeout=20.0) as response:
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > _SIGNED_MAX_BYTES:
+                raise ValueError(f"more than {_SIGNED_MAX_BYTES} bytes")
+        return bytes(body)
+
+
+def _signed_problem(data: bytes, build: str) -> str | None:
+    """Why ``data`` is not the signed .xpi of ``build``, as a ``signed_notes`` key (None when it is).
+    Firefox checks the signature itself on install; this only makes sure it is the build this daemon
+    expects."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            if not any(name in names for name in _SIGNATURES):
+                return "not_signed"
+            if "BUILD" not in names or archive.read("BUILD").decode("utf-8", "replace").strip() != build:
+                return "other_build"
+            manifest = json.loads(archive.read("manifest.json"))
+    except (zipfile.BadZipFile, KeyError, ValueError):
+        return "not_extension"
+    gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
+    if gecko.get("id") != GECKO_ID:
+        return "other_extension"
+    return None
+
+
+def _fetch_signed(version: str, build: str, target: Path) -> tuple[Path | None, str | None]:
+    """Download the signed build of ``version`` to ``target`` if it is ``build``; else remove a stale
+    ``target`` and say why. Never raises: no signed file only means the unsigned paths are shown."""
+    url = signed_xpi_url(version)
+    try:
+        data = _download(url)
+    except (OSError, httpx.HTTPError, ValueError):
+        data, note = None, "download_failed"
+    else:
+        note = None if data is not None else "not_published"
+    if data is not None:
+        note = _signed_problem(data, build)
+    if note is not None:
+        target.unlink(missing_ok=True)
+        return None, note
+    assert data is not None
+    tmp = target.with_suffix(".xpi.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        return None, "save_failed"
+    return target, None
+
+
 def install(
     family: Family,
     *,
     make_xpi: bool = False,
+    signed: bool = False,
     bundle: Path | None = None,
     destination: Path | None = None,
 ) -> Installed:
@@ -144,6 +223,8 @@ def install(
     it, the old folder is renamed aside, the new one renamed in, and only then is the old one
     removed. A failing step puts the old copy back and raises ``OSError``. ``make_xpi`` also zips the
     Firefox build; a zip that fails does not undo the install (``Installed.xpi_error`` says why).
+    ``signed`` (Firefox family) also downloads the Mozilla-signed .xpi of this build from the release
+    of this version; when there is none, ``Installed.signed_note`` says why and nothing else changes.
     """
     bundle = bundle if bundle is not None else bundle_dir()
     source = bundle / _target(family)
@@ -186,12 +267,22 @@ def install(
             xpi = _zip_xpi(target, root / XPI_NAME)
         except OSError as exc:
             xpi_error = str(exc)
-    return Installed(family, target, version, xpi, xpi_error)
+    signed_xpi: Path | None = None
+    signed_note: str | None = None
+    build_file = source / "BUILD"
+    if signed and family == "firefox":
+        if build_file.is_file() and version != "unknown":
+            build = build_file.read_text(encoding="utf-8").strip()
+            signed_xpi, signed_note = _fetch_signed(version, build, root / SIGNED_XPI_NAME)
+        else:
+            signed_note = "no_build"
+    return Installed(family, target, version, xpi, xpi_error, signed_xpi, signed_note)
 
 
 def refresh_installed(*, bundle: Path | None = None, destination: Path | None = None) -> list[Installed]:
     """Re-copy this version's build over every family already installed under ``<data>/extension/``
-    (and rewrite ``pleed.xpi`` where one was written before). Nothing installed: nothing done.
+    (and rewrite ``pleed.xpi``, or download the signed one, where one was written before). Nothing
+    installed: nothing done.
     An upgrade calls this so a browser that loads the folder (or the .xpi) gets the new build on reload."""
     root = destination if destination is not None else paths.data_dir() / "extension"
     families: tuple[Family, ...] = ("chromium", "firefox")
@@ -200,7 +291,8 @@ def refresh_installed(*, bundle: Path | None = None, destination: Path | None = 
         if not (root / family).is_dir():
             continue
         make_xpi = family == "firefox" and (root / XPI_NAME).exists()
-        done.append(install(family, make_xpi=make_xpi, bundle=bundle, destination=root))
+        signed = family == "firefox" and (root / SIGNED_XPI_NAME).exists()
+        done.append(install(family, make_xpi=make_xpi, signed=signed, bundle=bundle, destination=root))
     return done
 
 
@@ -285,9 +377,14 @@ _TEXT = {
             "Zen accepts unsigned extensions, so it can be installed for good: open about:addons, "
             "press the gear, «Install Add-on From File…» and choose:\n   {xpi}"
         ),
+        "firefox_signed": (
+            "Open about:addons, press the gear, «Install Add-on From File…» and choose:\n   {signed_xpi}\n"
+            "   It is signed by Mozilla, so it stays after the browser restarts."
+        ),
         "firefox_release": (
-            "{name} keeps an extension for good only if it is signed (a signed build is not published yet); "
-            "Zen, LibreWolf, Floorp, Firefox Developer Edition and Nightly accept unsigned ones."
+            "{name} keeps an extension for good only if it is signed, and the signed build of this version "
+            "is not available ({signed_note}). Zen, LibreWolf, Floorp, Firefox Developer Edition and "
+            "Nightly accept unsigned ones."
         ),
         "firefox_try": (
             "Only to try it: open {url}, press «Load Temporary Add-on…» and choose {manifest} "
@@ -302,6 +399,17 @@ _TEXT = {
         "launched": "{name} was started.",
         "reload": "If the extension was loaded before, reload it in {name} to pick up this version.",
         "families": {"chromium": "Chromium family", "firefox": "Firefox family"},
+        "signed_notes": {
+            "not_asked": "not looked for",
+            "not_published": "this copy of pleed is newer than the last release",
+            "download_failed": "could not download it",
+            "save_failed": "could not save it",
+            "not_signed": "the downloaded file is not signed",
+            "other_build": "the release holds another build",
+            "not_extension": "the downloaded file is not an extension",
+            "other_extension": "the downloaded file is another extension",
+            "no_build": "this copy of pleed has no build id",
+        },
         # The folder is hidden in the file dialog (Library on a Mac, AppData on Windows): paste it.
         "dialog_hint": {
             "Darwin": "The folder is hidden in the dialog: press Cmd+Shift+G and paste the path.",
@@ -333,9 +441,14 @@ _TEXT = {
             "Zen принимает неподписанные расширения, поэтому его можно установить насовсем: откройте "
             "about:addons, нажмите шестерёнку, «Установить дополнение из файла…» и выберите:\n   {xpi}"
         ),
+        "firefox_signed": (
+            "Откройте about:addons, нажмите шестерёнку, «Установить дополнение из файла…» и выберите:\n"
+            "   {signed_xpi}\n   Оно подписано Mozilla, поэтому останется после перезапуска браузера."
+        ),
         "firefox_release": (
-            "{name} хранит расширение постоянно, только если оно подписано (подписанной сборки пока нет); "
-            "Zen, LibreWolf, Floorp, Firefox Developer Edition и Nightly принимают неподписанные."
+            "{name} хранит расширение постоянно, только если оно подписано, а подписанной сборки этой "
+            "версии нет ({signed_note}). Zen, LibreWolf, Floorp, Firefox Developer Edition и Nightly "
+            "принимают неподписанные."
         ),
         "firefox_try": (
             "Только попробовать: откройте {url}, нажмите «Загрузить временное дополнение…» и выберите "
@@ -355,6 +468,17 @@ _TEXT = {
             "Если расширение уже было загружено, перезагрузите его в {name}, чтобы получить эту версию."
         ),
         "families": {"chromium": "семейство Chromium", "firefox": "семейство Firefox"},
+        "signed_notes": {
+            "not_asked": "не искали",
+            "not_published": "эта копия pleed новее последнего релиза",
+            "download_failed": "не удалось скачать",
+            "save_failed": "не удалось сохранить",
+            "not_signed": "скачанный файл не подписан",
+            "other_build": "в релизе другая сборка",
+            "not_extension": "скачанный файл не расширение",
+            "other_extension": "скачанный файл — другое расширение",
+            "no_build": "у этой копии pleed нет метки сборки",
+        },
         "dialog_hint": {
             "Darwin": "В окне выбора эта папка скрыта: нажмите Cmd+Shift+G и вставьте путь.",
             "Windows": "AppData в окне выбора скрыта: вставьте путь в адресную строку окна (Ctrl+L).",
@@ -385,12 +509,14 @@ def steps(
         "folder": installed.folder,
         "manifest": installed.folder / "manifest.json",
         "xpi": installed.xpi,
+        "signed_xpi": installed.signed_xpi,
+        "signed_note": text["signed_notes"][installed.signed_note or "not_asked"],
         "version": installed.version,
         "family": text["families"][browser.family],
         "dialog_hint": hints.get(system or _browsers.current_system(), hints["Linux"]),
     }
     lines = [text["head"].format(**values), text["folder"].format(**values)]
-    if installed.xpi is not None:
+    if installed.xpi is not None and installed.signed_xpi is None:
         lines.append(text["xpi"].format(**values))
     if installed.xpi_error is not None:
         lines.append(text["xpi_failed"].format(error=installed.xpi_error))
@@ -402,6 +528,8 @@ def steps(
     after: list[str] = []
     if browser.family == "chromium":
         items = [s.format(**values) for s in text["chromium"]]
+    elif installed.signed_xpi is not None:
+        items = [text["firefox_signed"].format(**values)]  # one permanent install for every Firefox
     elif browser.unsigned_permanent and installed.xpi is not None:
         # a permanent install is the path; the temporary load is only an aside, not a step to do too
         items = [text["firefox_pref"]] if browser.needs_signatures_pref else []

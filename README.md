@@ -168,7 +168,7 @@ On Apple silicon, the default `mlx-whisper` (fast, local). On other machines, `f
 Press **Stop recording** in the popup. Add the meeting title or code to "Never record" (`recording.exclude`) to keep it out for good.
 
 **Is it in the Chrome Web Store or on addons.mozilla.org?**
-Not yet. Chromium browsers load the extension unpacked from the folder `pleed setup` prepares. Firefox keeps an unsigned extension only until a restart (Zen, LibreWolf, Floorp, Developer Edition and Nightly can keep it for good); a signed Firefox build is planned for the first release.
+Not in the catalogues yet; the Chrome Web Store is planned. For the Firefox family every release has a build signed by Mozilla: `pleed setup` downloads it and it stays installed after restarts ([steps](docs/install-macos.md#3-load-the-extension-in-your-browser)). Chromium browsers load the extension unpacked from the folder `pleed setup` prepares.
 
 ## Documentation
 

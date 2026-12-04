@@ -84,7 +84,9 @@ export function manifestFor(target, base, version, publicKey) {
   } else {
     manifest.background = { scripts: ["background.js"] };
     manifest.browser_specific_settings = {
-      gecko: { id: "extension@pleed", strict_min_version: "128.0" },
+      // data_collection_permissions: AMO refuses new add-ons without it. "none": the audio goes only
+      // to the daemon on this computer, nothing to the developer or any other server.
+      gecko: { id: "extension@pleed", strict_min_version: "128.0", data_collection_permissions: { required: ["none"] } },
     };
   }
   return manifest;

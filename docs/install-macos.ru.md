@@ -84,13 +84,13 @@ pleed setup
 3. Нажмите «Загрузить распакованное расширение» и выберите `~/Library/Application Support/pleed/extension/chromium`. В окне выбора файла Cmd+Shift+G позволяет вставить путь.
 4. Закрепите pleed: значок пазла на панели браузера, затем булавка рядом с pleed.
 
-**Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
+**Firefox, Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
 
-Эти браузеры оставляют неподписанное расширение насовсем. Откройте `about:addons`, нажмите шестерёнку, «Установить дополнение из файла…» и выберите `pleed.xpi` в `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser zen` напечатает путь). Всем, кроме Zen, сначала нужно поставить `xpinstall.signatures.required` в `false` в `about:config`. После обновления Firefox может не выдать расширению новые сайты: тогда в окне расширения появится «Разрешите pleed работать на сайтах звонков»; нажмите «Разрешить» и перезагрузите вкладки звонков ([если что-то не так](troubleshooting.ru.md#firefox-zen-в-окне-расширения-разрешите-pleed-работать-на-сайтах-звонков-или-кнопка-записи-серая-на-странице-звонка)).
+У каждого релиза есть сборка, подписанная Mozilla (в каталоге дополнений её нет), и `pleed setup` скачивает сборку своей версии как `pleed-signed.xpi` в `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` напечатает путь). Откройте `about:addons`, нажмите шестерёнку, «Установить дополнение из файла…» и выберите `pleed-signed.xpi`. Расширение останется после перезапуска, в любом браузере семейства.
 
-**Firefox (обычный)**
+Без подписанной сборки (не было сети во время настройки или копия pleed новее последнего релиза; настройка скажет, что именно) шаги переходят на неподписанную сборку: Zen, LibreWolf, Floorp, Developer Edition и Nightly ставят `pleed.xpi` из той же папки тем же способом (всем, кроме Zen, сначала нужно поставить `xpinstall.signatures.required` в `false` в `about:config`); обычный Firefox может загрузить её только до перезапуска: `about:debugging#/runtime/this-firefox`, «Загрузить временное дополнение…», `manifest.json` в `~/Library/Application Support/pleed/extension/firefox`.
 
-Firefox держит установленными только подписанные расширения, а подписанная сборка запланирована на первый релиз. До тех пор: откройте `about:debugging#/runtime/this-firefox`, нажмите «Загрузить временное дополнение…» и выберите `manifest.json` в `~/Library/Application Support/pleed/extension/firefox`. После перезапуска браузера расширение пропадёт; тогда повторите шаг.
+После обновления Firefox может не выдать расширению новые сайты: тогда в окне расширения появится «Разрешите pleed работать на сайтах звонков»; нажмите «Разрешить» и перезагрузите вкладки звонков ([если что-то не так](troubleshooting.ru.md#firefox-zen-в-окне-расширения-разрешите-pleed-работать-на-сайтах-звонков-или-кнопка-записи-серая-на-странице-звонка)).
 
 После установки расширение открывает свою страницу приветствия:
 

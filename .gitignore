@@ -10,3 +10,6 @@ __pycache__/
 .pytest_cache/
 # generated guest audio (macOS `say`)
 tests/e2e/audio/
+
+# release files (extension/scripts/release-packages.mjs, the release workflow)
+/release/

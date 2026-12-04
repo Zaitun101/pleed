@@ -11,7 +11,7 @@ from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 from starlette.testclient import TestClient
 
-from pleed import config, engines, paths
+from pleed import config, engines, extension_install, paths
 from pleed.server.app import create_app
 from pleed.server.auth import PairingManager
 from pleed.store import SessionStore
@@ -63,6 +63,16 @@ def pleed_home(tmp_path, monkeypatch):
     home = tmp_path / "ct-home"
     monkeypatch.setenv("PLEED_HOME", str(home))
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_release_downloads(monkeypatch):
+    """No test downloads the signed Firefox build from GitHub; tests that need it fake ``_download``."""
+
+    def offline(url: str) -> bytes | None:
+        raise OSError(f"network is off in tests: {url}")
+
+    monkeypatch.setattr(extension_install, "_download", offline)
 
 
 @pytest.fixture

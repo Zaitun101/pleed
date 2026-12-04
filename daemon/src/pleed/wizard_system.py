@@ -437,7 +437,9 @@ class RealSystem:
 
     def open_extension(self, browser: browsers.Browser, lang: str) -> list[str]:
         try:
-            installed = extension_install.install(browser.family, make_xpi=browser.unsigned_permanent)
+            installed = extension_install.install(
+                browser.family, make_xpi=browser.unsigned_permanent, signed=browser.family == "firefox"
+            )
         except extension_install.BundleMissing:
             raise SetupError(extension_install.bundle_missing_message(lang)) from None
         except OSError as exc:
@@ -451,14 +453,17 @@ class RealSystem:
         )
 
     def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
-        """Both builds copied into place, with the steps for a typical browser of each family (Chrome,
-        Firefox: the temporary load works in every Firefox-family browser)."""
+        """Both builds copied into place, with the steps for a typical browser of each family (Chrome;
+        Firefox: the signed build when this version has one, else the temporary load, which works in
+        every Firefox-family browser)."""
         result = []
         for browser_id in ("chrome", "firefox"):
             browser = browsers.by_id(browser_id)
             assert browser is not None
             try:
-                installed = extension_install.install(browser.family, make_xpi=False)
+                installed = extension_install.install(
+                    browser.family, make_xpi=False, signed=browser.family == "firefox"
+                )
             except extension_install.BundleMissing:
                 raise SetupError(extension_install.bundle_missing_message(lang)) from None
             except OSError as exc:
@@ -479,7 +484,7 @@ class RealSystem:
             raise SetupError(extension_install.bundle_missing_message(lang)) from None
         except OSError as exc:
             raise SetupError(extension_install.install_failed_message(exc, lang)) from None
-        return [str(item.xpi or item.folder) for item in installed]
+        return [str(item.signed_xpi or item.xpi or item.folder) for item in installed]
 
     def paired_count(self) -> int:
         return PairingManager().extension_token_count()

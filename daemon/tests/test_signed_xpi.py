@@ -1,0 +1,198 @@
+"""The signed Firefox build: downloaded from the release of this version, used only when it is this build."""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from pleed import browsers, cli_extension, extension_install, paths
+from pleed.cli import app
+
+runner = CliRunner()
+BUILD = "firefox-0123456789ab"
+
+
+@pytest.fixture
+def bundle(tmp_path, monkeypatch) -> Path:
+    root = tmp_path / "extension_dist"
+    for target in ("chrome", "firefox"):
+        (root / target).mkdir(parents=True)
+        (root / target / "manifest.json").write_text(json.dumps({"name": "pleed"}))
+        (root / target / "BUILD").write_text(f"{target}-0123456789ab\n")
+    (root / "VERSION").write_text("0.1.0\n")
+    monkeypatch.setattr(extension_install, "bundle_dir", lambda: root)
+    return root
+
+
+@pytest.fixture
+def mac_with(monkeypatch, tmp_path):
+    def install(*ids: str) -> None:
+        found = [
+            browsers.Browser(i, browsers.by_id(i).name, browsers.by_id(i).family, tmp_path / f"{i}.app")
+            for i in ids
+        ]
+        monkeypatch.setattr(browsers, "detect", lambda *a, **k: found)
+        monkeypatch.setattr(browsers, "current_system", lambda: "Darwin")
+        monkeypatch.setattr(browsers, "default_browser_id", lambda *a, **k: None)
+
+    monkeypatch.setattr(cli_extension, "_RUN", lambda command: True)
+    return install
+
+
+def signed_xpi(build: str = BUILD, *, signature: bool = True) -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        gecko = {"browser_specific_settings": {"gecko": {"id": "extension@pleed"}}}
+        archive.writestr("manifest.json", json.dumps(gecko))
+        archive.writestr("BUILD", f"{build}\n")
+        if signature:
+            archive.writestr("META-INF/mozilla.rsa", b"sig")
+            archive.writestr("META-INF/cose.sig", b"sig")
+    return data.getvalue()
+
+
+@pytest.fixture
+def published(monkeypatch):
+    """What the release server answers: url -> bytes, or None for 404. Records the urls asked."""
+    asked: list[str] = []
+    answers: dict[str, bytes | None | Exception] = {}
+
+    def download(url: str) -> bytes | None:
+        asked.append(url)
+        answer = answers.get(url)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(extension_install, "_download", download)
+    return answers, asked
+
+
+URL = "https://github.com/Zaitun101/pleed/releases/download/v0.1.0/pleed-firefox-0.1.0.xpi"
+
+
+def test_the_url_is_the_release_of_this_version():
+    assert extension_install.signed_xpi_url("0.1.0") == URL
+
+
+def test_release_firefox_gets_the_signed_build_installed_from_file(bundle, mac_with, published):
+    answers, asked = published
+    answers[URL] = signed_xpi()
+    mac_with("firefox")
+    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+
+    assert result.exit_code == 0, result.output
+    signed = paths.data_dir() / "extension" / extension_install.SIGNED_XPI_NAME
+    assert signed.read_bytes() == answers[URL]
+    assert asked == [URL]
+    out = result.output
+    assert str(signed) in out
+    assert "1. Open about:addons" in out and "Install Add-on From File" in out
+    assert "signed by Mozilla" in out
+    assert "Load Temporary Add-on" not in out and "about:config" not in out
+    assert "only if it is signed" not in out
+
+
+def test_zen_also_prefers_the_signed_build(bundle, mac_with, published):
+    answers, _ = published
+    answers[URL] = signed_xpi()
+    mac_with("zen")
+    out = runner.invoke(app, ["extension", "open", "-b", "zen"]).output
+    assert "signed by Mozilla" in out
+    assert "Zen accepts unsigned" not in out and "Only to try it" not in out
+
+
+def test_not_published_falls_back_to_the_temporary_load(bundle, mac_with, published):
+    mac_with("firefox")  # nothing answers: 404
+    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    assert result.exit_code == 0, result.output
+    out = result.output
+    assert "Load Temporary Add-on" in out
+    assert "signed build of this version is not available" in out and "newer than the last release" in out
+    assert not (paths.data_dir() / "extension" / extension_install.SIGNED_XPI_NAME).exists()
+
+
+def test_a_network_error_falls_back_without_a_traceback(bundle, mac_with, published):
+    import httpx
+
+    answers, _ = published
+    answers[URL] = httpx.ConnectError("offline")
+    mac_with("firefox")
+    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    assert result.exit_code == 0, result.output
+    assert "Traceback" not in result.output
+    assert "Load Temporary Add-on" in result.output
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        signed_xpi("firefox-ffffffffffff"),  # another build than the one in this package
+        signed_xpi(signature=False),  # not signed
+        b"not a zip",
+    ],
+)
+def test_a_file_that_is_not_this_signed_build_is_refused_and_a_stale_one_removed(bundle, published, body):
+    answers, _ = published
+    answers[URL] = body
+    root = paths.data_dir() / "extension"
+    root.mkdir(parents=True)
+    stale = root / extension_install.SIGNED_XPI_NAME
+    stale.write_bytes(b"old version")
+    installed = extension_install.install("firefox", signed=True)
+    assert installed.signed_xpi is None
+    assert installed.signed_note is not None
+    assert not stale.exists()
+
+
+def test_no_build_id_in_the_bundle_asks_nothing(bundle, published):
+    _, asked = published
+    (bundle / "firefox" / "BUILD").unlink()
+    installed = extension_install.install("firefox", signed=True)
+    assert installed.signed_xpi is None and asked == []
+
+
+def test_chromium_never_asks(bundle, published):
+    _, asked = published
+    extension_install.install("chromium", signed=True)
+    assert asked == []
+
+
+def test_refresh_downloads_the_new_signed_build_where_one_was_installed(bundle, published):
+    answers, asked = published
+    answers[URL] = signed_xpi()
+    root = paths.data_dir() / "extension"
+    extension_install.install("firefox", signed=True)
+    asked.clear()
+    done = extension_install.refresh_installed()
+    assert asked == [URL]
+    assert done[0].signed_xpi == root / extension_install.SIGNED_XPI_NAME
+
+
+def test_refresh_without_an_earlier_signed_build_asks_nothing(bundle, published):
+    _, asked = published
+    extension_install.install("firefox")
+    extension_install.refresh_installed()
+    assert asked == []
+
+
+def test_extension_path_prints_the_signed_build(bundle, mac_with, published):
+    answers, _ = published
+    answers[URL] = signed_xpi()
+    mac_with("firefox")
+    out = runner.invoke(app, ["extension", "path", "-b", "firefox"]).output
+    root = paths.data_dir() / "extension"
+    assert out.splitlines() == [str(root / "firefox"), str(root / extension_install.SIGNED_XPI_NAME)]
+
+
+def test_steps_in_russian(bundle, published):
+    answers, _ = published
+    answers[URL] = signed_xpi()
+    installed = extension_install.install("firefox", signed=True)
+    text = "\n".join(extension_install.steps(browsers.by_id("firefox"), installed, "ru", system="Darwin"))
+    assert "подписано Mozilla" in text and "Установить дополнение из файла" in text

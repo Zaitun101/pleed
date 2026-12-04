@@ -157,7 +157,12 @@ describe("browser differences", () => {
   it("firefox: background scripts and the gecko id", () => {
     const m = manifest("firefox");
     expect(m.background).toEqual({ scripts: ["background.js"] });
-    expect(m.browser_specific_settings.gecko).toEqual({ id: "extension@pleed", strict_min_version: "128.0" });
+    expect(m.browser_specific_settings.gecko).toEqual({
+      id: "extension@pleed",
+      strict_min_version: "128.0",
+      // AMO refuses a new add-on without it; audio goes only to the daemon on this computer.
+      data_collection_permissions: { required: ["none"] },
+    });
     expect(m.key).toBeUndefined();
   });
 });

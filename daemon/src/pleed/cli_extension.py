@@ -52,7 +52,9 @@ def _pick(given: str | None) -> browsers.Browser:
 
 def _install(browser: browsers.Browser, lang: str) -> extension_install.Installed:
     try:
-        return extension_install.install(browser.family, make_xpi=browser.unsigned_permanent)
+        return extension_install.install(
+            browser.family, make_xpi=browser.unsigned_permanent, signed=browser.family == "firefox"
+        )
     except extension_install.BundleMissing:
         raise _fail(extension_install.bundle_missing_message(lang)) from None
     except OSError as exc:
@@ -85,5 +87,6 @@ def extension_path(browser: BrowserOpt = None) -> None:
     lang = pick_language(_load_settings().general.ui_language)
     installed = _install(_pick(browser), lang)
     typer.echo(str(installed.folder))
-    if installed.xpi is not None:
-        typer.echo(str(installed.xpi))
+    xpi = installed.signed_xpi or installed.xpi  # the signed build is the one to install when there is one
+    if xpi is not None:
+        typer.echo(str(xpi))

@@ -38,4 +38,16 @@ Load `dist/chrome` with "Load unpacked" in `chrome://extensions` (developer mode
 4. The bundled engine test sample `daemon/src/pleed/assets/sample.wav` and the test clip `daemon/tests/fixtures/audio/speech_ru.wav` are macOS `say` output. Confirm that the licence of the macOS voices allows redistributing that audio, or replace both with a CC0 clip.
 5. PyPI: GigaAM is not an extra of pleed (its upstream is git-only, installed by a separate command). If pleed is published to PyPI, check that no direct-URL dependency remains in `daemon/pyproject.toml` (PyPI refuses them).
 6. Run `python3 scripts/check_links.py --external` and fix what it reports.
-7. Tag the release and publish the release assets.
+7. Set the same version in `extension/package.json` and `daemon/pyproject.toml`, rebuild the bundle (its `VERSION` follows `package.json`), merge, then tag: `git tag v<version> && git push origin v<version>`. The release workflow does the rest (below).
+
+## The release workflow
+
+`.github/workflows/release.yml` runs on a pushed `v*` tag. It stops unless the tag, `extension/package.json`, `daemon/pyproject.toml` and the bundle's `VERSION` agree and the committed bundle is a fresh build. Then it:
+
+- signs the Firefox build on addons.mozilla.org in the **unlisted** channel (signed for installing from a file, not listed in the catalogue), from the bundle folder itself, so the signed file carries the same `BUILD` id the daemon expects; the source archive goes along, because the build is bundled. It needs the repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (an API key from https://addons.mozilla.org/en-US/developers/addon/api/key/). AMO accepts each version once: a failed signing after the upload needs a new version;
+- packs the Chrome Web Store zip: the Chrome build with the manifest's `key` removed, since the store assigns its own;
+- publishes a GitHub Release `v<version>` with `pleed-firefox-<version>.xpi`, `pleed-chrome-<version>.zip` and `pleed-source-<version>.zip`.
+
+`pleed setup` (and `pleed extension`) downloads `pleed-firefox-<version>.xpi` of its own version from that release, keeps it only if its `BUILD` matches the bundled Firefox build and it is signed, and otherwise shows the unsigned paths. `node extension/scripts/release-packages.mjs` makes the zip and the source archive locally (into `release/`, git-ignored).
+
+The Chrome Web Store upload is by hand in the developer dashboard (https://chrome.google.com/webstore/devconsole). The store gives the extension its own id; the daemon's CORS check must allow it next to the unpacked build's id before the store version can pair.

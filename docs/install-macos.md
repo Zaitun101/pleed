@@ -84,13 +84,13 @@ A plain `pleed setup` needs a terminal; run without one (from a script or anothe
 3. Press **Load unpacked** and choose `~/Library/Application Support/pleed/extension/chromium`. In the file dialog, Cmd+Shift+G lets you paste the path.
 4. Pin pleed: the puzzle icon in the toolbar, then the pin next to pleed.
 
-**Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
+**Firefox, Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
 
-These keep an unsigned extension for good. Open `about:addons`, press the gear, **Install Add-on From File…** and choose `pleed.xpi` from `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser zen` prints it). All of them except Zen first need `xpinstall.signatures.required` set to `false` in `about:config`. After an update Firefox may not grant the new sites to the extension: the popup then shows **Allow pleed on call sites**; press **Allow** and reload the call tabs ([troubleshooting](troubleshooting.md#firefox-zen-the-popup-says-allow-pleed-on-call-sites-or-the-record-button-stays-grey-on-a-call-page)).
+Every release has a build signed by Mozilla (not listed in the add-on catalogue), and `pleed setup` downloads the one of its own version as `pleed-signed.xpi` into `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` prints it). Open `about:addons`, press the gear, **Install Add-on From File…** and choose `pleed-signed.xpi`. It stays after the browser restarts, in every browser of the family.
 
-**Firefox (release)**
+Without a signed build (no network during setup, or a copy of pleed newer than the last release; setup says which), the steps it prints fall back to the unsigned build: Zen, LibreWolf, Floorp, Developer Edition and Nightly install `pleed.xpi` from the same folder the same way (all except Zen first need `xpinstall.signatures.required` set to `false` in `about:config`); release Firefox can only load it until a restart: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on…**, `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`.
 
-Firefox keeps only signed extensions installed, and a signed build is planned for the first release. Until then: open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on…** and choose `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`. It is gone after a browser restart; repeat the step then.
+After an update Firefox may not grant the new sites to the extension: the popup then shows **Allow pleed on call sites**; press **Allow** and reload the call tabs ([troubleshooting](troubleshooting.md#firefox-zen-the-popup-says-allow-pleed-on-call-sites-or-the-record-button-stays-grey-on-a-call-page)).
 
 When the extension is installed it opens its welcome page:
 
