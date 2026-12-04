@@ -10,10 +10,12 @@ a process that exits with an error is not restarted (tried on Windows 11 23H2). 
 repeat every 5 minutes for ever, and ``MultipleInstancesPolicy=IgnoreNew`` makes each repetition a
 no-op while the daemon runs; a daemon that died is back within 5 minutes. The extension's outbox
 keeps everything meanwhile. Two triggers carry the repetition: the logon trigger (after every
-sign-in) and a registration trigger, which fires when setup registers the task and repeats from
-then on. With the logon trigger alone the repetition starts only at the next sign-in, and a
-daemon that dies after setup or an update would stay down until then (``schtasks /Run`` does not
-start a trigger's repetition).
+sign-in) and a time trigger that starts when setup registers the task. With the logon trigger
+alone the repetition starts only at the next sign-in, and a daemon that dies after setup or an
+update would stay down until then (``schtasks /Run`` does not start a trigger's repetition). A
+registration trigger repeating the same way was tried first: it starts the task once but shows
+no next run time (Windows 11 23H2), while the time trigger's next run is visible in
+``Get-ScheduledTaskInfo``.
 
 Stopping: Task Scheduler's «End» is a hard kill, and only of the task's own process, the venv's
 ``pythonw.exe`` launcher: the real interpreter, its child, lives on and keeps the port. So the
@@ -41,6 +43,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -104,6 +107,7 @@ class TaskSchedulerManager:
         self._run = run or subprocess.run  # test seam
         self._sleep = sleep
         self._clock = time.monotonic
+        self._now = datetime.now
 
     # ---- paths -----------------------------------------------------------------------------
 
@@ -123,6 +127,7 @@ class TaskSchedulerManager:
     def render(self, exe: list[str]) -> str:
         argv = self.command(exe)
         user = _current_user()
+        start = self._now().replace(microsecond=0).isoformat()  # local time, as the task's own clock
         return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -137,13 +142,14 @@ class TaskSchedulerManager:
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
     </LogonTrigger>
-    <RegistrationTrigger>
+    <TimeTrigger>
       <Enabled>true</Enabled>
+      <StartBoundary>{start}</StartBoundary>
       <Repetition>
         <Interval>{REPEAT}</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
-    </RegistrationTrigger>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">

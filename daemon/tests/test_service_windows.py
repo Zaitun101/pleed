@@ -211,12 +211,17 @@ def test_stop_event_reaches_the_watcher():
 # ---- keeping it alive after setup ------------------------------------------------------------
 
 
-def test_registration_trigger_repeats_from_setup_on(stops):
+def test_a_time_trigger_repeats_from_setup_on(stops):
     # the logon trigger's repetition starts only at the next sign-in; /Run does not start it
+    from datetime import datetime
+
     fake = FakeOS()
-    manager(fake).install(EXE)
-    trigger = task(fake).find("t:Triggers/t:RegistrationTrigger", NS)
+    m = manager(fake)
+    m._now = lambda: datetime(2026, 12, 4, 16, 5, 7, 123456)
+    m.install(EXE)
+    trigger = task(fake).find("t:Triggers/t:TimeTrigger", NS)
     assert trigger is not None
+    assert trigger.find("t:StartBoundary", NS).text == "2026-12-04T16:05:07"  # now, local time
     assert trigger.find("t:Enabled", NS).text == "true"
     assert trigger.find("t:Repetition/t:Interval", NS).text == REPEAT
     assert trigger.find("t:Repetition/t:StopAtDurationEnd", NS).text == "false"

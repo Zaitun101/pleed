@@ -203,6 +203,16 @@ Zoom решает для каждой встречи и каждого чело�
 
 GigaAM расшифровывает только русский и требует, чтобы язык речи был задан русским (`general.language = "ru"`). При `auto` он пропускается, и работает следующий движок цепочки. Ему также нужен `ffmpeg` в `PATH`. См. [engines.ru.md](engines.ru.md#gigaam).
 
+### Windows: uv пишет «Access is denied», и pleed больше не запускается
+
+`uv tool install --force` (или другая переустановка всей программы) запускалась при работающей фоновой службе: Windows не даёт удалить Python службы, uv останавливается на середине, и `pleed` после этого пишет `uv trampoline failed` или не находится. Старый демон может ещё работать из памяти и держать порт 47811. Завершите его, затем установите заново и запустите настройку:
+
+```powershell
+Get-NetTCPConnection -LocalPort 47811 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
+Затем выполните команду установки из [install-windows.ru.md](install-windows.ru.md#1-установите-pleed) и `pleed setup`. Настройки, ключи и записи сохраняются. В следующий раз перед установкой поверх установленного pleed выполните `pleed uninstall --keep-data`; для `uv tool upgrade pleed` это не нужно.
+
 ### Где журналы?
 
 Фоновая служба пишет `daemon.log` в папку данных (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). `pleed serve` пишет журнал в терминал. В журналах никогда нет API-ключей, адресов календарей и токенов вебхука.

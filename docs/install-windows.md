@@ -33,6 +33,8 @@ The built browser extension comes with the package, so Node.js is not needed. Wh
 
 If PowerShell then says `pleed: The term 'pleed' is not recognized`, run `uv tool update-shell` and open a new PowerShell window (it adds uv's tool folder, `%USERPROFILE%\.local\bin`, to your `PATH`).
 
+To install again over an installed pleed (`uv tool install --force`, another branch, other extras), run `pleed uninstall --keep-data` first and `pleed setup` after: Windows does not let uv delete the files the running background service uses, and an install that fails half way leaves no working `pleed` ([troubleshooting](troubleshooting.md#windows-uv-says-access-is-denied-and-pleed-no-longer-starts)). `uv tool upgrade pleed` (see [Update](#update)) needs no such step.
+
 ### Install from a checkout
 
 If you want to change pleed or follow a branch, install from your own clone instead. The built extension is in the repository (`daemon/src/pleed/extension_dist/`), so this needs no Node.js either:

@@ -196,9 +196,20 @@ class _Server(uvicorn.Server):
     """uvicorn re-raises the signal that stopped it once it has shut down, which kills the process
     before any code after ``run()``; so cleanup runs inside the signal capture instead."""
 
-    def __init__(self, server_config: uvicorn.Config, on_exit: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        server_config: uvicorn.Config,
+        on_exit: Callable[[], None],
+        on_started: Callable[[], None] = lambda: None,
+    ) -> None:
         super().__init__(server_config)
         self._on_exit = on_exit
+        self._on_started = on_started
+
+    async def startup(self, sockets: list | None = None) -> None:
+        await super().startup(sockets)
+        if self.started:  # listening: this is the one daemon of the port (a failed bind exits)
+            self._on_started()
 
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
@@ -252,6 +263,7 @@ def serve(
         use_colors=False,
     )
     stopped = threading.Lock()
+    forget_pid: list[Callable[[], None]] = []
     stop_sweeper: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the sweeper runs
     stop_calendars: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the refresher runs
 
@@ -262,8 +274,16 @@ def serve(
         stop_calendars()
         queue.stop()
         log.info("queue stopped")
+        for forget in forget_pid:
+            forget()
 
-    server = _Server(server_config, shutdown)
+    def started() -> None:
+        # Windows: the service manager ends this very process when a stop request is not answered.
+        # Written once the port is ours, so a second daemon of the same home never takes the place
+        # of the first in the file, and a daemon whose stop event was taken is still found.
+        forget_pid.append(record_daemon())
+
+    server = _Server(server_config, shutdown, started)
     queue.start()
     stop_sweeper = _start_sweeper(store)
     stop_calendars = calendar.start_refresher(config.load).stop
@@ -273,16 +293,12 @@ def serve(
         server.should_exit = True
 
     stop_watch = watch_stop_event(stop_requested)
-    # Windows: the service manager ends this very process when a stop request is not answered; a
-    # second daemon of the same home (it will not get the port) must not take the first one's place.
-    forget_pid = record_daemon() if stop_watch.first else lambda: None
     log.info("pleed %s serving on http://%s:%d", pleed.__version__, HOST, settings.server.port)
     try:
         server.run()
     finally:
         shutdown()
         stop_watch()
-        forget_pid()
 
 
 # ---- setup and pairing -----------------------------------------------------------------

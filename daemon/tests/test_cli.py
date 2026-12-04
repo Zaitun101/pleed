@@ -805,12 +805,24 @@ def test_serve_stops_on_the_stop_event_and_records_its_pid(monkeypatch, pid_file
     assert pid_file == ["recorded", "forgotten"]
 
 
-def test_a_second_daemon_of_the_same_home_does_not_record_its_pid(monkeypatch, pid_file):
-    # the first daemon's pid file must stay: the manager may have to end that one
+def test_a_daemon_whose_stop_event_was_taken_still_records_its_pid(monkeypatch, pid_file):
+    # it holds the port, so it is the daemon the manager must be able to end
     write_port(free_port())
     monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon(first=False))
     result = invoke("serve")
     assert result.exit_code == 0, result.output
+    assert pid_file == ["recorded", "forgotten"]
+
+
+def test_a_daemon_that_cannot_get_the_port_records_no_pid(monkeypatch, pid_file):
+    # a second daemon of the same home must not take the first one's place in daemon.pid
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        write_port(taken.getsockname()[1])
+        monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon())
+        result = invoke("serve")
+    assert result.exit_code != 0
     assert pid_file == []
 
 

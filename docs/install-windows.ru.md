@@ -33,6 +33,8 @@ uv tool install --python 3.12 "pleed[faster,openai] @ git+https://github.com/Zai
 
 Если после этого PowerShell пишет `pleed: The term 'pleed' is not recognized`, выполните `uv tool update-shell` и откройте новое окно PowerShell (команда добавит папку программ uv, `%USERPROFILE%\.local\bin`, в `PATH`).
 
+Чтобы поставить pleed заново поверх установленного (`uv tool install --force`, другая ветка, другие дополнения), сначала выполните `pleed uninstall --keep-data`, а после установки `pleed setup`: Windows не даёт uv удалить файлы, которыми пользуется работающая фоновая служба, а установка, прерванная на середине, не оставляет рабочего `pleed` ([если что-то не так](troubleshooting.ru.md#windows-uv-пишет-access-is-denied-и-pleed-больше-не-запускается)). Для `uv tool upgrade pleed` (см. [Обновление](#обновление)) этого не нужно.
+
 ### Установка из клона репозитория
 
 Если вы хотите менять pleed или следить за веткой, ставьте из своего клона. Собранное расширение лежит в репозитории (`daemon/src/pleed/extension_dist/`), так что Node.js не нужен и здесь:
