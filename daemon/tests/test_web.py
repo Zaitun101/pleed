@@ -105,7 +105,7 @@ def _node(script: str):
         text=True,
         encoding="utf-8",
         check=True,
-        timeout=30,
+        timeout=120,  # a cold node start on a shared Windows CI runner has taken over 30 s
     ).stdout
     return json.loads(out)
 
