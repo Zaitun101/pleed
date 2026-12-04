@@ -100,7 +100,8 @@ def _node(script: str):
     if node is None:
         pytest.skip("node is not installed")
     out = subprocess.run(
-        [node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True, timeout=30
+        [node, "--input-type=module", "-e", script],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=30,
     ).stdout
     return json.loads(out)
 
@@ -755,7 +756,7 @@ def _provider_with_path(where: Path):
 def test_settings_name_the_settings_file_with_the_home_folder_as_tilde(store, pairing, auth):
     home = Path.home()
     for where, shown in [
-        (home / ".config" / "pleed" / "config.toml", "~/.config/pleed/config.toml"),
+        (home / ".config" / "pleed" / "config.toml", str(Path("~", ".config", "pleed", "config.toml"))),
         (Path("/etc/pleed/config.toml"), str(Path("/etc/pleed/config.toml"))),
     ]:
         app = create_app(store, _provider_with_path(where), pairing=pairing, chrome_extension_id="")

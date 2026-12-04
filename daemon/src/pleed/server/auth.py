@@ -58,18 +58,41 @@ def _same(a: str, b: str) -> bool:
 
 @contextmanager
 def _file_lock(path: Path) -> Iterator[None]:
-    """Exclusive cross-process lock on ``path`` (created if missing), held for the block."""
-    try:
-        import fcntl
-    except ImportError:  # Windows: an msvcrt.locking implementation can slot in here
-        raise NotImplementedError("cross-process file locking is only implemented for POSIX") from None
+    """Exclusive cross-process lock on ``path`` (created if missing), held for the block.
+
+    POSIX: ``flock``. Windows: ``msvcrt.locking`` on the file's first byte (a byte-range lock
+    the OS drops when the handle closes or the process dies, like ``flock``), retried until free.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if os.name == "nt":
+            _lock_windows(fd)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)  # closing the descriptor releases the lock
+
+
+def _lock_windows(fd: int) -> None:
+    """Block until this process holds the byte-range lock on byte 0 of ``fd``.
+
+    ``LK_LOCK`` gives up after 10 one-second tries and raises; the holders here keep the lock for
+    milliseconds, so a short non-blocking retry loop without a deadline is the closer match to
+    ``flock``'s plain blocking wait.
+    """
+    import msvcrt
+
+    while True:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.01)
 
 
 def _number(value: Any) -> float | None:

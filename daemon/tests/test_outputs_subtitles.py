@@ -36,7 +36,7 @@ def test_srt_hours_and_milliseconds():
         segments=[Segment(speaker_id="a", start_ms=3_725_042, end_ms=3_726_999, text="late")],
     )
     assert "01:02:05,042 --> 01:02:06,999\nA: late" in SrtWriter().render(
-        t, OutputSettings(type="srt", dir="/x"), {}
+        t, OutputSettings(type="srt", dir="~/x"), {}
     )
 
 

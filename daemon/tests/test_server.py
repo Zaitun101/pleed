@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -207,8 +208,9 @@ def test_tokens_stored_hashed_only_with_private_mode(pairing):
     raw = tokens_file.read_text()
     assert token not in raw
     assert hashlib.sha256(token.encode()).hexdigest() in raw
-    assert stat.S_IMODE(tokens_file.stat().st_mode) == 0o600
-    assert stat.S_IMODE((paths.config_dir() / "pairing.json").stat().st_mode) == 0o600
+    if os.name != "nt":  # Windows has no mode bits: the profile folder's ACL keeps the files private
+        assert stat.S_IMODE(tokens_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE((paths.config_dir() / "pairing.json").stat().st_mode) == 0o600
     assert len(token) >= 43  # 32 bytes, URL-safe base64
 
 
@@ -727,7 +729,8 @@ def test_lock_file_private_and_manager_still_works_across_threads(clock):
     for t in threads:
         t.join()
     assert len(tokens) == 8 and all(pm.valid(t) for t in tokens)
-    assert stat.S_IMODE((paths.config_dir() / ".pairing.lock").stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE((paths.config_dir() / ".pairing.lock").stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize(
