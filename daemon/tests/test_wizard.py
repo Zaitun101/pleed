@@ -851,9 +851,10 @@ def test_setup_help_documents_the_flags():
         "--custom",
     ):
         assert flag in output
-    flat = " ".join(result.output.split())
-    assert "ten-step wizard" in flat  # what --custom is for
-    assert "settings page" in flat  # where a plain `pleed setup` leaves the choices
+    # wrapped help (CI may ignore COLUMNS) puts the panel's border between two words
+    flat = "".join(re.sub(r"[─-╿]", "", output).split())
+    assert "ten-stepwizard" in flat  # what --custom is for
+    assert "settingspage" in flat  # where a plain `pleed setup` leaves the choices
 
 
 # ---- strings ---------------------------------------------------------------------------------
