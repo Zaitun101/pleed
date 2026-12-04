@@ -5,7 +5,9 @@ description = "Local daemon that transcribes per-participant call recordings cap
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+# Capped at the newest Python every dependency has wheels for (onnxruntime has none for 3.15 yet):
+# without a Python of its own a machine gets the newest uv can download, and the install would fail.
+requires-python = ">=3.11,<3.15"
 dependencies = [
     "pydantic>=2.6",
     "tomli-w>=1.0",
