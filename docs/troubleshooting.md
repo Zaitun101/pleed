@@ -32,11 +32,11 @@ Below: each check by id, then problems that are not a check.
 
 ### service_installed
 
-**What it means.** The background service (macOS: the launchd agent `io.github.pleed`, which starts pleed at login) is missing, installed but not running, or the service manager could not be asked.
+**What it means.** The background service (macOS: the launchd agent `io.github.pleed`; Windows: the Task Scheduler task `pleed`; both start pleed at login) is missing, installed but not running, or the service manager could not be asked.
 
 **Cause.** Setup was run with `--no-service` or skipped that step; the service crashed at start (a broken settings file, a missing package); or it was removed.
 
-**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`). On Linux and Windows the check says the service is not supported yet; run `pleed serve` instead.
+**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). On Windows the task starts pleed again within 5 minutes if it stopped; `Start-ScheduledTask pleed` starts it at once. On Linux the check says the service is not supported yet; run `pleed serve` instead.
 
 ### port_owner
 
@@ -205,4 +205,4 @@ GigaAM transcribes Russian only and needs the spoken language set to Russian (`g
 
 ### Where are the logs?
 
-The background service writes `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`). `pleed serve` logs to the terminal. Logs never contain API keys, calendar addresses or webhook tokens.
+The background service writes `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). `pleed serve` logs to the terminal. Logs never contain API keys, calendar addresses or webhook tokens.

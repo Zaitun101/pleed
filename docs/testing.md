@@ -11,7 +11,7 @@ Two layers: automated tests that run on every push (no browser, no microphone, n
 | Shared fixtures | `tests/fixtures/protocol/` | used by both of the above | one set of protocol messages that the daemon accepts and the extension produces. |
 | Acceptance grader | `tests/e2e/test_*.py` | `cd tests/e2e && uv sync && uv run pytest` | the script file, the cue list, the grader on synthetic transcripts (right speaker, wrong speaker, missing phrase, STT-noisy phrase, owner line to someone else, coverage), the CPU sampler's parser, and the guests' mute check on a fake page. No network, no macOS needed. |
 
-CI runs the Linux daemon job, the extension job and the e2e-harness job on every push and pull request. The macOS daemon job (`daemon-macos`) runs only when started by hand (Actions, ci, Run workflow).
+CI runs the Linux daemon job, the extension job and the e2e-harness job on every push and pull request. The macOS daemon job (`daemon-macos`) runs only when started by hand (Actions, ci, Run workflow). The Windows daemon job (`daemon-windows`, `windows-latest`) runs on every push and pull request too.
 
 `tests/fixtures/private/` (gitignored) is the only place for real captured payloads. `tests/e2e/audio/` (gitignored) holds the generated guest wavs.
 
@@ -32,7 +32,7 @@ The harness (`tests/e2e/`):
 | File | Role |
 |---|---|
 | `script_ru.txt` | the 5-minute script: 34 Russian phrases for Анна, Борис and «Ведущий» (the owner). Every phrase names its speaker («Говорит Анна, фраза три …»), so grading needs no timing alignment. |
-| `make_audio.py` | renders Анна's and Бориса's phrases to 48 kHz mono 16-bit wavs with macOS `say` (silence everywhere else), into `audio/`. Refuses overlapping slots. `--cues-only` rewrites `owner_cues.md`. |
+| `make_audio.py` | renders Анна's and Бориса's phrases to 48 kHz mono 16-bit wavs with macOS `say` or Windows SAPI (silence everywhere else), into `audio/`. Refuses overlapping slots. `--cues-only` rewrites `owner_cues.md`. |
 | `owner_cues.md` | the owner's printed cue list: his lines and the time to read each. |
 | `guests.py` | two Chromium guests (Playwright, fake camera, the wav as microphone) that knock on the Meet, Telemost or Zoom link (the platform comes from the link; `telemost.py` and `zoom.py` hold their join flows, `fakemic.py` the microphone those two use). Discord has no scripted guests: its guests are run by hand. |
 | `grade.py` | scores a transcript `.json` against the script. Exit 0 pass, 1 fail, 2 unreadable input, `--json` for machines. |
@@ -58,7 +58,7 @@ uv run playwright install chromium
 uv run make_audio.py
 ```
 
-`playwright install chromium` downloads Playwright's own Chromium for the guests; it does not touch your browsers. `make_audio.py` needs a Russian voice (Milena ships with macOS; add Yuri under System Settings > Accessibility > Spoken Content > System voice > Manage Voices for a male guest). With only one Russian voice both guests share it at different speeds; attribution never depends on the voice.
+`playwright install chromium` downloads Playwright's own Chromium for the guests; it does not touch your browsers. `make_audio.py` needs a Russian voice (Milena ships with macOS; add Yuri under System Settings > Accessibility > Spoken Content > System voice > Manage Voices for a male guest). With only one Russian voice both guests share it at different speeds; attribution never depends on the voice. On Windows the SAPI voice Irina (Windows Settings > Time & language > Speech > Manage voices, Russian) is enough; Playwright's Chromium must not live under a packaged app's redirected AppData, so set `PLAYWRIGHT_BROWSERS_PATH` to a plain folder if the guests fail with `spawn UNKNOWN`.
 
 Print `tests/e2e/owner_cues.md` or keep it on a second screen: the owner reads his ten lines from it.
 

@@ -56,7 +56,7 @@ tokens.json      sha256 of issued tokens (extension tokens do not expire; settin
 Data directory (`PLEED_HOME/data`, else the OS data directory):
 
 ```
-daemon.log                                      service log (macOS)
+daemon.log                                      service log (macOS, Windows)
 calendar/<id>.json                              last good copy of each calendar (events -2 .. +14 days)
 extension/chromium/  extension/firefox/          the bundled extension, copied for the browser to load
 sessions/aliases.json                           new session id -> canonical id (rejoins)
@@ -145,7 +145,7 @@ daemon/src/pleed/
   engines/base  __init__ (registry)  catalog  mlx_whisper  faster_whisper  gigaam
   engines/_cloud  openai_api  groq  deepgram  elevenlabs  fake
   outputs/__init__ (write_all)  base  naming  markdown  json_out  srt  vtt  txt  cues  templates/
-  service/base.py  macos.py                         ServiceManager interface and launchd
+  service/base.py  macos.py  windows.py             ServiceManager interface, launchd, Task Scheduler
   web/                                              settings page (vanilla JS modules, tokens.css, en/ru)
   extension_dist/                                   built extension (committed; rebuild with bundle.mjs)
 tests/fixtures/protocol/                            messages shared by daemon and extension tests
