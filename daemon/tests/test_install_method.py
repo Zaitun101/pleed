@@ -155,9 +155,7 @@ def test_install_hint_falls_back_to_the_generic_command(monkeypatch):
 # ---- repairing an install (no extra to add) --------------------------------------------------------
 
 
-EDITABLE = {
-    "tool": {"requirements": [{"name": "pleed", "extras": ["mlx", "openai"], "editable": SRC}]}
-}
+EDITABLE = {"tool": {"requirements": [{"name": "pleed", "extras": ["mlx", "openai"], "editable": SRC}]}}
 
 
 def test_repair_reinstalls_an_editable_uv_tool_with_the_extras_it_has():
@@ -330,9 +328,7 @@ def test_repairing_a_uv_tool_keeps_a_git_installed_gigaam():
         }
     }
     p = uv_plan(receipt, extra=None, packages=[])
-    assert p.display() == (
-        f"uv tool install --force --editable 'pleed @ {SRC_URI}' --with {GIGAAM_SHOWN}"
-    )
+    assert p.display() == (f"uv tool install --force --editable 'pleed @ {SRC_URI}' --with {GIGAAM_SHOWN}")
 
 
 # ---- under launchd: PATH=/usr/bin:/bin, no uv on PATH ---------------------------------------

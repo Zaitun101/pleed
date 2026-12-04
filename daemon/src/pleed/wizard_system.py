@@ -10,6 +10,7 @@ import ctypes
 import importlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,7 @@ from pleed import (
     secrets,
     service,
 )
+from pleed._proc import no_window
 from pleed.calendar import cache as calendar_cache
 from pleed.calendar.feeds import FeedError, normalize_url
 from pleed.engines import _hf
@@ -82,15 +84,64 @@ def _ram_bytes() -> int | None:
     return None
 
 
-def _has_nvidia() -> bool:
+# What CTranslate2's CUDA build needs to be worth recommending (faster-whisper with device=cuda):
+# a driver for CUDA 12, room for large-v3-turbo, and (Windows) the cuBLAS and cuDNN libraries,
+# which the Python wheels do not bring there. Short of any of these the CPU is the honest choice.
+CUDA_MIN_MAJOR = 12
+CUDA_MIN_VRAM_MIB = 3500  # a 4 GB card reports a little less
+_WINDOWS_CUDA_DLLS = (("cublas64_12.dll",), ("cudnn_ops64_9.dll", "cudnn64_9.dll"))
+_CUDA_VERSION = re.compile(r"CUDA Version:\s*(\d+)\.")
+
+
+def _nvidia_smi(*args: str) -> str | None:
     exe = shutil.which("nvidia-smi")
     if exe is None:
-        return False
+        return None
     try:
-        result = subprocess.run([exe, "-L"], capture_output=True, text=True, timeout=5, check=False)
+        result = subprocess.run(
+            [exe, *args],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=False,
+            **no_window(),
+        )
     except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _dll_loads(name: str) -> bool:
+    try:
+        ctypes.WinDLL(name)  # type: ignore[attr-defined]
+    except OSError:
         return False
-    return result.returncode == 0 and "GPU" in result.stdout
+    return True
+
+
+def cuda_usable(
+    smi: Callable[..., str | None] = _nvidia_smi,
+    *,
+    windows: bool = sys.platform == "win32",
+    dll_loads: Callable[[str], bool] = _dll_loads,
+) -> bool:
+    """An NVIDIA GPU that faster-whisper can use with CUDA here (see ``CUDA_MIN_*``)."""
+    summary = smi()
+    match = _CUDA_VERSION.search(summary or "")
+    if not match or int(match.group(1)) < CUDA_MIN_MAJOR:
+        return False
+    memory = smi("--query-gpu=memory.total", "--format=csv,noheader,nounits") or ""
+    sizes = [int(line) for line in (s.strip() for s in memory.splitlines()) if line.isdigit()]
+    if not sizes or max(sizes) < CUDA_MIN_VRAM_MIB:
+        return False
+    if windows:
+        return all(any(dll_loads(name) for name in names) for names in _WINDOWS_CUDA_DLLS)
+    return True
+
+
+def _has_nvidia() -> bool:
+    return cuda_usable()
 
 
 def _free_disk() -> int:

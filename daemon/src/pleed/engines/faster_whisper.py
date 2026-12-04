@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Mapping
 from typing import Any
@@ -14,10 +15,16 @@ from pleed.engines.base import EngineInfo, Progress
 
 __all__ = ["FasterWhisperEngine"]
 
+log = logging.getLogger(__name__)
+
 DEFAULT_MODEL = "large-v3-turbo"
 # What faster-whisper itself downloads of a model repo.
 _PATTERNS = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 _REQUIRED = (("config.json",), ("model.bin",))
+# Words in CTranslate2's errors when the GPU cannot be used after all: no CUDA 12 driver, cuBLAS or
+# cuDNN missing (the Windows wheels do not bring them), out of GPU memory.
+_GPU_FAILURES = ("cuda", "cublas", "cudnn", "gpu")
+CPU_COMPUTE_TYPE = "int8"
 
 
 class FasterWhisperEngine:
@@ -32,6 +39,7 @@ class FasterWhisperEngine:
         self._device = str(options.get("device") or "auto")
         self._compute_type = str(options.get("compute_type") or "auto")
         self._loaded: Any = None
+        self._path: str | None = None
         self._lock = threading.Lock()
 
     def available(self) -> tuple[bool, str]:
@@ -65,8 +73,25 @@ class FasterWhisperEngine:
 
                 path = _hf.fetch(self._repo(), _PATTERNS, progress, _REQUIRED)
                 progress(None, None, f"loading {self.model}")
-                self._loaded = WhisperModel(path, device=self._device, compute_type=self._compute_type)
+                self._path = path
+                try:
+                    self._loaded = WhisperModel(path, device=self._device, compute_type=self._compute_type)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    if not self._gpu_failure(exc):
+                        raise
+                    self._loaded = self._cpu_model(exc)
             return self._loaded
+
+    def _gpu_failure(self, exc: BaseException) -> bool:
+        return self._device != "cpu" and any(word in str(exc).lower() for word in _GPU_FAILURES)
+
+    def _cpu_model(self, exc: BaseException) -> Any:
+        """The same model on the CPU, for good: the GPU failed (see ``_GPU_FAILURES``)."""
+        from faster_whisper import WhisperModel
+
+        log.warning("faster-whisper cannot use the GPU (%s); transcribing on the CPU", exc)
+        self._device, self._compute_type = "cpu", CPU_COMPUTE_TYPE
+        return WhisperModel(self._path, device="cpu", compute_type=CPU_COMPUTE_TYPE)
 
     def transcribe(self, audio: np.ndarray, language: str | None) -> str:
         # Not safe for concurrent calls (one shared model): the pipeline is sequential, one job
@@ -74,6 +99,17 @@ class FasterWhisperEngine:
         if len(audio) == 0:
             return ""
         model = self._load(lambda *_: None)
+        try:
+            return self._transcribe(model, audio, language)
+        except (RuntimeError, OSError) as exc:  # cuBLAS/cuDNN are loaded at the first use, not on load
+            if not self._gpu_failure(exc):
+                raise
+            with self._lock:
+                self._loaded = self._cpu_model(exc)
+            return self._transcribe(self._loaded, audio, language)
+
+    @staticmethod
+    def _transcribe(model: Any, audio: np.ndarray, language: str | None) -> str:
         segments, _info = model.transcribe(
             np.ascontiguousarray(audio, dtype=np.float32),
             language=language,

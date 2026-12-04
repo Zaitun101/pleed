@@ -675,3 +675,60 @@ def test_hf_fetch_stops_at_the_next_chunk_once_cancelled(monkeypatch, tmp_path):
     # a new fetch starts uncancelled
     _hub_with_two_byte_bars(monkeypatch, tmp_path)
     assert _hf.fetch("org/model", None, lambda *a: None) == str(tmp_path)
+
+
+def test_faster_whisper_falls_back_to_the_cpu_when_cuda_libraries_are_missing(monkeypatch):
+    """Windows: CTranslate2 finds the GPU but cuBLAS is not installed; the error comes at the first
+    transcription. The engine moves to the CPU (int8) for good instead of failing every utterance."""
+    state = install_fake_faster(monkeypatch, [Seg("ok")])
+    import faster_whisper
+
+    real = faster_whisper.WhisperModel
+
+    class GpuBroken(real):
+        def __init__(self, path, **kwargs):
+            super().__init__(path, **kwargs)
+            self.device = kwargs["device"]
+
+        def transcribe(self, audio, **kwargs):
+            if self.device != "cpu":
+                raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+            return super().transcribe(audio, **kwargs)
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", GpuBroken)
+    engine = FasterWhisperEngine({"device": "cuda"})
+    assert engine.transcribe(SILENCE, "en") == "ok"
+    assert engine.transcribe(SILENCE, "en") == "ok"
+    assert [kw["device"] for _, kw in state["loads"]] == ["cuda", "cpu"]  # moved once
+    assert state["loads"][1][1]["compute_type"] == "int8"
+
+
+def test_faster_whisper_falls_back_when_the_gpu_model_cannot_load(monkeypatch):
+    state = install_fake_faster(monkeypatch, [Seg("ok")])
+    import faster_whisper
+
+    real = faster_whisper.WhisperModel
+
+    def load(path, **kwargs):
+        if kwargs["device"] == "cuda":
+            state["loads"].append((path, kwargs))
+            raise ValueError("This CTranslate2 package was not compiled with CUDA support")
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", load)
+    engine = FasterWhisperEngine({"device": "cuda"})
+    engine.prepare(lambda *a: None)
+    assert engine.transcribe(SILENCE, None) == "ok"
+    assert [kw["device"] for _, kw in state["loads"]] == ["cuda", "cpu"]
+
+
+def test_faster_whisper_other_errors_are_not_hidden(monkeypatch):
+    install_fake_faster(monkeypatch, [Seg("ok")])
+    import faster_whisper
+
+    def load(path, **kwargs):
+        raise RuntimeError("Unable to open file 'model.bin'")
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", load)
+    with pytest.raises(RuntimeError, match="model.bin"):
+        FasterWhisperEngine({"device": "cuda"}).prepare(lambda *a: None)

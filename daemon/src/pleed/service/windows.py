@@ -192,9 +192,7 @@ class TaskSchedulerManager:
             f"$t = Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK_NAME}' -ErrorAction SilentlyContinue; "
             "if ($t) { [string]$t.State } else { 'NotInstalled' }"
         )
-        result = self._call(
-            "query", ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
-        )
+        result = self._call("query", ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
         if result.returncode != 0:
             raise ServiceError(f"cannot read the scheduled task: {_message(result)}")
         state = (result.stdout or "").strip().splitlines()

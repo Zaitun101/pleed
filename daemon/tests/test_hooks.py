@@ -755,8 +755,6 @@ hooks.run_all(t, [], settings, pid_file=d / hooks.COMMAND_PID_FILE)
 """
 
 
-
-
 def test_run_command_is_killed_when_the_queue_kills_the_pipeline(tmp_path):
     from pleed.queue import subprocess_runner
 

@@ -101,7 +101,11 @@ def _node(script: str):
         pytest.skip("node is not installed")
     out = subprocess.run(
         [node, "--input-type=module", "-e", script],
-        capture_output=True, text=True, encoding="utf-8", check=True, timeout=30,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=30,
     ).stdout
     return json.loads(out)
 
