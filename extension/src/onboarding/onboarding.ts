@@ -6,7 +6,7 @@
  */
 
 import { stateFromError, stateFromHealth, type DaemonState } from "../background/api";
-import { INSTALL_OSES, PAIR_COMMAND, SERVE_COMMAND, SETUP_COMMAND, UV_URL, installCommand, installOs, type InstallOs } from "../shared/install";
+import { INSTALL_OSES, PAIR_COMMAND, SETUP_COMMAND, UV_URL, installCommand, installOs, type InstallOs } from "../shared/install";
 import type { StatusReply } from "../shared/messages";
 import { stateText } from "../popup/i18n";
 import { commandLine } from "../ui/command";
@@ -42,6 +42,8 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
   let testSeen = false;
   let os: InstallOs = "mac";
   let arch = "arm";
+  /** This computer runs a system pleed does not support (the tabs still show the commands). */
+  let unsupported = false;
   let inFlight: Promise<void> | null = null;
 
   // ---- static parts ------------------------------------------------------------------------
@@ -75,18 +77,11 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
   function renderInstall(): void {
     for (const input of osPicker.querySelectorAll("input")) input.checked = input.value === os;
     const parts: Child[] = [];
-    if (os === "win") {
-      parts.push(h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("daemon_note_win"))));
-    } else {
-      parts.push(
-        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon("external")))), commandLine(env, installCommand(os, arch))),
-        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr(os === "linux" ? "daemon_setup_linux" : "daemon_setup"))), commandLine(env, SETUP_COMMAND)),
-      );
-      if (os === "linux") {
-        const [before, after] = tr("daemon_note_linux").split("{command}");
-        parts.push(h("div", { class: "note" }, icon("terminal"), h("div", {}, before, h("code", {}, SERVE_COMMAND), after)));
-      }
-    }
+    if (unsupported) parts.push(h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("daemon_note_unsupported"))));
+    parts.push(
+      h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon("external")))), commandLine(env, installCommand(os, arch))),
+      h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr("daemon_setup"))), commandLine(env, SETUP_COMMAND)),
+    );
     installBox.replaceChildren(...parts.filter((p): p is HTMLElement => Boolean(p)));
   }
 
@@ -238,7 +233,9 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
   update();
   void env.platformInfo().then(
     (info) => {
-      os = installOs(info.os);
+      const system = installOs(info.os);
+      unsupported = system === null;
+      os = system ?? "mac";
       arch = info.arch;
       renderInstall();
     },

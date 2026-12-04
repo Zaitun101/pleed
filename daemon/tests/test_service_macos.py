@@ -177,7 +177,7 @@ def test_get_manager_picks_macos_and_defers_other_systems(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     assert isinstance(service.get_manager(), LaunchdManager)
     monkeypatch.setattr(sys, "platform", "linux")
-    with pytest.raises(NotImplementedError, match="planned: Linux"):
+    with pytest.raises(NotImplementedError, match="macOS and Windows only"):
         service.get_manager()
     monkeypatch.setattr(sys, "platform", "win32")
     assert type(service.get_manager()).__name__ == "TaskSchedulerManager"

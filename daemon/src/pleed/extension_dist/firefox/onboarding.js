@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-93927dcf1516" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-1cbdf1154ebe" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -442,14 +442,11 @@
     daemon_desc: "pleed runs in the background on this computer: it keeps the recordings and writes the transcripts.",
     os_label: "Your system",
     os_mac: "macOS",
-    os_linux: "Linux",
     os_win: "Windows",
     daemon_install: "Install pleed",
     daemon_uv: "needs uv",
     daemon_setup: "Set it up: it picks a speech engine, downloads the model and starts pleed at login",
-    daemon_setup_linux: "Set it up: it picks a speech engine and downloads the model",
-    daemon_note_linux: "On Linux pleed does not start by itself yet: keep {command} running in a terminal.",
-    daemon_note_win: "Windows is not supported yet: the background service and file locking work on macOS and Linux only.",
+    daemon_note_unsupported: "pleed runs on macOS and Windows; this system is not supported.",
     check_checking: "Checking\u2026",
     check_daemon_fail: "Not running yet",
     check_daemon_ok: "pleed {version} is running",
@@ -481,14 +478,11 @@
     daemon_desc: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 \u044D\u0442\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435: \u0445\u0440\u0430\u043D\u0438\u0442 \u0437\u0430\u043F\u0438\u0441\u0438 \u0438 \u043F\u0438\u0448\u0435\u0442 \u0440\u0430\u0441\u0448\u0438\u0444\u0440\u043E\u0432\u043A\u0438.",
     os_label: "\u0412\u0430\u0448\u0430 \u0441\u0438\u0441\u0442\u0435\u043C\u0430",
     os_mac: "macOS",
-    os_linux: "Linux",
     os_win: "Windows",
     daemon_install: "\u0423\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u0435 pleed",
     daemon_uv: "\u043D\u0443\u0436\u0435\u043D uv",
     daemon_setup: "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u0442\u0435: \u043A\u043E\u043C\u0430\u043D\u0434\u0430 \u0432\u044B\u0431\u0435\u0440\u0435\u0442 \u0434\u0432\u0438\u0436\u043E\u043A \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0432\u0430\u043D\u0438\u044F, \u0441\u043A\u0430\u0447\u0430\u0435\u0442 \u043C\u043E\u0434\u0435\u043B\u044C \u0438 \u0432\u043A\u043B\u044E\u0447\u0438\u0442 \u0437\u0430\u043F\u0443\u0441\u043A pleed \u043F\u0440\u0438 \u0432\u0445\u043E\u0434\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043C\u0443",
-    daemon_setup_linux: "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u0442\u0435: \u043A\u043E\u043C\u0430\u043D\u0434\u0430 \u0432\u044B\u0431\u0435\u0440\u0435\u0442 \u0434\u0432\u0438\u0436\u043E\u043A \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0432\u0430\u043D\u0438\u044F \u0438 \u0441\u043A\u0430\u0447\u0430\u0435\u0442 \u043C\u043E\u0434\u0435\u043B\u044C",
-    daemon_note_linux: "\u041D\u0430 Linux pleed \u043F\u043E\u043A\u0430 \u043D\u0435 \u0437\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u0441\u0430\u043C: \u0434\u0435\u0440\u0436\u0438\u0442\u0435 {command} \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u043D\u043E\u0439 \u0432 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B\u0435.",
-    daemon_note_win: "Windows \u043F\u043E\u043A\u0430 \u043D\u0435 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u0442\u0441\u044F: \u0444\u043E\u043D\u043E\u0432\u0430\u044F \u0441\u043B\u0443\u0436\u0431\u0430 \u0438 \u0431\u043B\u043E\u043A\u0438\u0440\u043E\u0432\u043A\u0430 \u0444\u0430\u0439\u043B\u043E\u0432 \u0440\u0430\u0431\u043E\u0442\u0430\u044E\u0442 \u0442\u043E\u043B\u044C\u043A\u043E \u043D\u0430 macOS \u0438 Linux.",
+    daemon_note_unsupported: "pleed \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 macOS \u0438 Windows; \u044D\u0442\u0430 \u0441\u0438\u0441\u0442\u0435\u043C\u0430 \u043D\u0435 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u0442\u0441\u044F.",
     check_checking: "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u044E\u2026",
     check_daemon_fail: "\u041F\u043E\u043A\u0430 \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430",
     check_daemon_ok: "pleed {version} \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442",
@@ -518,16 +512,16 @@
   // src/shared/install.ts
   var INSTALL_SOURCE = "git+https://github.com/Zaitun101/pleed#subdirectory=daemon";
   var SETUP_COMMAND = "pleed setup";
-  var SERVE_COMMAND = "pleed serve";
   var PAIR_COMMAND = "pleed pair";
   var UV_URL = "https://docs.astral.sh/uv/";
-  var INSTALL_OSES = ["mac", "linux", "win"];
+  var INSTALL_OSES = ["mac", "win"];
   function installOs(os) {
-    return os === "win" ? "win" : os === "mac" ? "mac" : "linux";
+    return os === "win" || os === "mac" ? os : null;
   }
   function installCommand(os, arch) {
     const local = os === "mac" && arch.startsWith("arm") ? "mlx" : "faster";
-    return `uv tool install "pleed[${local},openai] @ ${INSTALL_SOURCE}"`;
+    const python = os === "win" ? "--python 3.12 " : "";
+    return `uv tool install ${python}"pleed[${local},openai] @ ${INSTALL_SOURCE}"`;
   }
 
   // src/ui/dom.ts
@@ -875,6 +869,7 @@
     let testSeen = false;
     let os = "mac";
     let arch = "arm";
+    let unsupported = false;
     let inFlight = null;
     function step(id, n, title, desc, content) {
       const num = h("span", { class: "step-num", attrs: { "aria-hidden": "true" } });
@@ -903,18 +898,11 @@
     function renderInstall() {
       for (const input of osPicker.querySelectorAll("input")) input.checked = input.value === os;
       const parts = [];
-      if (os === "win") {
-        parts.push(h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("daemon_note_win"))));
-      } else {
-        parts.push(
-          h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon2("external")))), commandLine(env2, installCommand(os, arch))),
-          h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr(os === "linux" ? "daemon_setup_linux" : "daemon_setup"))), commandLine(env2, SETUP_COMMAND))
-        );
-        if (os === "linux") {
-          const [before, after] = tr("daemon_note_linux").split("{command}");
-          parts.push(h("div", { class: "note" }, icon2("terminal"), h("div", {}, before, h("code", {}, SERVE_COMMAND), after)));
-        }
-      }
+      if (unsupported) parts.push(h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("daemon_note_unsupported"))));
+      parts.push(
+        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon2("external")))), commandLine(env2, installCommand(os, arch))),
+        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr("daemon_setup"))), commandLine(env2, SETUP_COMMAND))
+      );
       installBox.replaceChildren(...parts.filter((p) => Boolean(p)));
     }
     const daemonStep = step("daemon", 1, tr("daemon_title"), tr("daemon_desc"), h("div", { class: "step-content" }, h("div", { class: "os-row" }, h("span", { class: "os-label" }, tr("os_label")), osPicker), installBox));
@@ -1045,7 +1033,9 @@
     update();
     void env2.platformInfo().then(
       (info) => {
-        os = installOs(info.os);
+        const system = installOs(info.os);
+        unsupported = system === null;
+        os = system ?? "mac";
         arch = info.arch;
         renderInstall();
       },

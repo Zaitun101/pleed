@@ -153,12 +153,23 @@ describe("onboarding live checks update", () => {
     await settle(vi);
     expect(env.copied).toEqual([installCommand("mac", "arm")]);
 
-    const linux = daemon.querySelector<HTMLInputElement>('input[value="linux"]')!;
-    linux.checked = true;
-    linux.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(commands()[0]).toBe(installCommand("linux", "x86-64"));
-    expect(text(daemon)).toMatch(/pleed serve/); // no background service on Linux yet
-    expect(text(daemon)).not.toMatch(/at login/);
+    expect(daemon.querySelector('input[value="linux"]')).toBeNull(); // macOS and Windows only
+    const win = daemon.querySelector<HTMLInputElement>('input[value="win"]')!;
+    win.checked = true;
+    win.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(commands()).toEqual([installCommand("win", "x86-64"), "pleed setup"]);
+    expect(text(daemon)).toMatch(/at login/); // Windows has the background service now
+    expect(text(daemon)).not.toMatch(/not supported/);
+  });
+
+  it("on a system pleed does not run on, says which systems it supports", async () => {
+    const env = fakeEnv();
+    env.daemon.up = false;
+    env.platform = { os: "linux", arch: "x86-64" };
+    const root = await open(env);
+    const daemon = step(root, "daemon");
+    expect(text(daemon)).toMatch(/macOS and Windows/);
+    expect(daemon.querySelector<HTMLInputElement>('input[value="mac"]')!.checked).toBe(true);
   });
 
   it("speaks Russian without the word «демон»", async () => {
@@ -176,14 +187,17 @@ describe("install command", () => {
     expect(installCommand("mac", "arm")).toBe(`uv tool install "pleed[mlx,openai] @ ${INSTALL_SOURCE}"`);
     expect(installCommand("mac", "arm64")).toBe(installCommand("mac", "arm"));
     expect(installCommand("mac", "x86-64")).toBe(`uv tool install "pleed[faster,openai] @ ${INSTALL_SOURCE}"`);
-    expect(installCommand("linux", "arm")).toBe(`uv tool install "pleed[faster,openai] @ ${INSTALL_SOURCE}"`);
-    expect(installCommand("win", "x86-64")).toBe(`uv tool install "pleed[faster,openai] @ ${INSTALL_SOURCE}"`);
+    // Windows: Python 3.12, as docs/install-windows.md says.
+    expect(installCommand("win", "x86-64")).toBe(`uv tool install --python 3.12 "pleed[faster,openai] @ ${INSTALL_SOURCE}"`);
   });
 
   it("is the command the README tells people to run, and the extras exist in the daemon package", () => {
     const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
     for (const doc of ["README.md", "README.ru.md", "docs/install-macos.md", "docs/install-macos.ru.md"]) {
       expect(readFileSync(join(repo, doc), "utf8"), doc).toContain(installCommand("mac", "arm"));
+    }
+    for (const doc of ["docs/install-windows.md", "docs/install-windows.ru.md"]) {
+      expect(readFileSync(join(repo, doc), "utf8"), doc).toContain(installCommand("win", "x86-64"));
     }
     const pyproject = readFileSync(join(repo, "daemon", "pyproject.toml"), "utf8");
     for (const extra of ["mlx", "faster", "openai"]) expect(pyproject).toMatch(new RegExp(`^${extra}\\s*=`, "m"));

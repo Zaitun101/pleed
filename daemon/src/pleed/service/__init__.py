@@ -10,7 +10,7 @@ __all__ = ["ServiceError", "ServiceManager", "ServiceStatus", "get_manager"]
 
 
 def get_manager() -> ServiceManager:
-    """The service manager of this OS. Linux is planned."""
+    """The service manager of this OS: launchd on macOS, Task Scheduler on Windows."""
     if sys.platform == "darwin":
         from pleed.service.macos import LaunchdManager
 
@@ -19,4 +19,4 @@ def get_manager() -> ServiceManager:
         from pleed.service.windows import TaskSchedulerManager
 
         return TaskSchedulerManager()
-    raise NotImplementedError("planned: Linux")
+    raise NotImplementedError("the background service runs on macOS and Windows only")
