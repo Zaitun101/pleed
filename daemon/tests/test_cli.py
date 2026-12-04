@@ -760,6 +760,87 @@ def test_serve_exits_1_with_the_config_error(caplog):
     assert any("absolute path" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
 
 
+class StopSoon:
+    """Stands in for ``watch_stop_event``: the service manager's stop request arrives a moment after
+    the start, as on Windows (runs on every OS)."""
+
+    def __init__(self, *, first: bool = True) -> None:
+        self.first = first
+        self.closed = False
+        self.names: list[str | None] = []
+
+    def __call__(self, on_stop, name=None):
+        import threading
+
+        from pleed.service.windows import StopWatch
+
+        self.names.append(name)
+        threading.Timer(1.0, on_stop).start()
+        return StopWatch(self.close, first=self.first)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def pid_file(monkeypatch) -> list[str]:
+    seen: list[str] = []
+
+    def record_daemon():
+        seen.append("recorded")
+        return lambda: seen.append("forgotten")
+
+    monkeypatch.setattr(cli_module, "record_daemon", record_daemon)
+    return seen
+
+
+def test_serve_stops_on_the_stop_event_and_records_its_pid(monkeypatch, pid_file):
+    write_port(free_port())
+    watch = StopSoon()
+    monkeypatch.setattr(cli_module, "watch_stop_event", watch)
+    result = invoke("serve")
+    assert result.exit_code == 0, result.output
+    assert watch.names == [None]  # the event of this PLEED_HOME
+    assert watch.closed
+    assert pid_file == ["recorded", "forgotten"]
+
+
+def test_a_second_daemon_of_the_same_home_does_not_record_its_pid(monkeypatch, pid_file):
+    # the first daemon's pid file must stay: the manager may have to end that one
+    write_port(free_port())
+    monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon(first=False))
+    result = invoke("serve")
+    assert result.exit_code == 0, result.output
+    assert pid_file == []
+
+
+def test_serve_takes_home_and_log_file_from_its_options(monkeypatch, tmp_path, pid_file):
+    # the Windows task has no environment of its own: both come as hidden options
+    home = tmp_path / "other home"
+    monkeypatch.setenv("PLEED_HOME", str(home))
+    port = free_port()
+    write_port(port)
+    monkeypatch.setenv("PLEED_HOME", str(tmp_path / "not this one"))
+    monkeypatch.setattr(sys, "stdout", sys.stdout)  # serve sends both to the log file
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    runner_streams = []  # the test runner's own streams: dropped, they would close its buffers
+    real_log_to_file = cli_module._log_to_file
+
+    def log_to_file(path):
+        runner_streams.extend([sys.stdout, sys.stderr])
+        real_log_to_file(path)
+
+    monkeypatch.setattr(cli_module, "_log_to_file", log_to_file)
+    monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon())
+    log = tmp_path / "logs" / "daemon.log"
+    result = invoke("serve", "--home", str(home), "--log-file", str(log))
+    assert result.exit_code == 0, result.output
+    assert os.environ["PLEED_HOME"] == str(home)
+    assert config.path().is_relative_to(home)
+    text = log.read_text(encoding="utf-8")
+    assert f"127.0.0.1:{port}" in text  # the server's own start line went to the file
+
+
 def test_engines_provider_falls_back_to_the_last_good_settings():
     provider = cli_module._engines_provider(config.Settings())
     assert {r["name"] for r in provider()} >= {"openai"}

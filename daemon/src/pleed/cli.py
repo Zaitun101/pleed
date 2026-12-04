@@ -48,7 +48,7 @@ from pleed.model import Transcript
 from pleed.queue import JobQueue, NotRetryable, has_audio, subprocess_runner
 from pleed.server import auth
 from pleed.server.app import create_app
-from pleed.service.windows import watch_stop_event
+from pleed.service.windows import record_daemon, watch_stop_event
 from pleed.store import SessionStore, UnknownSession
 from pleed.wizard_system import RealSystem
 from pleed.wizard_text import Texts
@@ -273,12 +273,16 @@ def serve(
         server.should_exit = True
 
     stop_watch = watch_stop_event(stop_requested)
+    # Windows: the service manager ends this very process when a stop request is not answered; a
+    # second daemon of the same home (it will not get the port) must not take the first one's place.
+    forget_pid = record_daemon() if stop_watch.first else lambda: None
     log.info("pleed %s serving on http://%s:%d", pleed.__version__, HOST, settings.server.port)
     try:
         server.run()
     finally:
         shutdown()
         stop_watch()
+        forget_pid()
 
 
 # ---- setup and pairing -----------------------------------------------------------------

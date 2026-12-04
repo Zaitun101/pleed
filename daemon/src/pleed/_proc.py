@@ -78,7 +78,7 @@ def track(proc: subprocess.Popen) -> None:
 def kill_tree(proc: subprocess.Popen) -> None:
     """Kill the child and everything it started: its process group on POSIX, its Job Object on
     Windows (only the child itself when it was never tracked)."""
-    if os.name == "posix":
+    if not _WINDOWS:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
         return

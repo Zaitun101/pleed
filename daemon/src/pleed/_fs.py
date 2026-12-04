@@ -8,6 +8,7 @@ import time
 __all__ = ["replace"]
 
 REPLACE_RETRY_S = 2.0
+_WINDOWS = os.name == "nt"
 
 
 def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
@@ -19,7 +20,7 @@ def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
     ``session.json`` in the daemon, ``pleed status`` reading the same file, Defender scanning a fresh
     transcript. The replace succeeds as soon as that handle is closed.
     """
-    if os.name != "nt":
+    if not _WINDOWS:
         os.replace(src, dst)
         return
     deadline = time.monotonic() + REPLACE_RETRY_S

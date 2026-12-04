@@ -6,15 +6,23 @@ can bring a dead daemon back. A Startup-folder shortcut or the ``Run`` registry 
 logon without rights, but nothing would restart the daemon after a crash.
 
 Keeping it alive: Task Scheduler's ``RestartOnFailure`` only covers a task that fails to *start*;
-a process that exits with an error is not restarted (tried on Windows 11 23H2). So the logon
-trigger repeats every 5 minutes for ever, and ``MultipleInstancesPolicy=IgnoreNew`` makes each
-repetition a no-op while the daemon runs; a daemon that died is back within 5 minutes. The
-extension's outbox keeps everything meanwhile.
+a process that exits with an error is not restarted (tried on Windows 11 23H2). So the triggers
+repeat every 5 minutes for ever, and ``MultipleInstancesPolicy=IgnoreNew`` makes each repetition a
+no-op while the daemon runs; a daemon that died is back within 5 minutes. The extension's outbox
+keeps everything meanwhile. Two triggers carry the repetition: the logon trigger (after every
+sign-in) and a registration trigger, which fires when setup registers the task and repeats from
+then on. With the logon trigger alone the repetition starts only at the next sign-in, and a
+daemon that dies after setup or an update would stay down until then (``schtasks /Run`` does not
+start a trigger's repetition).
 
-Stopping: Task Scheduler's «End» is a hard kill. Before that, the manager asks the daemon to stop
-by setting a named event (``stop_event_name``) the daemon waits on (``watch_stop_event``); the
-daemon then shuts down as on SIGTERM (queue stopped, jobs killed and retried at the next start)
-and the manager waits up to ``EXIT_TIMEOUT_S`` for the task to finish before ending it.
+Stopping: Task Scheduler's «End» is a hard kill, and only of the task's own process, the venv's
+``pythonw.exe`` launcher: the real interpreter, its child, lives on and keeps the port. So the
+manager first asks the daemon to stop by setting a named event (``stop_event_name``) the daemon
+waits on (``watch_stop_event``); the daemon then shuts down as on SIGTERM (queue stopped, jobs
+killed and retried at the next start). The manager waits up to ``EXIT_TIMEOUT_S``, then ends the
+task and terminates the daemon itself: its pid and process creation time are in ``daemon.pid`` in
+the data folder (written by the daemon at start), and the time is compared so a reused pid is
+never killed.
 
 There is no per-task environment in Task Scheduler: ``PLEED_HOME`` (when set) and the log file
 are passed as hidden options of ``pleed serve``. The task gets the user's normal environment,
@@ -25,6 +33,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
+import logging
 import os
 import subprocess
 import sys
@@ -34,7 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from pleed import paths
+from pleed import _fs, paths
 from pleed._proc import no_window
 from pleed.service.base import SERVE_ARGS, ServiceError, ServiceStatus
 
@@ -42,7 +52,10 @@ __all__ = [
     "EXIT_TIMEOUT_S",
     "REPEAT",
     "TASK_NAME",
+    "StopWatch",
     "TaskSchedulerManager",
+    "pid_path",
+    "record_daemon",
     "request_stop",
     "stop_event_name",
     "watch_stop_event",
@@ -55,6 +68,10 @@ REPEAT = "PT5M"  # how often a dead daemon is started again
 # (queue.STOP_GRACE_S + queue.KILL_WAIT_S at most, plus the HTTP server) fits well inside it.
 EXIT_TIMEOUT_S = 30
 _POLL_S = 0.25
+KILL_WAIT_S = 5  # how long a terminated daemon may take to be gone
+
+_WINDOWS = sys.platform == "win32"
+log = logging.getLogger(__name__)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -120,6 +137,13 @@ class TaskSchedulerManager:
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
     </LogonTrigger>
+    <RegistrationTrigger>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>{REPEAT}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </RegistrationTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -202,21 +226,29 @@ class TaskSchedulerManager:
         return None if value == "NotInstalled" else value
 
     def _stop(self) -> None:
-        """Ask a running daemon to stop, wait for it, then end the task if it is still running."""
-        try:
-            running = self._state() == "Running"
-        except ServiceError:
-            running = True  # unknown: still try to end it below
-        if not running:
+        """Ask a running daemon to stop and wait for it; then end the task and terminate the
+        daemon (the one in ``daemon.pid``) if either is still there."""
+        daemon = _recorded_daemon()
+        if not self._task_running() and daemon is None:
             return
         if request_stop():
             deadline = self._clock() + EXIT_TIMEOUT_S
             while self._clock() < deadline:
                 self._sleep(_POLL_S)
-                with contextlib.suppress(ServiceError):
-                    if self._state() != "Running":
-                        return
-        self._call("end", ["schtasks.exe", "/End", "/TN", TASK_NAME])  # not running any more is fine
+                if not self._task_running() and (daemon is None or not _processes.is_running(*daemon)):
+                    return
+        if self._task_running():
+            self._call("end", ["schtasks.exe", "/End", "/TN", TASK_NAME])  # not running any more is fine
+        if daemon is not None and _processes.terminate(*daemon, wait_s=KILL_WAIT_S):
+            log.info("ended the daemon (pid %d): it did not stop within %d s", daemon[0], EXIT_TIMEOUT_S)
+            with contextlib.suppress(OSError):
+                pid_path().unlink()
+
+    def _task_running(self) -> bool:
+        try:
+            return self._state() == "Running"
+        except ServiceError:
+            return True  # unknown: still try to end it
 
     def _schtasks(self, verb: str, *args: str) -> None:
         result = self._call(verb, ["schtasks.exe", *args])
@@ -269,6 +301,10 @@ def _current_user() -> str:
 _EVENT_MODIFY_STATE = 0x0002
 _SYNCHRONIZE = 0x00100000
 _WAIT_OBJECT_0 = 0
+_ERROR_ALREADY_EXISTS = 183
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_STILL_ACTIVE = 259
 
 
 def _kernel32():  # pragma: no cover - Windows only
@@ -286,12 +322,26 @@ def _kernel32():  # pragma: no cover - Windows only
     k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     k32.CloseHandle.restype = wintypes.BOOL
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.GetExitCodeProcess.restype = wintypes.BOOL
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetProcessTimes.restype = wintypes.BOOL
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4]
+    k32.TerminateProcess.restype = wintypes.BOOL
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     return k32
+
+
+def _last_error() -> int:  # pragma: no cover - Windows only
+    import ctypes
+
+    return ctypes.get_last_error()
 
 
 def request_stop(name: str | None = None) -> bool:
     """Set the stop event of the daemon (of this ``PLEED_HOME``); False when no daemon listens."""
-    if sys.platform != "win32":
+    if not _WINDOWS:
         return False
     k32 = _kernel32()
     handle = k32.OpenEventW(_EVENT_MODIFY_STATE, False, name or stop_event_name())
@@ -303,17 +353,38 @@ def request_stop(name: str | None = None) -> bool:
         k32.CloseHandle(handle)
 
 
-def watch_stop_event(on_stop: Callable[[], None], name: str | None = None) -> Callable[[], None]:
-    """Daemon side: call ``on_stop`` once the stop event is set. Returns a function that ends the
-    watch (and closes the event). A no-op off Windows."""
-    if sys.platform != "win32":
-        return lambda: None
+class StopWatch:
+    """What ``watch_stop_event`` returns: call it to end the watch. ``first`` is False when another
+    daemon of the same ``PLEED_HOME`` already holds the stop event and this one is not watching."""
+
+    def __init__(self, close: Callable[[], None] | None = None, *, first: bool = True) -> None:
+        self._close = close
+        self.first = first
+
+    def __call__(self) -> None:
+        if self._close is not None:
+            self._close()
+
+
+def watch_stop_event(on_stop: Callable[[], None], name: str | None = None) -> StopWatch:
+    """Daemon side: call ``on_stop`` once the stop event is set. Returns a ``StopWatch`` that ends
+    the watch (and closes the event). A no-op off Windows.
+
+    When the event already exists, another daemon of this ``PLEED_HOME`` is running (or one that
+    was asked to stop is still on its way out, its event still set): this daemon logs that and does
+    not watch, so a stop meant for the other one does not stop this one as it starts."""
+    if not _WINDOWS:
+        return StopWatch()
     import threading
 
     k32 = _kernel32()
     handle = k32.CreateEventW(None, True, False, name or stop_event_name())  # manual reset, not set
     if not handle:
-        return lambda: None
+        return StopWatch()
+    if _last_error() == _ERROR_ALREADY_EXISTS:
+        log.warning("another pleed daemon is already running for this home; not watching the stop event")
+        k32.CloseHandle(handle)
+        return StopWatch(first=False)
     k32_close = k32.CloseHandle
     done = threading.Event()
 
@@ -334,4 +405,105 @@ def watch_stop_event(on_stop: Callable[[], None], name: str | None = None) -> Ca
         thread.join(2)
         k32_close(handle)
 
-    return close
+    return StopWatch(close)
+
+
+# ---- the daemon's pid file ----------------------------------------------------------------------
+
+
+def pid_path() -> Path:
+    return paths.data_dir() / "daemon.pid"
+
+
+def record_daemon() -> Callable[[], None]:
+    """Daemon side: write this process's pid and creation time to ``daemon.pid``. Returns a function
+    that removes the file again while it still names this process. A no-op off Windows."""
+    if not _WINDOWS:
+        return lambda: None
+    pid = os.getpid()
+    created = _processes.created(pid)
+    if created is None:
+        return lambda: None
+    path = pid_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".daemon.pid.{pid}")
+    tmp.write_text(json.dumps({"pid": pid, "created": created}), encoding="utf-8")
+    _fs.replace(tmp, path)
+
+    def forget() -> None:
+        if _read_pid_file() == (pid, created):
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+    return forget
+
+
+def _read_pid_file() -> tuple[int, int] | None:
+    try:
+        data = json.loads(pid_path().read_text(encoding="utf-8"))
+        pid, created = data["pid"], data["created"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if all(isinstance(v, int) and not isinstance(v, bool) for v in (pid, created)):
+        return pid, created
+    return None
+
+
+def _recorded_daemon() -> tuple[int, int] | None:
+    """(pid, creation time) from ``daemon.pid`` while that very process still runs."""
+    if not _WINDOWS:
+        return None
+    recorded = _read_pid_file()
+    if recorded is None or not _processes.is_running(*recorded):
+        return None
+    return recorded
+
+
+class _Processes:  # pragma: no cover - Windows only; tests use a fake
+    """Processes by pid, with the creation time as the guard against a reused pid."""
+
+    def created(self, pid: int) -> int | None:
+        """The creation time (FILETIME ticks) of a running process; None when it is gone."""
+        k32 = _kernel32()
+        handle = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None
+        try:
+            return self._created(k32, handle)
+        finally:
+            k32.CloseHandle(handle)
+
+    @staticmethod
+    def _created(k32, handle) -> int | None:
+        import ctypes
+        from ctypes import wintypes
+
+        code = wintypes.DWORD()
+        if not k32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != _STILL_ACTIVE:
+            return None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+            return None
+        return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+    def is_running(self, pid: int, created: int) -> bool:
+        return self.created(pid) == created
+
+    def terminate(self, pid: int, created: int, *, wait_s: float) -> bool:
+        """Terminate the process while it is still the one created at ``created`` and wait for it
+        to be gone. True when it was terminated."""
+        k32 = _kernel32()
+        access = _PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE
+        handle = k32.OpenProcess(access, False, pid)
+        if not handle:
+            return False
+        try:
+            if self._created(k32, handle) != created or not k32.TerminateProcess(handle, 1):
+                return False
+            k32.WaitForSingleObject(handle, int(wait_s * 1000))
+            return True
+        finally:
+            k32.CloseHandle(handle)
+
+
+_processes = _Processes()

@@ -206,3 +206,178 @@ def test_stop_event_reaches_the_watcher():
     finally:
         close()
     assert not windows.request_stop(name)  # closed with the watcher
+
+
+# ---- keeping it alive after setup ------------------------------------------------------------
+
+
+def test_registration_trigger_repeats_from_setup_on(stops):
+    # the logon trigger's repetition starts only at the next sign-in; /Run does not start it
+    fake = FakeOS()
+    manager(fake).install(EXE)
+    trigger = task(fake).find("t:Triggers/t:RegistrationTrigger", NS)
+    assert trigger is not None
+    assert trigger.find("t:Enabled", NS).text == "true"
+    assert trigger.find("t:Repetition/t:Interval", NS).text == REPEAT
+    assert trigger.find("t:Repetition/t:StopAtDurationEnd", NS).text == "false"
+    assert trigger.find("t:Repetition/t:Duration", NS) is None  # repeats for ever
+
+
+# ---- the daemon's pid file and the forced stop (fakes: run on every OS) -----------------------
+
+
+class FakeProcesses:
+    """Processes by pid with creation times; ``terminate`` only hits the matching one."""
+
+    def __init__(self, running: dict[int, int] | None = None) -> None:
+        self.running = dict(running or {})
+        self.terminated: list[int] = []
+
+    def created(self, pid):
+        return self.running.get(pid)
+
+    def is_running(self, pid, created):
+        return self.running.get(pid) == created
+
+    def terminate(self, pid, created, *, wait_s):
+        if self.running.get(pid) != created:
+            return False
+        del self.running[pid]
+        self.terminated.append(pid)
+        return True
+
+
+@pytest.fixture
+def on_windows(monkeypatch) -> FakeProcesses:
+    procs = FakeProcesses()
+    monkeypatch.setattr(windows, "_WINDOWS", True)
+    monkeypatch.setattr(windows, "_processes", procs)
+    return procs
+
+
+def write_pid(pid, created):
+    windows.pid_path().parent.mkdir(parents=True, exist_ok=True)
+    windows.pid_path().write_text(f'{{"pid": {pid}, "created": {created}}}', encoding="utf-8")
+
+
+def test_the_daemon_records_itself_and_forgets_only_its_own_file(on_windows):
+    on_windows.running[os.getpid()] = 1234
+    forget = windows.record_daemon()
+    assert windows._read_pid_file() == (os.getpid(), 1234)
+    write_pid(os.getpid(), 999)  # a later daemon (same pid reused) took the file over
+    forget()
+    assert windows.pid_path().exists()
+    write_pid(os.getpid(), 1234)
+    forget()
+    assert not windows.pid_path().exists()
+
+
+def test_record_daemon_is_a_no_op_off_windows(monkeypatch):
+    monkeypatch.setattr(windows, "_WINDOWS", False)
+    windows.record_daemon()()
+    assert not windows.pid_path().exists()
+
+
+@pytest.mark.parametrize(
+    "content", ["", "not json", '{"pid": "1", "created": 2}', '{"pid": true, "created": 2}', "[]"]
+)
+def test_a_damaged_pid_file_names_no_daemon(on_windows, content):
+    on_windows.running[7] = 2
+    windows.pid_path().parent.mkdir(parents=True, exist_ok=True)
+    windows.pid_path().write_text(content, encoding="utf-8")
+    assert windows._recorded_daemon() is None
+
+
+def test_a_daemon_that_ignores_the_stop_is_terminated_after_the_task_ends(stops, on_windows):
+    # schtasks /End ends only the venv launcher: the interpreter in daemon.pid must be ended too
+    on_windows.running[4242] = 77
+    write_pid(4242, 77)
+    fake = FakeOS("Running")
+    clock = iter(range(0, 10_000))
+    m = manager(fake)
+    m._clock = lambda: next(clock)
+    m.uninstall()
+    assert stops == ["stop"]
+    assert "end" in fake.verbs() and fake.verbs()[-1] == "delete"
+    assert on_windows.terminated == [4242]
+    assert not windows.pid_path().exists()
+
+
+def test_a_leftover_daemon_is_terminated_even_when_the_task_is_not_running(stops, on_windows):
+    on_windows.running[4242] = 77
+    write_pid(4242, 77)
+    fake = FakeOS("Ready")
+    clock = iter(range(0, 10_000))
+    m = manager(fake)
+    m._clock = lambda: next(clock)
+    m.uninstall()
+    assert on_windows.terminated == [4242]
+    assert "end" not in fake.verbs()
+
+
+def test_a_daemon_that_stops_by_itself_is_not_terminated(stops, on_windows):
+    on_windows.running[4242] = 77
+    write_pid(4242, 77)
+    fake = FakeOS("Running")
+
+    def sleep(seconds):  # the daemon answers the stop request
+        on_windows.running.pop(4242, None)
+        fake.state = "Ready"
+
+    TaskSchedulerManager(run=fake, sleep=sleep).uninstall()
+    assert on_windows.terminated == []
+    assert "end" not in fake.verbs()
+
+
+def test_a_reused_pid_is_never_terminated(stops, on_windows):
+    on_windows.running[4242] = 99  # another process got the pid since
+    write_pid(4242, 77)
+    fake = FakeOS("Ready")
+    manager(fake).uninstall()
+    assert on_windows.terminated == []
+    assert stops == []  # nothing of ours runs: no stop request either
+
+
+class FakeKernel32:
+    def __init__(self) -> None:
+        self.closed: list[int] = []
+
+    def CreateEventW(self, attrs, manual, initial, name):
+        return 11
+
+    def CloseHandle(self, handle):
+        self.closed.append(handle)
+        return True
+
+    def WaitForSingleObject(self, handle, ms):
+        return windows._WAIT_OBJECT_0  # the event is set (left over from a stop request)
+
+
+def test_a_second_daemon_does_not_obey_the_first_ones_stop_event(monkeypatch, caplog):
+    k32 = FakeKernel32()
+    monkeypatch.setattr(windows, "_WINDOWS", True)
+    monkeypatch.setattr(windows, "_kernel32", lambda: k32)
+    monkeypatch.setattr(windows, "_last_error", lambda: windows._ERROR_ALREADY_EXISTS)
+    stopped = []
+    with caplog.at_level("WARNING"):
+        watch = windows.watch_stop_event(lambda: stopped.append(True), "pleed-test-event")
+    assert watch.first is False
+    assert stopped == []
+    assert k32.closed == [11]
+    assert any("already running" in r.getMessage() for r in caplog.records)
+    watch()  # closing it is harmless
+
+
+def test_the_first_daemon_obeys_its_stop_event(monkeypatch):
+    import threading
+
+    k32 = FakeKernel32()
+    monkeypatch.setattr(windows, "_WINDOWS", True)
+    monkeypatch.setattr(windows, "_kernel32", lambda: k32)
+    monkeypatch.setattr(windows, "_last_error", lambda: 0)
+    hit = threading.Event()
+    watch = windows.watch_stop_event(hit.set, "pleed-test-event")
+    assert watch.first is True
+    assert hit.wait(5)
+    watch()
+    assert k32.closed == [11]
