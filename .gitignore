@@ -13,3 +13,5 @@ tests/e2e/audio/
 
 # release files (extension/scripts/release-packages.mjs, the release workflow)
 /release/
+# web-ext sign leaves this in the folder it signed
+.amo-upload-uuid

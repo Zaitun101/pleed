@@ -9,6 +9,7 @@ browser profile: loading the extension is the user's step, and ``steps`` lists i
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import shlex
@@ -149,9 +150,13 @@ def signed_xpi_url(version: str) -> str:
     return f"{RELEASES_URL}/v{version}/pleed-firefox-{version}.xpi"
 
 
-def _download(url: str) -> bytes | None:
-    """The body at ``url``, or None when nothing is published there (404). Raises on network trouble."""
-    with httpx.stream("GET", url, follow_redirects=True, timeout=20.0) as response:
+def _http_get(url: str, *, transport: httpx.BaseTransport | None = None) -> bytes | None:
+    """The body at ``url``, or None when nothing is published there (404). Raises on network trouble,
+    another error status, or a body over the size limit. ``transport``: tests."""
+    with (
+        httpx.Client(transport=transport, follow_redirects=True, timeout=20.0) as http,
+        http.stream("GET", url) as response,
+    ):
         if response.status_code == 404:
             return None
         response.raise_for_status()
@@ -161,6 +166,9 @@ def _download(url: str) -> bytes | None:
             if len(body) > _SIGNED_MAX_BYTES:
                 raise ValueError(f"more than {_SIGNED_MAX_BYTES} bytes")
         return bytes(body)
+
+
+_download = _http_get  # replaced in tests: no test reaches GitHub
 
 
 def _signed_problem(data: bytes, build: str) -> str | None:
@@ -175,17 +183,33 @@ def _signed_problem(data: bytes, build: str) -> str | None:
             if "BUILD" not in names or archive.read("BUILD").decode("utf-8", "replace").strip() != build:
                 return "other_build"
             manifest = json.loads(archive.read("manifest.json"))
-    except (zipfile.BadZipFile, KeyError, ValueError):
+        gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
+        extension_id = gecko.get("id")
+    except Exception:  # any broken file (bad zip, bad JSON, odd shapes) is just not this extension
         return "not_extension"
-    gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
-    if gecko.get("id") != GECKO_ID:
+    if extension_id != GECKO_ID:
         return "other_extension"
     return None
 
 
+def _valid_signed(path: Path, build: str) -> bool:
+    try:
+        return path.is_file() and _signed_problem(path.read_bytes(), build) is None
+    except OSError:
+        return False
+
+
+def _remove(path: Path) -> None:
+    with contextlib.suppress(OSError):  # held open (Windows): the next run replaces or removes it
+        path.unlink(missing_ok=True)
+
+
 def _fetch_signed(version: str, build: str, target: Path) -> tuple[Path | None, str | None]:
-    """Download the signed build of ``version`` to ``target`` if it is ``build``; else remove a stale
-    ``target`` and say why. Never raises: no signed file only means the unsigned paths are shown."""
+    """The signed build of ``version`` at ``target``: kept when it already is ``build``, else
+    downloaded; when there is none, a stale ``target`` is removed and the reason returned. Never
+    raises: no signed file only means the unsigned paths are shown."""
+    if _valid_signed(target, build):
+        return target, None
     url = signed_xpi_url(version)
     try:
         data = _download(url)
@@ -196,7 +220,7 @@ def _fetch_signed(version: str, build: str, target: Path) -> tuple[Path | None, 
     if data is not None:
         note = _signed_problem(data, build)
     if note is not None:
-        target.unlink(missing_ok=True)
+        _remove(target)
         return None, note
     assert data is not None
     tmp = target.with_suffix(".xpi.tmp")
@@ -204,7 +228,7 @@ def _fetch_signed(version: str, build: str, target: Path) -> tuple[Path | None, 
         tmp.write_bytes(data)
         tmp.replace(target)
     except OSError:
-        tmp.unlink(missing_ok=True)
+        _remove(tmp)
         return None, "save_failed"
     return target, None
 
@@ -281,8 +305,8 @@ def install(
 
 def refresh_installed(*, bundle: Path | None = None, destination: Path | None = None) -> list[Installed]:
     """Re-copy this version's build over every family already installed under ``<data>/extension/``
-    (and rewrite ``pleed.xpi``, or download the signed one, where one was written before). Nothing
-    installed: nothing done.
+    (rewrite ``pleed.xpi`` where one was written before, and fetch the signed Firefox build of this
+    version). Nothing installed: nothing done.
     An upgrade calls this so a browser that loads the folder (or the .xpi) gets the new build on reload."""
     root = destination if destination is not None else paths.data_dir() / "extension"
     families: tuple[Family, ...] = ("chromium", "firefox")
@@ -291,7 +315,7 @@ def refresh_installed(*, bundle: Path | None = None, destination: Path | None = 
         if not (root / family).is_dir():
             continue
         make_xpi = family == "firefox" and (root / XPI_NAME).exists()
-        signed = family == "firefox" and (root / SIGNED_XPI_NAME).exists()
+        signed = family == "firefox"  # a Firefox-family install always prefers the signed build
         done.append(install(family, make_xpi=make_xpi, signed=signed, bundle=bundle, destination=root))
     return done
 

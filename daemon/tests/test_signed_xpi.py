@@ -44,10 +44,10 @@ def mac_with(monkeypatch, tmp_path):
     return install
 
 
-def signed_xpi(build: str = BUILD, *, signature: bool = True) -> bytes:
+def signed_xpi(build: str = BUILD, *, signature: bool = True, gecko_id: str = "extension@pleed") -> bytes:
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        gecko = {"browser_specific_settings": {"gecko": {"id": "extension@pleed"}}}
+        gecko = {"browser_specific_settings": {"gecko": {"id": gecko_id}}}
         archive.writestr("manifest.json", json.dumps(gecko))
         archive.writestr("BUILD", f"{build}\n")
         if signature:
@@ -130,14 +130,18 @@ def test_a_network_error_falls_back_without_a_traceback(bundle, mac_with, publis
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "note"),
     [
-        signed_xpi("firefox-ffffffffffff"),  # another build than the one in this package
-        signed_xpi(signature=False),  # not signed
-        b"not a zip",
+        (signed_xpi("firefox-ffffffffffff"), "other_build"),
+        (signed_xpi(signature=False), "not_signed"),
+        (signed_xpi(gecko_id="someone@else"), "other_extension"),
+        (b"not a zip", "not_extension"),
+        (None, "not_published"),
     ],
 )
-def test_a_file_that_is_not_this_signed_build_is_refused_and_a_stale_one_removed(bundle, published, body):
+def test_a_file_that_is_not_this_signed_build_is_refused_and_a_stale_one_removed(
+    bundle, published, body, note
+):
     answers, _ = published
     answers[URL] = body
     root = paths.data_dir() / "extension"
@@ -146,8 +150,31 @@ def test_a_file_that_is_not_this_signed_build_is_refused_and_a_stale_one_removed
     stale.write_bytes(b"old version")
     installed = extension_install.install("firefox", signed=True)
     assert installed.signed_xpi is None
-    assert installed.signed_note is not None
+    assert installed.signed_note == note
     assert not stale.exists()
+
+
+def test_a_valid_signed_build_on_disk_is_kept_without_downloading(bundle, published):
+    answers, asked = published
+    answers[URL] = signed_xpi()
+    first = extension_install.install("firefox", signed=True)
+    asked.clear()
+    answers[URL] = OSError("offline")
+    again = extension_install.install("firefox", signed=True)
+    assert asked == []  # nothing asked: the file on disk is this build
+    assert again.signed_xpi == first.signed_xpi and again.signed_xpi.is_file()
+
+
+def test_a_file_that_cannot_be_saved_gives_save_failed(bundle, published, monkeypatch):
+    answers, _ = published
+    answers[URL] = signed_xpi()
+
+    def refuse(self, data):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "write_bytes", refuse)
+    installed = extension_install.install("firefox", signed=True)
+    assert installed.signed_xpi is None and installed.signed_note == "save_failed"
 
 
 def test_no_build_id_in_the_bundle_asks_nothing(bundle, published):
@@ -163,22 +190,64 @@ def test_chromium_never_asks(bundle, published):
     assert asked == []
 
 
-def test_refresh_downloads_the_new_signed_build_where_one_was_installed(bundle, published):
+def test_refresh_downloads_the_signed_build_of_a_new_build(bundle, published):
     answers, asked = published
     answers[URL] = signed_xpi()
     root = paths.data_dir() / "extension"
     extension_install.install("firefox", signed=True)
+    (bundle / "firefox" / "BUILD").write_text("firefox-bbbbbbbbbbbb\n")  # an upgrade brought a new build
+    answers[URL] = signed_xpi("firefox-bbbbbbbbbbbb")
     asked.clear()
     done = extension_install.refresh_installed()
     assert asked == [URL]
     assert done[0].signed_xpi == root / extension_install.SIGNED_XPI_NAME
 
 
-def test_refresh_without_an_earlier_signed_build_asks_nothing(bundle, published):
-    _, asked = published
-    extension_install.install("firefox")
-    extension_install.refresh_installed()
-    assert asked == []
+def test_refresh_after_a_failed_download_still_tries_next_time(bundle, published):
+    answers, asked = published
+    extension_install.install("firefox", signed=True)  # offline: no signed file at all
+    answers[URL] = signed_xpi()
+    asked.clear()
+    done = extension_install.refresh_installed()
+    assert asked == [URL] and done[0].signed_xpi is not None
+
+
+# ---- the real download, against a fake server -----------------------------------------------
+
+
+def _transport(handler):
+    import httpx
+
+    return httpx.MockTransport(handler)
+
+
+def test_http_get_returns_the_body_and_follows_the_redirect():
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "github.com":
+            return httpx.Response(302, headers={"location": "https://objects.example/file.xpi"})
+        return httpx.Response(200, content=b"xpi bytes")
+
+    assert extension_install._http_get(URL, transport=_transport(handler)) == b"xpi bytes"
+
+
+def test_http_get_404_is_none_and_other_errors_raise():
+    import httpx
+
+    assert extension_install._http_get(URL, transport=_transport(lambda r: httpx.Response(404))) is None
+    with pytest.raises(httpx.HTTPStatusError):
+        extension_install._http_get(URL, transport=_transport(lambda r: httpx.Response(500)))
+
+
+def test_http_get_refuses_a_body_over_the_limit(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(extension_install, "_SIGNED_MAX_BYTES", 10)
+    with pytest.raises(ValueError):
+        extension_install._http_get(
+            URL, transport=_transport(lambda r: httpx.Response(200, content=b"x" * 11))
+        )
 
 
 def test_extension_path_prints_the_signed_build(bundle, mac_with, published):

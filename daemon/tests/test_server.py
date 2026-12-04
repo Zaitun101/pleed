@@ -280,6 +280,21 @@ def test_other_chrome_extension_and_null_origin_403(client, auth):
         assert r.status_code == 403, origin
 
 
+def test_default_app_allows_the_unpacked_and_the_store_extension(store, pairing, clock, queue, auth):
+    import pleed
+
+    app = create_app(store, ConfigProvider, queue, clock=clock, pairing=pairing)
+    c = TestClient(app, base_url=BASE)
+    assert pleed.CHROME_STORE_EXTENSION_ID == "jnpkgbafoigdbcekfmcpllmlhaiapoff"
+    for extension_id in (pleed.CHROME_EXTENSION_ID, pleed.CHROME_STORE_EXTENSION_ID):
+        origin = f"chrome-extension://{extension_id}"
+        r = c.get("/v1/status", headers={**auth, "Origin": origin})
+        assert r.status_code == 200, origin
+        assert r.headers["access-control-allow-origin"] == origin
+    r = c.get("/v1/status", headers={**auth, "Origin": f"chrome-extension://{CHROME_ID}"})
+    assert r.status_code == 403
+
+
 def test_chrome_origin_rejected_when_id_not_pinned(store, pairing, clock, queue, auth):
     app = create_app(store, ConfigProvider, queue, clock=clock, pairing=pairing, chrome_extension_id="")
     c = TestClient(app, base_url=BASE)

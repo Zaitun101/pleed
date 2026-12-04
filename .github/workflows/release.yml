@@ -32,7 +32,10 @@ jobs:
           daemon=$(sed -n 's/^version = "\(.*\)"$/\1/p' daemon/pyproject.toml | head -1)
           bundled=$(cat daemon/src/pleed/extension_dist/VERSION)
           echo "tag $version, extension $ext, daemon $daemon, bundle $bundled"
-          test "$version" = "$ext" && test "$version" = "$daemon" && test "$version" = "$bundled"
+          if [ "$version" != "$ext" ] || [ "$version" != "$daemon" ] || [ "$version" != "$bundled" ]; then
+            echo "::error::the tag, extension/package.json, daemon/pyproject.toml and the bundle VERSION differ"
+            exit 1
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: The committed bundle is a fresh build
@@ -54,7 +57,8 @@ jobs:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          npx web-ext sign \
+          # Pinned: this step holds the AMO secrets. Bump it on purpose.
+          npx --yes web-ext@10.9.0 sign \
             --source-dir ../daemon/src/pleed/extension_dist/firefox \
             --artifacts-dir ../release/signed \
             --channel unlisted \

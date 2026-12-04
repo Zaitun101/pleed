@@ -170,17 +170,19 @@ def _error(status: int, code: str, detail: Any = None, **extra: Any) -> JSONResp
 class GuardMiddleware(BaseHTTPMiddleware):
     """Host and origin checks, CORS headers, preflight, bearer-token check."""
 
-    def __init__(self, app: Any, *, pairing: auth.PairingManager, chrome_extension_id: str) -> None:
+    def __init__(
+        self, app: Any, *, pairing: auth.PairingManager, chrome_extension_ids: tuple[str, ...]
+    ) -> None:
         super().__init__(app)
         self.pairing = pairing
-        self.chrome_extension_id = chrome_extension_id
+        self.chrome_extension_ids = chrome_extension_ids
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         host = request.headers.get("host")
         origin = request.headers.get("origin")
         if not auth.host_allowed(host):
             return _error(403, "forbidden_host")
-        if not auth.origin_allowed(origin, host, self.chrome_extension_id):
+        if not auth.origin_allowed(origin, host, self.chrome_extension_ids):
             return _error(403, "forbidden_origin")
 
         if request.method == "OPTIONS" and origin is not None:
@@ -353,7 +355,8 @@ def create_app(
     pairing = pairing or auth.PairingManager(clock=lambda: clock() / 1000)
     build_log = build_log or extension_builds.BuildLog(pairing.dir)
     engine_test_lock = threading.Lock()
-    pinned_id = pleed.CHROME_EXTENSION_ID if chrome_extension_id is None else chrome_extension_id
+    # None: the known ids (unpacked and store); a string (tests): only that one, "" for none.
+    chrome_ids = pleed.CHROME_EXTENSION_IDS if chrome_extension_id is None else (chrome_extension_id,)
 
     async def health(request: Request) -> Response:
         return JSONResponse({"ok": True, "version": pleed.__version__, "protocol": pleed.PROTOCOL_VERSION})
@@ -698,7 +701,7 @@ def create_app(
     return Starlette(
         routes=routes,
         middleware=[
-            Middleware(GuardMiddleware, pairing=pairing, chrome_extension_id=pinned_id),
+            Middleware(GuardMiddleware, pairing=pairing, chrome_extension_ids=chrome_ids),
         ],
         exception_handlers={
             ApiError: on_api_error,

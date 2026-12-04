@@ -28,7 +28,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -269,14 +269,14 @@ def host_allowed(host_header: str | None) -> bool:
     return name in LOOPBACK_HOSTS
 
 
-def origin_allowed(origin: str | None, host_header: str | None, chrome_extension_id: str) -> bool:
-    """CORS policy: no Origin (curl, CLI), the pinned Chrome extension, any Firefox extension,
-    or the daemon's own origin (the ``/ui`` page). Everything else is refused."""
+def origin_allowed(origin: str | None, host_header: str | None, chrome_extension_ids: Sequence[str]) -> bool:
+    """CORS policy: no Origin (curl, CLI), one of the known Chrome extension ids, any Firefox
+    extension, or the daemon's own origin (the ``/ui`` page). Everything else is refused."""
     if origin is None:
         return True
     if origin.startswith("moz-extension://") and len(origin) > len("moz-extension://"):
         return True
-    if chrome_extension_id and origin == f"chrome-extension://{chrome_extension_id}":
+    if any(i and origin == f"chrome-extension://{i}" for i in chrome_extension_ids):
         return True
     return bool(host_header) and origin == f"http://{host_header}"
 
