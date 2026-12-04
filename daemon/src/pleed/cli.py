@@ -57,12 +57,27 @@ from pleed.wizard_ui import RichUI
 log = logging.getLogger("pleed")
 
 
+def _utf8_output() -> None:
+    """Windows: output that goes to a pipe or a file (``pleed doctor > out.txt``, a script, a scheduled
+    task) is in the ANSI code page, which has no ✓ or Cyrillic outside a Russian system, and the first
+    such character ended the command with a traceback. Write UTF-8 there instead; a real console is
+    already Unicode (Python writes it through the wide-character console API)."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if stream is not None and encoding != "utf8" and hasattr(stream, "reconfigure"):
+            with contextlib.suppress(Exception):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 class _App(typer.Typer):
     """The root command. A package missing inside a command (a lazy import, such as the calendar
     libraries) prints the same one line as at startup: typer's own exception display would otherwise show
     its traceback before ``deps``' hook is reached."""
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        _utf8_output()
         try:
             return super().__call__(*args, **kwargs)
         except ImportError as error:
