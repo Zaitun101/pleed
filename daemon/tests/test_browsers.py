@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 from pathlib import Path
+
+import pytest
 
 from pleed import browsers
 
@@ -96,6 +99,7 @@ def test_detect_windows_without_env_roots_is_empty():
     assert browsers.detect("Windows", env={}) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no executable bit: every file counts")
 def test_detect_linux_fixture_tree(tmp_path):
     bin_dir = tmp_path / "usr-bin"
     chromium = touch(bin_dir / "chromium", executable=True)

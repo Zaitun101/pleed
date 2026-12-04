@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pleed import secrets
+from pleed import _fs, secrets
 from pleed._proc import child_options, kill_tree, reap, track
 from pleed.config import Settings
 from pleed.model import Transcript
@@ -315,7 +315,7 @@ def _write_pid_file(pid_file: Path, pid: int) -> None:
     tmp = pid_file.with_name(f".{pid_file.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(str(pid), encoding="utf-8")
-        os.replace(tmp, pid_file)
+        _fs.replace(tmp, pid_file)
     except OSError:
         log.warning("could not write %s", pid_file)
     finally:

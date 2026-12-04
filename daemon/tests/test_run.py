@@ -603,7 +603,7 @@ def test_missing_or_unreadable_session_json_does_not_break_processing(session):
 # ---- memory: a long call is never held in RAM ----------------------------------------------------
 
 LONG_CALL = """
-import json, math, resource, sys
+import json, math, sys
 from pathlib import Path
 import numpy as np
 from pleed.config import Settings
@@ -612,6 +612,17 @@ from pleed.pipeline import run, vad
 SR = 16_000
 
 def rss_mb():
+    if sys.platform == "win32":  # peak working set: the Windows high-water mark
+        import ctypes
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_ulong), ("faults", ctypes.c_ulong), ("peak", ctypes.c_size_t),
+                        ("rest", ctypes.c_size_t * 7)]
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        me = ctypes.windll.kernel32.GetCurrentProcess()
+        ctypes.windll.psapi.GetProcessMemoryInfo(me, ctypes.byref(c), c.cb)
+        return c.peak / (1024 * 1024)
+    import resource
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024  # bytes vs KiB
 

@@ -31,6 +31,8 @@ from typing import Any
 
 import numpy as np
 
+from pleed import _fs
+
 __all__ = [
     "CHUNK_MS",
     "SR",
@@ -65,7 +67,7 @@ def load_chunks(path: Path) -> list[dict[str, Any]]:
     """Read ``<stream>.chunks.jsonl`` (``{seq, t, offset, len}`` per line), ordered by seq."""
     out: list[dict[str, Any]] = []
     if path.exists():
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             try:
                 rec = json.loads(line)
             except ValueError:
@@ -231,9 +233,11 @@ def decode_to_pcm16(webm: Path, out: Path) -> int:
         if error:
             log.warning("%s damaged, kept %.1f s of audio: %s", name, samples / SR, error)
         source = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
-        meta_tmp.write_text(json.dumps({"v": _META_VERSION, "warning": error, "source": source}))
-        os.replace(tmp, out)
-        os.replace(meta_tmp, meta)  # last: a cache without its sidecar is stale, never wrongly fresh
+        meta_tmp.write_text(
+            json.dumps({"v": _META_VERSION, "warning": error, "source": source}), encoding="utf-8"
+        )
+        _fs.replace(tmp, out)
+        _fs.replace(meta_tmp, meta)  # last: a cache without its sidecar is stale, never wrongly fresh
     except DecodeError:
         out.unlink(missing_ok=True)  # the old cache belongs to content that is gone
         raise
@@ -250,7 +254,7 @@ def _meta_path(cache: Path) -> Path:
 def _read_sidecar(cache: Path) -> dict[str, Any] | None:
     """The cache's sidecar of the current version; None when missing, unreadable or older."""
     try:
-        meta = json.loads(_meta_path(cache).read_text())
+        meta = json.loads(_meta_path(cache).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if (

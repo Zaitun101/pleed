@@ -277,6 +277,7 @@ def test_one_failing_output_does_not_stop_the_others(tmp_path):
 
 def test_missing_dirs_are_created_and_home_expanded(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows: what ~ means there
     s = Settings(outputs=[OutputSettings(type="markdown", dir="~/a/b/c")])
     [path] = write_all(make_transcript(), s)
     assert path.parent == tmp_path / "a" / "b" / "c" and path.is_file()
@@ -471,7 +472,8 @@ def test_an_unexpected_error_in_one_output_is_reported_and_the_rest_still_writte
     with pytest.raises(OutputError) as err:
         write_all(t, s, manifest)
     assert [f[0] for f in err.value.failures] == ["markdown"]  # the JSON name has no date in it
-    assert "too large" in err.value.failures[0][2]
+    # the date overflows: OverflowError on POSIX, OSError (EINVAL) from the Windows C runtime
+    assert any(word in err.value.failures[0][2] for word in ("too large", "Invalid argument"))
     assert [p.name for p in err.value.written] == ["plain.json"]
     assert "1:json" in json.loads(manifest.read_text(encoding="utf-8"))
 

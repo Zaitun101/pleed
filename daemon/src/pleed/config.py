@@ -14,7 +14,7 @@ from typing import Any, Literal
 import tomli_w
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import paths
+from . import _fs, paths
 
 log = logging.getLogger("pleed.config")
 
@@ -203,7 +203,7 @@ def save(settings: Settings) -> None:
             f.write(_dump(settings))
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_name, target)
+        _fs.replace(tmp_name, target)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise

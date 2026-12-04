@@ -9,13 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import secrets
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
-from pleed import paths
+from pleed import _fs, paths
 
 __all__ = ["CachedEvent", "CalendarCache", "cache_dir", "load", "load_raw", "remove", "save", "save_raw"]
 
@@ -82,7 +81,7 @@ def _write(target: Path, data: bytes) -> None:
     tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, target)
+        _fs.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
 

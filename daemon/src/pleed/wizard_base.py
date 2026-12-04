@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import pleed
-from pleed import config, paths
+from pleed import _fs, config, paths
 from pleed.browsers import Browser
 from pleed.doctor import Check
 from pleed.engines.catalog import MODELS, ModelInfo
@@ -397,7 +397,7 @@ def write_progress(data: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
-        os.replace(tmp, target)
+        _fs.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

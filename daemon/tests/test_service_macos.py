@@ -51,11 +51,13 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: what ~ means there
     return home
 
 
 @pytest.fixture
-def manager(launchctl, fake_home) -> LaunchdManager:
+def manager(launchctl, fake_home, monkeypatch) -> LaunchdManager:
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)  # a test on Windows has no uid
     m = LaunchdManager()
     m._sleep = lambda s: None
     return m
@@ -78,7 +80,7 @@ def test_launchd_plist_content(manager, launchctl, fake_home):
     assert plist["StandardOutPath"] == log
     assert plist["StandardErrorPath"] == log
     assert paths.data_dir().is_dir()  # launchd does not create the log's directory
-    uid = os.getuid()
+    uid = 501
     assert launchctl.calls == [
         ["bootout", f"gui/{uid}/{LABEL}"],
         ["bootstrap", f"gui/{uid}", str(plist_path)],
@@ -133,7 +135,7 @@ def test_uninstall_boots_out_and_removes_the_plist(manager, launchctl):
     manager.install(EXE)
     launchctl.calls.clear()
     manager.uninstall()
-    assert launchctl.calls == [["bootout", f"gui/{os.getuid()}/{LABEL}"]]
+    assert launchctl.calls == [["bootout", f"gui/501/{LABEL}"]]
     assert not manager.plist_path().exists()
 
 
@@ -174,7 +176,8 @@ def test_launchctl_missing_is_a_service_error(manager, monkeypatch):
 def test_get_manager_picks_macos_and_defers_other_systems(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     assert isinstance(service.get_manager(), LaunchdManager)
-    for other in ("linux", "win32"):
-        monkeypatch.setattr(sys, "platform", other)
-        with pytest.raises(NotImplementedError, match="planned: step 6"):
-            service.get_manager()
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(NotImplementedError, match="planned: Linux"):
+        service.get_manager()
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert type(service.get_manager()).__name__ == "TaskSchedulerManager"

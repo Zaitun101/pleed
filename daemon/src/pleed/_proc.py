@@ -20,7 +20,16 @@ import weakref
 from pathlib import Path
 from typing import Any
 
-__all__ = ["alive", "child_options", "kill_group_of_file", "kill_tree", "no_window", "reap", "track"]
+__all__ = [
+    "alive",
+    "child_options",
+    "kill_group_of_file",
+    "kill_tree",
+    "no_window",
+    "python_child_env",
+    "reap",
+    "track",
+]
 
 _WINDOWS = sys.platform == "win32"
 
@@ -30,6 +39,13 @@ def no_window() -> dict[str, Any]:
     if _WINDOWS:
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
+
+
+def python_child_env() -> dict[str, str]:
+    """Environment for a pleed Python child whose output is read as UTF-8: on Windows a pipe
+    otherwise uses the ANSI code page, which cannot carry every name or path (an emoji in a call
+    title, Cyrillic on a Western system) and turns a print of one into a crash."""
+    return {**os.environ, "PYTHONIOENCODING": "utf-8"}
 
 
 def child_options() -> dict[str, Any]:

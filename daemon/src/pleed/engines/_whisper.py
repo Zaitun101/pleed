@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Iterable
 from importlib.util import find_spec
+from pathlib import Path
 
 __all__ = ["NO_SPEECH_THRESHOLD", "TEMPERATURES", "expand_model", "join", "keep_segment", "module_available"]
 
@@ -26,7 +26,7 @@ def keep_segment(text: str, *, no_speech_prob: float, avg_logprob: float) -> boo
 
 def expand_model(model: str) -> str:
     """A model option starting with ``~`` is a path in the home directory."""
-    return os.path.expanduser(model) if model.startswith("~") else model
+    return str(Path(model).expanduser()) if model.startswith("~") else model
 
 
 def join(texts: Iterable[str]) -> str:

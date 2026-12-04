@@ -463,8 +463,8 @@ def test_reveal_and_launch_per_os():
         ["open", "-R", str(folder)],
         f'explorer /select,"{folder}"',
         ["xdg-open", str(folder)],
-        ["open", "-a", "/Apps/Chrome.app"],
-        ["/Apps/Chrome.app"],
+        ["open", "-a", str(chrome.app_path)],
+        [str(chrome.app_path)],
     ]
     assert not extension_install.launch_browser(
         browsers.Browser("arc", "Arc", "chromium", None), system="Darwin", run=run

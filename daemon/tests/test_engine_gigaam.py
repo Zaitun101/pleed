@@ -204,7 +204,7 @@ def test_prepare_loads_the_model_once_with_the_options(gigaam):
     e.prepare(lambda done, total, message: seen.append(message))
     e.transcribe(TONE, "ru")
     e.transcribe(TONE, "ru")
-    assert gigaam.loads == [("v4_ctc", {"device": "cpu", "download_root": "/models"})]
+    assert gigaam.loads == [("v4_ctc", {"device": "cpu", "download_root": str(Path("/models"))})]
     assert any("v4_ctc" in m for m in seen)
 
 

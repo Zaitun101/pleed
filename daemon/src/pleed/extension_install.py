@@ -9,7 +9,6 @@ browser profile: loading the extension is the user's step, and ``steps`` lists i
 
 from __future__ import annotations
 
-import os
 import shlex
 import shutil
 import subprocess
@@ -19,7 +18,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from pleed import paths
+from pleed import _fs, paths
 from pleed import reveal as reveal_cmd
 from pleed.browsers import Browser, Family
 
@@ -122,7 +121,7 @@ def _target(family: Family) -> str:
     return "chrome" if family == "chromium" else "firefox"
 
 
-_rename = os.replace  # replaced in tests to force a failing step
+_rename = _fs.replace  # replaced in tests to force a failing step
 
 
 def install_failed_message(error: Exception, lang: str) -> str:
@@ -178,7 +177,7 @@ def install(
         raise
     shutil.rmtree(old, ignore_errors=True)  # best effort: a leftover is cleaned by the next run
     version_file = bundle / "VERSION"
-    version = version_file.read_text().strip() if version_file.is_file() else "unknown"
+    version = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "unknown"
     xpi: Path | None = None
     xpi_error: str | None = None
     if make_xpi and family == "firefox":

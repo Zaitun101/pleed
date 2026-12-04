@@ -56,7 +56,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from pleed import paths
+from pleed import _fs, paths
 from pleed.protocol import (
     SESSION_ID_RE,
     STREAM_RE,
@@ -189,7 +189,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
         fh.write(data)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    _fs.replace(tmp, path)
 
 
 class _Stream:
@@ -689,7 +689,7 @@ class SessionStore:
             target = path.with_name(f"{path.name}.corrupt-{stamp}-{n}")
             n += 1
         log.warning("aliases.json is unreadable; moved to %s and starting empty", target.name)
-        os.replace(path, target)
+        _fs.replace(path, target)
         return {}
 
     def _save_aliases(self) -> None:

@@ -397,6 +397,7 @@ def test_faster_whisper_options_override_model_device_and_compute_type(monkeypat
 
 def test_a_model_option_starting_with_tilde_is_a_home_path(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows: what ~ means there
     (tmp_path / "m").mkdir()
     assert FasterWhisperEngine({"model": "~/m"}).model == str(tmp_path / "m")
     assert MlxWhisperEngine({"model": "~/m"}).model == str(tmp_path / "m")

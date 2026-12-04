@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from pleed import paths
+from pleed import _fs, paths
 
 __all__ = ["BUILD_FILE", "LOG_FILE", "TARGETS", "BuildLog", "bundled", "target_of", "token_key"]
 
@@ -125,7 +125,7 @@ class BuildLog:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f)
-            os.replace(tmp, self.path)
+            _fs.replace(tmp, self.path)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

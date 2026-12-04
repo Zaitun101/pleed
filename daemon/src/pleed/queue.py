@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pleed._proc import child_options, kill_group_of_file, kill_tree, reap, track
+from pleed._proc import child_options, kill_group_of_file, kill_tree, python_child_env, reap, track
 from pleed.hooks import COMMAND_PID_FILE, HOOKS_FAILED
 from pleed.store import REUSE_MARKERS, SessionInfo, SessionStore, UnknownSession
 
@@ -140,7 +140,9 @@ def subprocess_runner(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             errors="replace",
+            env=python_child_env(),
             **child_options(),
         )
     except OSError as exc:

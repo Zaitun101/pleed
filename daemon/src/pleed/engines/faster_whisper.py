@@ -40,7 +40,8 @@ class FasterWhisperEngine:
         return True, ""
 
     def _repo(self) -> str:
-        if "/" in self.model or self.model.startswith("."):  # repo id or a path
+        # a repo id or a path (Windows: C:\models\x or a relative .\x)
+        if "/" in self.model or "\\" in self.model or self.model.startswith("."):
             return self.model
         try:
             from faster_whisper.utils import _MODELS  # size name -> repo id; not public API

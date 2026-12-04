@@ -10,6 +10,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
+from pleed import _fs
 from pleed.config import OutputSettings
 from pleed.model import Speaker, Transcript
 from pleed.outputs.naming import candidates
@@ -125,7 +126,7 @@ def atomic_replace(target: Path, data: bytes) -> None:
     """Write ``target`` (overwriting it) by temp file + rename."""
     tmp = _temp_file(target.parent, data)
     try:
-        os.replace(tmp, target)
+        _fs.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -153,7 +154,7 @@ def publish_new(directory: Path, name: str, data: bytes, taken: Collection[Path]
                     raise
                 if target.exists():
                     continue
-                os.replace(tmp, target)
+                _fs.replace(tmp, target)
             return target
         raise AssertionError("unreachable")  # candidates() never ends
     finally:

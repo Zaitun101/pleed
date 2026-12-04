@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+import pytest
 
 from pleed import install_method
 from pleed.install_method import plan
 
 TOOLS = Path("/home/u/.local/share/uv/tools")
 MLX = ["mlx-whisper>=0.4"]
+# An editable checkout as uv's receipt names it: an absolute path of this OS.
+SRC = r"C:\src\ct\daemon" if os.name == "nt" else "/src/ct/daemon"
+SRC_URI = Path(SRC).as_uri()
+SRC2 = r"C:\src\pleed\daemon" if os.name == "nt" else "/src/pleed/daemon"
 
 
 def uv_plan(receipt, extra="mlx", packages=MLX):
@@ -49,7 +56,7 @@ def test_uv_tool_editable_checkout_with_python_and_with():
     receipt = {
         "tool": {
             "requirements": [
-                {"name": "pleed", "extras": ["mlx"], "editable": "/src/pleed/daemon"},
+                {"name": "pleed", "extras": ["mlx"], "editable": SRC2},
                 {"name": "rich"},
             ],
             "python": "3.12",
@@ -64,7 +71,7 @@ def test_uv_tool_editable_checkout_with_python_and_with():
         "--python",
         "3.12",
         "--editable",
-        "pleed[mlx,faster] @ file:///src/pleed/daemon",
+        f"pleed[mlx,faster] @ {Path(SRC2).as_uri()}",
         "--with",
         "rich",
     ]
@@ -149,14 +156,14 @@ def test_install_hint_falls_back_to_the_generic_command(monkeypatch):
 
 
 EDITABLE = {
-    "tool": {"requirements": [{"name": "pleed", "extras": ["mlx", "openai"], "editable": "/src/ct/daemon"}]}
+    "tool": {"requirements": [{"name": "pleed", "extras": ["mlx", "openai"], "editable": SRC}]}
 }
 
 
 def test_repair_reinstalls_an_editable_uv_tool_with_the_extras_it_has():
     p = uv_plan(EDITABLE, extra=None, packages=["icalendar>=7,<8"])
     assert p.method == "uv-tool"
-    assert p.display() == ("uv tool install --force --editable 'pleed[mlx,openai] @ file:///src/ct/daemon'")
+    assert p.display() == f"uv tool install --force --editable 'pleed[mlx,openai] @ {SRC_URI}'"
 
 
 def test_repair_of_a_uv_tool_without_extras_names_the_bare_package():
@@ -313,7 +320,7 @@ def test_repairing_a_uv_tool_keeps_a_git_installed_gigaam():
     receipt = {
         "tool": {
             "requirements": [
-                {"name": "pleed", "editable": "/src/ct/daemon"},
+                {"name": "pleed", "editable": SRC},
                 {
                     "name": "gigaam",
                     "extras": ["torch"],
@@ -324,7 +331,7 @@ def test_repairing_a_uv_tool_keeps_a_git_installed_gigaam():
     }
     p = uv_plan(receipt, extra=None, packages=[])
     assert p.display() == (
-        f"uv tool install --force --editable 'pleed @ file:///src/ct/daemon' --with {GIGAAM_SHOWN}"
+        f"uv tool install --force --editable 'pleed @ {SRC_URI}' --with {GIGAAM_SHOWN}"
     )
 
 
@@ -357,6 +364,7 @@ def test_no_pip_and_no_uv_gives_no_command_rather_than_one_that_fails():
     assert found.display() == ""
 
 
+@pytest.mark.skipif(os.name == "nt", reason="launchd and the XDG folder: macOS and Linux")
 def test_current_plan_under_launchds_path(monkeypatch, tmp_path):
     """The daemon under launchd: no uv on PATH, uv's tools folder is the XDG one on macOS too."""
     home = tmp_path / "home"
@@ -371,6 +379,7 @@ def test_current_plan_under_launchds_path(monkeypatch, tmp_path):
     uv.chmod(0o755)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: what ~ means there
     monkeypatch.delenv("UV_TOOL_DIR", raising=False)
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setattr(install_method.sys, "prefix", str(tool))
@@ -383,3 +392,16 @@ def test_current_plan_under_launchds_path(monkeypatch, tmp_path):
     assert found.method == "uv-tool"
     assert found.command[0] == str(uv)  # found beyond PATH; shown as plain `uv`
     assert found.display() == "uv tool install --force 'pleed[mlx,faster]'"
+
+
+def test_uv_tool_dir_without_uv_on_windows_is_in_roaming_appdata(monkeypatch, tmp_path):
+    r"""uv keeps its tools in %APPDATA%\uv\tools on Windows (``uv tool dir``), not under platformdirs'
+    local folder."""
+    monkeypatch.setattr(install_method.os, "name", "nt")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    install_method._uv_tool_dir.cache_clear()
+    try:
+        assert install_method._uv_tool_dir(None) == tmp_path / "Roaming" / "uv" / "tools"
+    finally:
+        install_method._uv_tool_dir.cache_clear()

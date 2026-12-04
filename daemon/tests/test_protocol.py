@@ -30,7 +30,7 @@ EXPECTED_TYPES = [
 
 
 def load(name: str):
-    return json.loads((FIXTURES / name).read_text())
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
 def test_protocol_version_is_the_package_constant():

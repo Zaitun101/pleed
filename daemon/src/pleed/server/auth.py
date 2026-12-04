@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from pleed import paths
+from pleed import _fs, paths
 
 log = logging.getLogger(__name__)
 
@@ -242,7 +242,7 @@ class PairingManager:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f)
-            os.replace(tmp, self.dir / name)
+            _fs.replace(tmp, self.dir / name)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

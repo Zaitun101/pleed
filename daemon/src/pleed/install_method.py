@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
+from pleed._proc import no_window
+
 __all__ = [
     "ENGINE_EXTRAS",
     "ENGINE_REQUIREMENTS",
@@ -56,7 +58,11 @@ _EXTRA_MARKER = re.compile(r"""extra\s*==\s*["']([^"']+)["']""")
 # "none": no pip and no uv in this environment, so no exact command can be given.
 Method = Literal["uv-tool", "pipx", "pip", "uv-pip", "none"]
 # Where uv puts itself when it is not on PATH (the daemon under launchd sees only the system folders).
-_UV_PLACES = ("~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", "~/.cargo/bin/uv")
+_UV_PLACES = (
+    ("~/.local/bin/uv.exe", "~/.cargo/bin/uv.exe")
+    if os.name == "nt"
+    else ("~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", "~/.cargo/bin/uv")
+)
 
 
 @dataclass(frozen=True)
@@ -203,7 +209,14 @@ def _uv_tool_dir(uv: str | None) -> Path | None:
     if uv:
         try:
             result = subprocess.run(
-                [uv, "tool", "dir"], capture_output=True, text=True, timeout=10, check=False
+                [uv, "tool", "dir"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",  # uv writes UTF-8 to a pipe: a Cyrillic user folder in the path
+                errors="replace",
+                timeout=10,
+                check=False,
+                **no_window(),
             )
         except (OSError, subprocess.TimeoutExpired):
             result = None
@@ -211,8 +224,8 @@ def _uv_tool_dir(uv: str | None) -> Path | None:
             return Path(result.stdout.strip())
     if os.name != "nt":  # uv's own rule on macOS and Linux (not platformdirs' Application Support)
         return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "uv" / "tools"
-    data = _user_data_dir("uv")
-    return data / "tools" if data else None
+    appdata = os.environ.get("APPDATA")  # uv's rule on Windows: the roaming folder
+    return Path(appdata) / "uv" / "tools" if appdata else None
 
 
 def _find_uv() -> str | None:

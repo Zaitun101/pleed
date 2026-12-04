@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from pleed import config, engines
+from pleed._proc import no_window, python_child_env
 
 __all__ = ["CHILD_TIMEOUT_S", "SAMPLE", "load_sample", "run_in_child", "run_sample"]
 
@@ -100,7 +101,17 @@ def run_in_child(name: str, timeout_s: float = CHILD_TIMEOUT_S) -> dict[str, Any
     too (``error_code: failed``)."""
     argv = [sys.executable, "-m", "pleed.engine_sample", name]
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, check=False)
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=python_child_env(),
+            timeout=timeout_s,
+            check=False,
+            **no_window(),
+        )
     except subprocess.TimeoutExpired:
         return {"ok": False, "error_code": "failed", "error": f"no answer within {timeout_s:.0f} s"}
     except OSError as exc:

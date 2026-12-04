@@ -36,7 +36,7 @@ from typing import Any
 
 import numpy as np
 
-from pleed import config, engines, hooks, outputs
+from pleed import _fs, config, engines, hooks, outputs
 from pleed.config import Settings
 from pleed.engines.base import (
     AllEnginesFailed,
@@ -542,7 +542,7 @@ def write_transcript(session_dir: Path, transcript: Transcript) -> Path:
     tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(transcript.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp, target)
+        _fs.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
     return target
