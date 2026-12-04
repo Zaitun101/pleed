@@ -16,26 +16,30 @@ Machine: Windows 11 Pro 23H2 (10.0.22631), GeForce MX250 (driver 451.67, CUDA 11
 | Daemon test suite on Windows | green (was ~95 failed + 79 errors); extension 959/960 and e2e harness green |
 | Pairing-file lock (`server/auth.py`) | done: msvcrt byte-range lock |
 | Windows ServiceManager | done: Task Scheduler logon task; live: installed by setup, running, daemon answers |
+| Review (PR #1): restart after setup | done: a time trigger (StartBoundary = registration time, PT5M) next to the logon trigger. Live: after setup `Get-ScheduledTaskInfo pleed` shows NextRunTime; killed the daemon and its launcher at 16:35, back on the port at 16:39:39 (the scheduled run). A registration trigger was tried first: it started the task once but showed no NextRunTime |
+| Review: forced stop | done: the daemon writes `daemon.pid` (pid + creation time) once it listens; after the 30 s the manager ends the task and terminates that process (creation time compared). Live: the pid in the file is the real interpreter (child of the venv launcher). Stop event taken by another process before the daemon started: the daemon logged "another pleed daemon is already running" and ignored the stop; `pleed uninstall --keep-data` took 34 s and left no `pythonw.exe`, no listener on 47811, no `daemon.pid` |
+| Review: tests on fakes for every OS | done: `_fs.replace` retries and deadline, `_lock_windows` through a fake `msvcrt`, `track`/`kill_tree` with a fake `_win`, stop event with a fake kernel32 (ALREADY_EXISTS), pid file and forced stop with fake processes, `serve` with the stop event, `--home`, `--log-file`, and a daemon that cannot bind writing no pid |
 | wizard_system (`pwd`, `getuid`) | done: display name via GetUserNameExW |
 | browsers / extension_install / reveal | done: default browser from registry, file-dialog hint per OS |
 | Engines: faster-whisper, CUDA | done: CUDA only with driver CUDA>=12, VRAM>=4 GB, cuBLAS+cuDNN; CPU int8 fallback |
 | keyring on Credential Manager | done: WinVaultKeyring set/get/delete works |
 | Processes | done: Job Objects, no console windows, stop event instead of SIGTERM |
-| CI `windows-latest` job | added |
+| CI `windows-latest` job | added; PR #1 green on 39fae14 (daemon, daemon-windows, extension, e2e-harness, package; daemon-macos runs by hand only). The one failure before: the `pleed setup --help` test, wrapped inside the help panel at CI widths |
 | Docs: install-windows (en/ru), README, troubleshooting, architecture, testing | done (express setup from main merged in) |
 | Live: install, setup, doctor | install OK (after Python cap); `pleed setup --non-interactive` OK: model, service, extension copy; doctor all green except pairing |
 | Live: service survives sign-out / reboot | owner (agent may not reboot) |
 | Live: Chrome pairing | done: loaded unpacked, paired with `pleed pair`, doctor fully green |
 | Live: consent banner | done: Ask mode banner shown on Meet, "Yes" started recording (old banner; the new top-centre banner from main is installed but Chrome has not reloaded it yet) |
 | Live: Meet with e2e guests | done 2026-12-04: guests right speaker 20/20 = 100 %, coverage 1.0, owner misattributed 0, not incomplete. Guest recall 20/24 (4 phrases missed by `small` on CPU, the model setup picks for this 8 GB laptop). Owner phrases not read (host mic off), so the full gate was not run. Guest names were typed by hand as 1/2; graded after mapping ids to names by content |
-| Live: upgrade while the service runs | done: `uv tool upgrade pleed` + `pleed setup --non-interactive` with the daemon running: no file locks, doctor green |
+| Live: upgrade while the service runs | done: `uv tool upgrade pleed` + `pleed setup --non-interactive` with the daemon running: no file locks, doctor green. But `uv tool install --force` while it runs fails half way (`Access is denied` on the venv's `Scripts`) and leaves no working `pleed`: documented (uninstall --keep-data first, recovery in troubleshooting) |
 | Live: Telemost, Zoom, Discord | open (not run on Windows) |
 | Live: kill daemon mid-call, close browser mid-call | open |
 | Firefox family | skipped (not installed; owner's call) |
 
 ## Decisions
 - Service = per-user Task Scheduler logon task from XML: works without admin (tested). `RestartOnFailure` does not restart a process that exits with an error (tested), so the trigger repeats every 5 min with `IgnoreNew`.
-- Graceful stop on Windows: named event `Local\pleed-stop-<hash of config dir>`; the manager sets it, waits 30 s, then `schtasks /End`.
+- Graceful stop on Windows: named event `Local\pleed-stop-<hash of config dir>`; the manager sets it, waits 30 s, then `schtasks /End` and terminates the pid in `daemon.pid` (only `/End` left the real interpreter running).
+- `daemon.pid` is written when the server listens, not at the very start: holding the port is what makes a daemon the one of its home, so a daemon whose stop event is taken is still found, and a second daemon that cannot bind never overwrites the first one's pid.
 - Children in Job Objects: a venv `python.exe` is a launcher; killing it alone left the real interpreter running.
 - Data in `%LOCALAPPDATA%\pleed\{config,data}` (platformdirs alone gives `pleed\pleed`).
 - `requires-python <3.15`: without a Python uv picked 3.15, onnxruntime has no wheels for it. Docs will use `--python 3.12`.
