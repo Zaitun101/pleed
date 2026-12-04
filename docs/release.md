@@ -2,7 +2,7 @@
 
 ## Chrome extension id and signing key
 
-The Chrome extension id is pinned: the manifest carries a `key` (the public key, `extension/key.pub.txt`), so every build of the extension, loaded from anywhere, gets the same id. The daemon's CORS check allows exactly that id (`CHROME_EXTENSION_ID` in `daemon/src/pleed/__init__.py`); `daemon/tests/test_extension_id.py` fails if the two ever drift.
+The Chrome extension id is pinned: the manifest carries a `key` (the public key, `extension/key.pub.txt`), so every build of the extension, loaded from anywhere, gets the same id. The daemon's CORS check allows that id and the Chrome Web Store's (`CHROME_EXTENSION_ID` and `CHROME_STORE_EXTENSION_ID` in `daemon/src/pleed/__init__.py`); `daemon/tests/test_extension_id.py` fails if the pinned id and the key ever drift.
 
 The matching private key is kept outside the repo (`*.pem` is gitignored); back it up in a password manager. It is needed only to pack a signed `.crx` with that id; loading the unpacked build needs only the public key.
 
@@ -50,4 +50,4 @@ Load `dist/chrome` with "Load unpacked" in `chrome://extensions` (developer mode
 
 `pleed setup` (and `pleed extension`) downloads `pleed-firefox-<version>.xpi` of its own version from that release, keeps it only if its `BUILD` matches the bundled Firefox build and it is signed, and otherwise shows the unsigned paths. `node extension/scripts/release-packages.mjs` makes the zip and the source archive locally (into `release/`, git-ignored).
 
-The Chrome Web Store upload is by hand in the developer dashboard (https://chrome.google.com/webstore/devconsole). The store gives the extension its own id; the daemon's CORS check must allow it next to the unpacked build's id before the store version can pair.
+The Chrome Web Store upload is by hand in the developer dashboard (https://chrome.google.com/webstore/devconsole). The store gave the extension its own id (`CHROME_STORE_EXTENSION_ID`, `jnpkgbafoigdbcekfmcpllmlhaiapoff`), which the daemon's CORS check allows next to the unpacked build's.

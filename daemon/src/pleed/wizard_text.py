@@ -249,7 +249,7 @@ _EN: dict[str, str] = {
     "extension.paired_before": "browsers paired: {count}",
     "extension.refreshed": (
         "extension files updated: reload pleed on the browser's extensions page (Firefox-family "
-        "browsers that installed the .xpi: install it again from the same file)"
+        "browsers that installed an .xpi: install the file listed below again)"
     ),
     "extension.skipped": "You can add the extension later:",
     "extension.no_browser": "No supported browser found (Chrome, Edge, Brave, Firefox, Zen and others)",
@@ -592,7 +592,7 @@ _RU: dict[str, str] = {
     "extension.paired_before": "подключено браузеров: {count}",
     "extension.refreshed": (
         "файлы расширения обновлены: перезагрузите pleed на странице расширений браузера (браузеры "
-        "семейства Firefox, где ставили .xpi: установите его заново из того же файла)"
+        "семейства Firefox, где ставили .xpi: установите заново файл из списка ниже)"
     ),
     "extension.skipped": "Расширение можно добавить позже:",
     "extension.no_browser": "Не найден поддерживаемый браузер (Chrome, Edge, Brave, Firefox, Zen и другие)",

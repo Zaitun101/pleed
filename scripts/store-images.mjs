@@ -48,7 +48,7 @@ const PAGES = {
   ),
   "screenshot-2": slide(
     "You decide what is recorded",
-    "pleed asks on every call, or records the platforms you choose. The toolbar icon turns red while it records.",
+    "pleed asks on every call, or records the platforms you choose. The toolbar icon shows a red REC badge while it records.",
     `<img class="shot" src="${img("popup-consent.png")}" style="position:absolute; left:60px; top:80px; width:300px;">
      <img class="shot" src="${img("popup-ready.png")}" style="position:absolute; left:400px; top:130px; width:300px;">`,
   ),

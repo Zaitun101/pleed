@@ -35,7 +35,7 @@ HTTP (all except `/v1/health` and `/v1/pair` need `Authorization: Bearer <token>
 - Calendars (settings page; added within v1, new endpoints only): `GET /v1/calendars → [{id, label, self_emails, enabled, url_hint, last_sync: {at, ok, error, error_code, fix, event_count} | null}]`; `POST /v1/calendars {url, label?, self_emails?, id?} → 201` (the calendar as listed; the https address is checked with one fetch, `400 bad_feed` with `detail` when it is not an iCalendar feed; `id` of an existing calendar replaces its address); `DELETE /v1/calendars/{id} → {ok}`; `POST /v1/calendars/{id}/test → {ok, error, error_code, fix, at, event_count, next: [{title, start, end, has_call_link}]}` (syncs now). `error_code` is stable for translation (`bad_address`, `link_rejected`, `web_page`, `not_ical`, `unreadable`, `redirects`, `http_error`, `timeout`, `too_large`, `network`, `not_modified`, `no_secret`, `unexpected`); `fix` is the English repair hint (null when the sync worked). The secret address is never returned: `url_hint` is `https://host/…`. `PUT /v1/settings` may edit only a calendar's `label`, `self_emails` and `enabled`: another key (such as `url`) is `400 calendar_field_read_only`, adding or dropping calendars `400 calendars_managed`.
 - `GET /ui/` (static settings page; it reads its token from the URL fragment)
 
-CORS: only `chrome-extension://<pinned id>`, any `moz-extension://*`, and same-origin `/ui`. Any other `Origin` → 403.
+CORS: only `chrome-extension://<id>` for the known ids (the unpacked build's pinned id and the Chrome Web Store id, `CHROME_EXTENSION_IDS`), any `moz-extension://*`, and same-origin `/ui`. Any other `Origin` → 403.
 
 ## Parsing rules
 

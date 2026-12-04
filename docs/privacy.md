@@ -6,7 +6,7 @@ pleed records other people's voices, so here is exactly what it keeps, where, fo
 
 ## What leaves your computer
 
-By default, nothing. pleed has no telemetry, no analytics, no accounts and no update check. Three things you can turn on send data out, each only to the place you chose:
+Nothing about you or your calls. pleed has no telemetry, no analytics, no accounts and no update check; the only request it makes on its own is the download of the signed Firefox extension described below. Three things you can turn on send data out, each only to the place you chose:
 
 | You configure | What is sent | To whom |
 |---|---|---|
@@ -14,7 +14,7 @@ By default, nothing. pleed has no telemetry, no analytics, no accounts and no up
 | A webhook (`hooks.webhook_url`) | a summary of each transcript and the full transcript as JSON | the address you set |
 | A calendar | nothing about your calls: pleed downloads the calendar feed every 10 minutes | your calendar provider |
 
-A run command (`hooks.run_command`) runs a program on your computer; what it does with the transcript is up to that program. Local engines download their model once (from Hugging Face; GigaAM from Sber's servers) and send nothing. For a Firefox-family browser, `pleed setup`, `pleed extension` and the refresh after an update download the Mozilla-signed extension of their own version from the project's GitHub releases (only while the copy on disk is not that build); the request carries nothing but the version in its address.
+A run command (`hooks.run_command`) runs a program on your computer; what it does with the transcript is up to that program. Local engines download their model once (from Hugging Face; GigaAM from Sber's servers) and send nothing. For a Firefox-family browser, `pleed setup`, `pleed extension` and the refresh after an update download the Mozilla-signed extension of their own version from the project's GitHub releases (only while the copy on disk is not that build); the request carries nothing but the version in its address, and GitHub sees it like any download (your IP address and the HTTP client's name).
 
 ## Inside your computer
 
