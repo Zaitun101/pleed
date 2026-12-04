@@ -154,6 +154,11 @@ describe("browser differences", () => {
     expect(m.minimum_chrome_version).toBe("116");
   });
 
+  it("the description fits the Chrome Web Store's 132 characters", () => {
+    const base = JSON.parse(readFileSync(join(ROOT, "manifest.base.json"), "utf8"));
+    expect(base.description.length).toBeLessThanOrEqual(132);
+  });
+
   it("firefox: background scripts and the gecko id", () => {
     const m = manifest("firefox");
     expect(m.background).toEqual({ scripts: ["background.js"] });

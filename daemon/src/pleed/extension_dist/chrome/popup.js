@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-5971bf2bf553" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-d914bf21eba5" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;

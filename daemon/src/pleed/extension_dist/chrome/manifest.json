@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "pleed",
-  "description": "Records each participant of a call separately, in the page, and hands the audio to the pleed daemon on this computer. Nothing leaves the machine.",
+  "description": "Records each participant of a call separately and hands the audio to the pleed program on this computer. Nothing leaves it.",
   "icons": {
     "16": "icon-16.png",
     "32": "icon-32.png",
