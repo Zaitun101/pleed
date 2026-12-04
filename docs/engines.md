@@ -9,7 +9,7 @@ An engine turns speech into text. pleed has already split the call into utteranc
 | Engine | Runs | Languages | Install | Default model | What leaves your computer |
 |---|---|---|---|---|---|
 | `mlx-whisper` | on this Mac, on the Apple silicon GPU | about 100 (Whisper) | extra `mlx` | `mlx-community/whisper-large-v3-turbo` | nothing |
-| `faster-whisper` | on this computer, CPU (CUDA on Windows and Linux where it is set up) | about 100 (Whisper) | extra `faster` | `large-v3-turbo` | nothing |
+| `faster-whisper` | on this computer, CPU (CUDA on Windows where it is set up) | about 100 (Whisper) | extra `faster` | `large-v3-turbo` | nothing |
 | `gigaam` | on this computer | Russian only | separate command, see [GigaAM](#gigaam) | `v4_rnnt` | nothing (the model is downloaded once from Sber) |
 | `openai` | OpenAI's servers | many | included | `gpt-4o-transcribe` | the audio of each utterance |
 | `groq` | Groq's servers | many (Whisper) | included | `whisper-large-v3-turbo` | the audio of each utterance |

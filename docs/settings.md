@@ -7,7 +7,6 @@ All settings live in one TOML file, `config.toml`, created with the defaults bel
 | OS | `config.toml` |
 |---|---|
 | macOS | `~/Library/Application Support/pleed/config.toml` |
-| Linux | `~/.config/pleed/config.toml` |
 | Windows | `%LOCALAPPDATA%\pleed\pleed\config.toml` |
 
 With the environment variable `PLEED_HOME` set, everything moves under that folder instead: the config in `$PLEED_HOME/config/`, recordings in `$PLEED_HOME/data/`, the default transcript folder in `$PLEED_HOME/transcripts/`. Handy for a second, separate setup or for trying things out.

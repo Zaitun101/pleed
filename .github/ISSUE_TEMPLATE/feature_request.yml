@@ -1,0 +1,26 @@
+name: Feature or platform request
+description: A new call platform, engine, output, or a change in how pleed works.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        pleed names a speaker only when the call platform says who it is (a track per person or the platform's own speaking signal), never from a voice. Requests that need guessing speakers by voice are out of scope for now.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do
+      description: The situation and the result you want, in your own words. Why the current behaviour does not work for you.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work (optional)
+      description: For a new call platform, whatever you know about how it sends audio (WebRTC tracks per person, one mixed stream, a desktop app only).
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself (see CONTRIBUTING.md)

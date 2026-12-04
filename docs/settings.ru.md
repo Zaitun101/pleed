@@ -7,7 +7,6 @@
 | Система | `config.toml` |
 |---|---|
 | macOS | `~/Library/Application Support/pleed/config.toml` |
-| Linux | `~/.config/pleed/config.toml` |
 | Windows | `%LOCALAPPDATA%\pleed\pleed\config.toml` |
 
 Если задана переменная окружения `PLEED_HOME`, всё переезжает в эту папку: настройки в `$PLEED_HOME/config/`, записи в `$PLEED_HOME/data/`, папка расшифровок по умолчанию в `$PLEED_HOME/transcripts/`. Удобно для второй, отдельной установки или чтобы что-то попробовать.

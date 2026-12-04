@@ -9,7 +9,7 @@
 | Движок | Где работает | Языки | Установка | Модель по умолчанию | Что уходит с компьютера |
 |---|---|---|---|---|---|
 | `mlx-whisper` | на этом Mac, на видеокарте Apple silicon | около 100 (Whisper) | дополнение `mlx` | `mlx-community/whisper-large-v3-turbo` | ничего |
-| `faster-whisper` | на этом компьютере, процессор (CUDA в Windows и Linux, где она настроена) | около 100 (Whisper) | дополнение `faster` | `large-v3-turbo` | ничего |
+| `faster-whisper` | на этом компьютере, процессор (CUDA в Windows, где она настроена) | около 100 (Whisper) | дополнение `faster` | `large-v3-turbo` | ничего |
 | `gigaam` | на этом компьютере | только русский | отдельной командой, см. [GigaAM](#gigaam) | `v4_rnnt` | ничего (модель один раз скачивается у Сбера) |
 | `openai` | серверы OpenAI | много | входит | `gpt-4o-transcribe` | звук каждой реплики |
 | `groq` | серверы Groq | много (Whisper) | входит | `whisper-large-v3-turbo` | звук каждой реплики |

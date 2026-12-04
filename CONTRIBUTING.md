@@ -2,6 +2,13 @@
 
 Thanks for helping. pleed is two programs: a browser extension (`extension/`, TypeScript, no runtime dependencies) and a local daemon (`daemon/`, Python 3.11+, a uv project). How they fit together: [docs/architecture.md](docs/architecture.md); the wire contract between them: [docs/protocol.md](docs/protocol.md).
 
+## Where to start
+
+- **Questions and ideas** go to [Discussions](https://github.com/Zaitun101/pleed/discussions); **bugs and concrete requests** to [issues](https://github.com/Zaitun101/pleed/issues/new/choose) (the forms ask for what is needed to reproduce). Security problems: privately, see [SECURITY.md](SECURITY.md).
+- **First contribution?** Look for issues labelled [`good first issue`](https://github.com/Zaitun101/pleed/labels/good%20first%20issue) or [`help wanted`](https://github.com/Zaitun101/pleed/labels/help%20wanted).
+- **A bigger change** (a new call platform, an engine, a change to the protocol or the settings file): open an issue first and describe the approach, so nobody builds something that cannot be merged.
+- Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Ground rules
 
 - **Attribution by construction.** A speaker is named only because the call platform says so (a per-participant track or the platform's own speaking signal), never from a voice. What the platform does not say stays `Speaker N`. Changes that guess a speaker are not accepted.
@@ -62,6 +69,7 @@ An output turns a finished transcript into one file. The writers live in `daemon
 
 ## Pull requests
 
+- Fork the repository, make your change on a branch, and open a pull request against `main`. `main` accepts changes only through pull requests whose CI checks pass (`daemon`, `extension`, `package`, `e2e-harness`); the pull request template has the checklist. Pull requests are squash-merged.
 - One change per pull request, with tests. Run the daemon and extension suites and the link check before you push; CI runs them on every push.
 - Docs change with the code: a new setting goes into [docs/settings.md](docs/settings.md), a new doctor check into [docs/troubleshooting.md](docs/troubleshooting.md), and both READMEs stay in step (`README.md` and `README.ru.md`).
 - The install command in the README is pinned by a test to `extension/src/shared/install.ts`; change both together.

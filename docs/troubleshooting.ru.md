@@ -36,7 +36,7 @@ pleed doctor
 
 **Причина.** Настройка запускалась с `--no-service` или этот шаг пропустили; служба падает при старте (испорченный файл настроек, нет пакета); или её удалили.
 
-**Как исправить.** `pleed setup` установит её (заново). Если она установлена, но не работает, посмотрите журнал, который назван в сообщении: `daemon.log` в папке данных (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). В Windows задача сама запускает pleed снова в течение 5 минут, если он остановился; `Start-ScheduledTask pleed` запускает его сразу. В Linux проверка пишет, что служба пока не поддерживается; запускайте `pleed serve`.
+**Как исправить.** `pleed setup` установит её (заново). Если она установлена, но не работает, посмотрите журнал, который назван в сообщении: `daemon.log` в папке данных (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). В Windows задача сама запускает pleed снова в течение 5 минут, если он остановился; `Start-ScheduledTask pleed` запускает его сразу.
 
 ### port_owner
 

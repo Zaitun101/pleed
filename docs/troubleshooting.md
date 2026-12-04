@@ -36,7 +36,7 @@ Below: each check by id, then problems that are not a check.
 
 **Cause.** Setup was run with `--no-service` or skipped that step; the service crashed at start (a broken settings file, a missing package); or it was removed.
 
-**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). On Windows the task starts pleed again within 5 minutes if it stopped; `Start-ScheduledTask pleed` starts it at once. On Linux the check says the service is not supported yet; run `pleed serve` instead.
+**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). On Windows the task starts pleed again within 5 minutes if it stopped; `Start-ScheduledTask pleed` starts it at once.
 
 ### port_owner
 

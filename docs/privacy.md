@@ -35,7 +35,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
 | Bundled extension | `extension/` in the data folder | replaced on each update |
 | Log | `daemon.log` in the data folder (macOS service) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
-| API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
+| API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
 | Recordings waiting to be sent | the browser's extension storage (IndexedDB), up to 500 MB, when the pleed program is not running | sent and removed when it is back |
 
 Folders, per OS:
@@ -43,7 +43,6 @@ Folders, per OS:
 | OS | Config folder | Data folder |
 |---|---|---|
 | macOS | `~/Library/Application Support/pleed` | `~/Library/Application Support/pleed` |
-| Linux | `~/.config/pleed` | `~/.local/share/pleed` |
 | Windows | `%LOCALAPPDATA%\pleed\pleed` | `%LOCALAPPDATA%\pleed\pleed` |
 | any, with `PLEED_HOME` set | `$PLEED_HOME/config` | `$PLEED_HOME/data` |
 

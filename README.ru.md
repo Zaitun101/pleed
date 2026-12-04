@@ -26,7 +26,6 @@ pleed превращает созвоны в браузере в расшифр�
 |---|---|
 | macOS (Apple silicon или Intel) | Поддерживается. На Apple silicon работает `mlx-whisper` на видеокарте, на Intel `faster-whisper`. Фоновая служба запускается при входе в систему. |
 | Windows 10 / 11 | Работает: Meet проверен вживую в Chrome на Windows 11 4 декабря 2026 (все фразы гостей у правильного говорящего). `faster-whisper` на процессоре (CUDA, где позволяют видеокарта и библиотеки). Фоновая служба — задача Планировщика заданий, запускается при входе в систему. В Windows ещё не проверены: Телемост, Discord, Zoom, браузеры на Firefox, служба после перезагрузки ([установка](docs/install-windows.ru.md)) |
-| Linux | Пока нет ([подробнее](docs/install-linux.ru.md)) |
 
 Safari не поддерживается. Остальные браузеры обоих семейств используют те же сборки, но не проверялись.
 
@@ -76,9 +75,9 @@ pleed setup
 
 **3. Готово.** Зайдите в созвон Google Meet (например, [meet.new](https://meet.new)), на плашке «Записать звонок?» нажмите «Записать», скажите пару фраз и выйдите. Через несколько минут после конца созвона расшифровка появится в `~/pleed/transcripts`. `pleed doctor` в любой момент проверит всю установку.
 
-### Windows и Linux
+### Windows
 
-Windows: см. [docs/install-windows.ru.md](docs/install-windows.ru.md) (те же шаги в PowerShell, с `uv tool install --python 3.12`). Linux пока не поддерживается: [docs/install-linux.ru.md](docs/install-linux.ru.md).
+Windows: см. [docs/install-windows.ru.md](docs/install-windows.ru.md) (те же шаги в PowerShell, с `uv tool install --python 3.12`).
 
 ## Что получается
 
@@ -193,7 +192,7 @@ pleed читает календарь по секретной iCal-ссылке 
 
 | Документ | Для кого |
 |---|---|
-| [Установка на macOS](docs/install-macos.ru.md) · [Linux](docs/install-linux.ru.md) · [Windows](docs/install-windows.ru.md) | пользователи |
+| [Установка на macOS](docs/install-macos.ru.md) · [Windows](docs/install-windows.ru.md) | пользователи |
 | [Настройки](docs/settings.ru.md) · [Движки](docs/engines.ru.md) · [Календарь](docs/calendar.ru.md) · [Конфиденциальность](docs/privacy.ru.md) · [Если что-то не так](docs/troubleshooting.ru.md) | пользователи |
 | [Устройство](docs/architecture.md) · [Протокол](docs/protocol.md) · [Тесты](docs/testing.md) · [Релиз](docs/release.md) (на английском) | разработчики |
 | [Как помочь проекту](CONTRIBUTING.md): новая платформа, движок или формат вывода | участники |

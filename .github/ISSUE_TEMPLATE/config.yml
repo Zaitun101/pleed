@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to discuss
+    url: https://github.com/Zaitun101/pleed/discussions
+    about: How do I…, is this expected, would this be a good idea. Issues are for bugs and concrete requests.
+  - name: Security problem
+    url: https://github.com/Zaitun101/pleed/security/advisories/new
+    about: Report a vulnerability privately. Please do not open a public issue for it.

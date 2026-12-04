@@ -1,0 +1,74 @@
+name: Bug report
+description: Something does not record, transcribe, install or look right.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Before you paste anything: **remove names, call titles, transcript text and paths you do not want public.** Never paste API keys, calendar links or pairing codes.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw instead.
+      placeholder: |
+        1. Joined a Zoom call in Chrome, answered "Record" on the banner
+        2. Left after 10 minutes
+        3. No transcript; the popup says …
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Call platform
+      options:
+        - Google Meet
+        - Yandex Telemost
+        - Discord (web)
+        - Zoom (web client)
+        - Not about a call (install, setup, settings page, engine)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Chrome
+        - Another Chromium browser (Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser)
+        - Zen
+        - Firefox
+        - Another Firefox browser (LibreWolf, Floorp, Developer Edition, Nightly)
+        - Not about the browser
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS, Apple silicon
+        - macOS, Intel
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pleed version
+      description: The line for pleed in `uv tool list`, or the version on the settings page (About).
+      placeholder: pleed v0.1.0
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pleed doctor`
+      description: It names most problems and the command that fixes them. Remove your user name from paths if you like.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Daemon log (optional)
+      description: |
+        The last lines around the problem. macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`. Remove names and transcript text.
+      render: text
