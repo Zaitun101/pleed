@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the guests' wavs from script_ru.txt with macOS `say`.
+"""Render the guests' wavs from script_ru.txt with macOS `say` or Windows SAPI (System.Speech).
 
 Usage: uv run make_audio.py [--script PATH] [--out DIR] [--voice-anna NAME] [--voice-boris NAME]
        uv run make_audio.py --cues-only      (rewrite owner_cues.md; works on any OS)
@@ -34,6 +34,39 @@ def fail(message: str) -> None:
 
 
 def russian_voices() -> list[str]:
+    if sys.platform == "win32":
+        return windows_russian_voices()
+    return macos_russian_voices()
+
+
+# Windows: System.Speech (SAPI) through PowerShell; Irina ships with the Russian language pack.
+_PS_VOICES = (
+    "Add-Type -AssemblyName System.Speech; "
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+    "(New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | "
+    "Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'ru-*' } | "
+    "ForEach-Object { $_.VoiceInfo.Name }"
+)
+_PS_SPEAK = (
+    "param([string]$Voice, [int]$Rate, [string]$TextFile, [string]$Out) "
+    "Add-Type -AssemblyName System.Speech; "
+    "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    "$s.SelectVoice($Voice); $s.Rate = $Rate; "
+    "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo({rate}, "
+    "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); "
+    "$s.SetOutputToWaveFile($Out, $f); "
+    "$s.Speak([IO.File]::ReadAllText($TextFile, [Text.Encoding]::UTF8)); $s.Dispose()"
+)
+
+
+def windows_russian_voices() -> list[str]:
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", _PS_VOICES], capture_output=True, check=True
+    )
+    return [v.strip() for v in result.stdout.decode("utf-8", "replace").splitlines() if v.strip()]
+
+
+def macos_russian_voices() -> list[str]:
     """Installed macOS voices for ru_RU, from `say -v '?'` (name, language, sample)."""
     result = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, check=True)
     voices = []
@@ -64,6 +97,9 @@ def choose_voices(available: list[str], wanted: dict[str, str | None]) -> dict[s
 
 
 def synthesize(text: str, voice: str, wpm: int, target: Path) -> None:
+    if sys.platform == "win32":
+        synthesize_windows(text, voice, wpm, target)
+        return
     result = subprocess.run(
         ["say", "-v", voice, "-r", str(wpm), "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "-o", str(target), "-f", "-"],
         input=text.encode("utf-8"),
@@ -72,6 +108,24 @@ def synthesize(text: str, voice: str, wpm: int, target: Path) -> None:
     )
     if result.returncode != 0:
         fail(f"say failed for voice {voice}: {result.stderr.decode(errors='replace').strip()}")
+
+
+def synthesize_windows(text: str, voice: str, wpm: int, target: Path) -> None:
+    """SAPI rate is -10..10 around a normal pace. Irina at 0 is slower than macOS voices at 180 words per
+    minute and overruns the script's slots, so 180 maps to +4."""
+    rate = max(-10, min(10, round((wpm - 180) / 12) + 4))
+    text_file = target.with_suffix(".txt")
+    text_file.write_text(text, encoding="utf-8")
+    script = target.with_suffix(".ps1")
+    script.write_text(_PS_SPEAK.replace("{rate}", str(RATE)), encoding="utf-8-sig")
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+         "-Voice", voice, f"-Rate:{rate}", "-TextFile", str(text_file), "-Out", str(target)],  # -2 is no switch
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0 or not target.is_file():
+        fail(f"SAPI failed for voice {voice}: {result.stderr.decode(errors='replace').strip()}")
 
 
 def read_pcm(path: Path) -> bytes:
@@ -148,8 +202,8 @@ def main(argv: list[str] | None = None) -> int:
         CUES_FILE.write_text(render_cues(lines), encoding="utf-8")
         print(f"wrote {CUES_FILE}")
         return 0
-    if sys.platform != "darwin":
-        fail("rendering needs macOS `say` (run it on the Mac, or use --cues-only here)")
+    if sys.platform not in ("darwin", "win32"):
+        fail("rendering needs macOS `say` or Windows SAPI (or use --cues-only here)")
     voices = choose_voices(russian_voices(), {"Анна": args.voice_anna, "Борис": args.voice_boris})
     build(lines, args.out, {g: voices[g] for g in guest_names(lines)})
     return 0
