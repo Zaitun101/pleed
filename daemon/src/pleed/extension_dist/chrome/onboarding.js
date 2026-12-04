@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-25118458aebb" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-dbfeaeb0bbbb" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -460,7 +460,7 @@
     check_pair_ok: "Paired",
     check_locked: "After step {n}",
     test_title: "Try a call",
-    test_desc: "Open a test call, join it and answer \xABYes\xBB on the pleed banner. The pleed icon in the toolbar turns red while it records.",
+    test_desc: "Open a test call, join it and press \xABRecord\xBB on the pleed banner. The pleed icon in the toolbar turns red while it records.",
     test_open: "Open meet.new",
     test_any: "Any call in Google Meet, Telemost, Discord or Zoom works too.",
     check_test_wait: "Waiting for a recording",
@@ -499,7 +499,7 @@
     check_pair_ok: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
     check_locked: "\u041F\u043E\u0441\u043B\u0435 \u0448\u0430\u0433\u0430 {n}",
     test_title: "\u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0441\u043E\u0437\u0432\u043E\u043D",
-    test_desc: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0442\u0435\u0441\u0442\u043E\u0432\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D, \u0437\u0430\u0439\u0434\u0438\u0442\u0435 \u0432 \u043D\u0435\u0433\u043E \u0438 \u043E\u0442\u0432\u0435\u0442\u044C\u0442\u0435 \xAB\u0414\u0430\xBB \u043D\u0430 \u043F\u043B\u0430\u0448\u043A\u0435 pleed. \u041F\u043E\u043A\u0430 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C, \u0437\u043D\u0430\u0447\u043E\u043A pleed \u043D\u0430 \u043F\u0430\u043D\u0435\u043B\u0438 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430 \u043A\u0440\u0430\u0441\u043D\u044B\u0439.",
+    test_desc: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0442\u0435\u0441\u0442\u043E\u0432\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D, \u0437\u0430\u0439\u0434\u0438\u0442\u0435 \u0432 \u043D\u0435\u0433\u043E \u0438 \u043D\u0430\u0436\u043C\u0438\u0442\u0435 \xAB\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C\xBB \u043D\u0430 \u043F\u043B\u0430\u0448\u043A\u0435 pleed. \u041F\u043E\u043A\u0430 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C, \u0437\u043D\u0430\u0447\u043E\u043A pleed \u043D\u0430 \u043F\u0430\u043D\u0435\u043B\u0438 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430 \u043A\u0440\u0430\u0441\u043D\u044B\u0439.",
     test_open: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C meet.new",
     test_any: "\u041F\u043E\u0434\u043E\u0439\u0434\u0451\u0442 \u0438 \u043B\u044E\u0431\u043E\u0439 \u0437\u0432\u043E\u043D\u043E\u043A \u0432 Google Meet, \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0435, Discord \u0438\u043B\u0438 Zoom.",
     check_test_wait: "\u0416\u0434\u0443 \u0437\u0430\u043F\u0438\u0441\u044C",

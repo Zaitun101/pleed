@@ -34,7 +34,7 @@ const en = {
   check_locked: "After step {n}",
 
   test_title: "Try a call",
-  test_desc: "Open a test call, join it and answer «Yes» on the pleed banner. The pleed icon in the toolbar turns red while it records.",
+  test_desc: "Open a test call, join it and press «Record» on the pleed banner. The pleed icon in the toolbar turns red while it records.",
   test_open: "Open meet.new",
   test_any: "Any call in Google Meet, Telemost, Discord or Zoom works too.",
   check_test_wait: "Waiting for a recording",
@@ -80,7 +80,7 @@ const ru: Record<OnboardingKey, string> = {
   check_locked: "После шага {n}",
 
   test_title: "Попробуйте созвон",
-  test_desc: "Откройте тестовый созвон, зайдите в него и ответьте «Да» на плашке pleed. Пока идёт запись, значок pleed на панели браузера красный.",
+  test_desc: "Откройте тестовый созвон, зайдите в него и нажмите «Записать» на плашке pleed. Пока идёт запись, значок pleed на панели браузера красный.",
   test_open: "Открыть meet.new",
   test_any: "Подойдёт и любой звонок в Google Meet, Телемосте, Discord или Zoom.",
   check_test_wait: "Жду запись",

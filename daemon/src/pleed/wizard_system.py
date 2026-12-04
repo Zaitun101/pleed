@@ -16,7 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+import webbrowser
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,19 @@ EXE = [sys.executable, "-m", "pleed"]
 DAEMON_WAIT_S = 15.0
 SETUP_LOG = "setup.log"
 SILENCE = np.zeros(16_000, dtype=np.float32)  # one second: the smallest real request to a cloud engine
+
+
+def has_display(env: Mapping[str, str] | None = None, platform_name: str | None = None) -> bool:
+    """Whether a browser opened from here shows on a screen the person sees: not over SSH, and on
+    Linux and the BSDs only with an X11 or Wayland display (else ``webbrowser`` falls back to a text
+    browser inside the terminal)."""
+    env = os.environ if env is None else env
+    platform_name = sys.platform if platform_name is None else platform_name
+    if env.get("SSH_CONNECTION") or env.get("SSH_TTY"):
+        return False
+    if platform_name == "darwin" or platform_name.startswith(("win", "cygwin")):
+        return True
+    return bool(env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
 
 
 def _ram_bytes() -> int | None:
@@ -216,10 +230,14 @@ class RealSystem:
         return config.load() if config.path().exists() else config.Settings()
 
     def update_settings(self, change: Callable[[config.Settings], None]) -> config.Settings:
+        """Load, change, validate, save; nothing is written when nothing changed, so a hand-written
+        file keeps its comments and layout through a re-run."""
         settings = config.load()
+        before = settings.model_dump()
         change(settings)
         checked = config.Settings.model_validate(settings.model_dump())
-        config.save(checked)
+        if checked.model_dump() != before:
+            config.save(checked)
         return checked
 
     def load_progress(self) -> dict[str, Any] | None:
@@ -432,6 +450,24 @@ class RealSystem:
             browser, installed, lang, revealed=revealed, launched=launched, pair_step=False
         )
 
+    def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
+        """Both builds copied into place, with the steps for a typical browser of each family (Chrome,
+        Firefox: the temporary load works in every Firefox-family browser)."""
+        result = []
+        for browser_id in ("chrome", "firefox"):
+            browser = browsers.by_id(browser_id)
+            assert browser is not None
+            try:
+                installed = extension_install.install(browser.family, make_xpi=False)
+            except extension_install.BundleMissing:
+                raise SetupError(extension_install.bundle_missing_message(lang)) from None
+            except OSError as exc:
+                raise SetupError(extension_install.install_failed_message(exc, lang)) from None
+            result.append(
+                (browser.family, extension_install.steps(browser, installed, lang, pair_step=False))
+            )
+        return result
+
     def new_pairing_code(self) -> str:
         return PairingManager().new_code()
 
@@ -453,6 +489,16 @@ class RealSystem:
 
     def doctor(self, lang: str = "en") -> list[doctor.Check]:
         return doctor.run(lang)
+
+    def open_settings(self) -> bool:
+        """The settings page in the default browser, as `pleed settings` opens it; False when there is
+        no screen here (a browser could only open in the terminal, or on someone else's desktop)."""
+        if not has_display():
+            return False
+        try:
+            return bool(webbrowser.open(client.settings_url()))
+        except webbrowser.Error:
+            return False
 
     def cancel_download(self) -> None:
         _hf.cancel()

@@ -56,10 +56,10 @@ Each platform has a start mode (`platforms.<name>.start`, or **Recording → Pla
 | Mode | What happens |
 |---|---|
 | `always` | Every call on that platform is recorded from its start. |
-| `ask` (the default) | A banner "pleed: record this call? Yes / No" appears in a corner of the call page. On **Yes** (or **Record this call** in the popup) the recording is kept from the start of the call. On **No** nothing is kept and that page does not ask again. |
+| `ask` (the default) | A banner "Record this call? Record / No" appears at the top centre of the call page, with an "always record calls in this platform" switch (it applies only together with **Record**). On **Record** (or **Record this call** in the popup) the recording is kept from the start of the call. On **No** nothing is kept and that page does not ask again. |
 | `manual` | Like `ask` without the banner: nothing is kept until you press **Record this call** in the popup. |
 
-In `ask` and `manual` the page holds the audio and call events in memory while it waits, for at most 10 minutes (and at most 64 MB). Until you agree, none of it leaves the page: not to the extension's storage, not to the pleed program. On **No**, after 10 minutes, or when the limit is reached, it is discarded. This is what lets a late **Yes** still give you the whole call.
+In `ask` and `manual` the page holds the audio and call events in memory while it waits, for at most 10 minutes (and at most 64 MB). Until you agree, none of it leaves the page: not to the extension's storage, not to the pleed program. On **No**, after 10 minutes, or when the limit is reached, it is discarded. This is what lets a late **Record** still give you the whole call.
 
 **Stop recording** in the popup stops a running recording at any time. `recording.exclude` ("Never record" on the settings page) keeps calls whose title or meeting code contains one of your patterns out for good: nothing is recorded or kept. `platforms.<name>.enabled = false` switches a platform off.
 

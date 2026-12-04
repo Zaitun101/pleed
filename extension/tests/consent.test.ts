@@ -23,69 +23,213 @@ describe("consent banner", () => {
     const checkbox = banner.root.querySelector("input[type=checkbox]") as HTMLInputElement;
     return { banner, decisions, buttons, checkbox };
   };
+  const box = (banner: { root: ShadowRoot }) => banner.root.querySelector("[role=dialog]") as HTMLElement;
+  const space = (target: Element, type: "keydown" | "keyup") =>
+    target.dispatchEvent(new KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, composed: true }));
 
-  it("asks in English, naming the platform, with Yes and No", () => {
+  it("asks in English: a generic title, «pleed · Platform» under it, Record and No", () => {
     const { banner, buttons } = show("en-US", "zoom");
-    expect(banner.root.querySelector("[aria-live]")?.textContent).toBe("Record this Zoom call?");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Yes", "No"]);
-    expect(banner.root.textContent).toContain("pleed");
+    expect(banner.root.querySelector("[aria-live]")?.textContent).toBe("Record this call?");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Record", "No"]);
+    expect(banner.root.textContent).toContain("pleed \u00b7 Zoom");
+    expect(box(banner).getAttribute("aria-label")).toBe("Record this call in Zoom?");
   });
 
   it("asks in Russian when the page language is Russian", () => {
     const { banner, buttons } = show("ru-RU", "zoom");
-    expect(banner.root.querySelector("[aria-live]")?.textContent).toBe("Записать этот звонок в Zoom?");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Да", "Нет"]);
+    expect(banner.root.querySelector("[aria-live]")?.textContent).toBe("Записать звонок?");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Записать", "Нет"]);
+    expect(banner.root.textContent).toContain("pleed \u00b7 Zoom");
+    expect(box(banner).getAttribute("aria-label")).toBe("Записать звонок в Zoom?");
+  });
+
+  it("the «pleed» in the subtitle is the brand colour", () => {
+    const { banner } = show();
+    const brand = [...banner.root.querySelectorAll("span")].find((s) => s.textContent === "pleed")!;
+    expect(brand.style.color).toMatch(/#a5b4fc|rgb\(165, 180, 252\)/);
+    expect(brand.style.fontWeight).toBe("600");
   });
 
   it.each([
-    ["meet", "Google Meet", "Google Meet"],
-    ["zoom", "Zoom", "Zoom"],
-    ["discord", "Discord", "Discord"],
-    ["telemost", "Telemost", "Телемосте"], // after «в»: the locative
-    ["jitsi", "jitsi", "jitsi"],
-  ])("names %s as %s (en) and %s after «в» (ru)", (platform, en, ru) => {
-    expect(show("en", platform).banner.root.textContent).toContain(`Record this ${en} call?`);
-    expect(show("ru", platform).banner.root.textContent).toContain(`Записать этот звонок в ${ru}?`);
+    ["meet", "Google Meet", "Google Meet", "Google Meet"],
+    ["zoom", "Zoom", "Zoom", "Zoom"],
+    ["discord", "Discord", "Discord", "Discord"],
+    ["telemost", "Telemost", "Телемост", "Телемосте"], // the aria-label and the switch after «в»: the locative
+    ["jitsi", "jitsi", "jitsi", "jitsi"],
+  ])("names %s: %s (en), %s as the subtitle and %s after «в» (ru)", (platform, en, ruName, ru) => {
+    const a = show("en", platform);
+    expect(a.banner.root.textContent).toContain(`pleed \u00b7 ${en}`);
+    expect(box(a.banner).getAttribute("aria-label")).toBe(`Record this call in ${en}?`);
+    expect(a.checkbox.closest("label")!.textContent).toBe(`Always record calls in ${en}`);
+    const b = show("ru", platform);
+    expect(b.banner.root.textContent).toContain(`pleed \u00b7 ${ruName}`);
+    expect(box(b.banner).getAttribute("aria-label")).toBe(`Записать звонок в ${ru}?`);
+    expect(b.checkbox.closest("label")!.textContent).toBe(`Всегда записывать звонки в ${ru}`);
   });
 
-  it("is a large card with the pleed mark, an accent border and an accent Yes", () => {
+  it("is the island: top centre, 470 px glass with an accent ring, a 40 px mark, pill buttons", () => {
     const { banner, buttons } = show();
-    const box = banner.root.querySelector("[role=dialog]") as HTMLElement;
-    expect(box.style.width).toBe("360px");
-    expect(box.style.borderRadius).toBe("12px");
-    expect(box.style.padding).toBe("16px");
-    expect(box.style.border).toContain("2px solid");
-    expect(box.style.fontSize || box.style.font).toContain("15px");
-    expect(box.style.border).toMatch(/#4f46e5|rgb\(79, 70, 229\)/);
-    expect(buttons[0]!.style.background).toMatch(/#4f46e5|rgb\(79, 70, 229\)/);
-    // the mark: four bars on an accent square, built as DOM nodes
+    expect(banner.host.style.top).toBe("16px");
+    expect(banner.host.style.left).toBe("50%");
+    expect(banner.host.style.transform).toBe("translateX(-50%)");
+    // the host carries the width (a fixed box at left: 50% would otherwise shrink to half the window)
+    expect(banner.host.style.width).toBe("470px");
+    expect(banner.host.style.maxWidth).toMatch(/^calc\((?=.*100vw)(?=.*32px)/); // jsdom reorders the terms
+    const card = box(banner);
+    expect(card.style.width).toBe("100%");
+    expect(card.style.borderRadius).toBe("26px");
+    expect(card.style.padding).toBe("12px 12px 12px 14px");
+    expect(card.style.background).toContain("rgba(22, 22, 28, 0.86)");
+    expect(card.style.backdropFilter).toContain("blur(18px)");
+    expect(card.style.boxShadow).toContain("rgba(99, 102, 241, 0.35)");
+    for (const button of buttons) {
+      expect(button.style.height).toBe("44px");
+      expect(button.style.borderRadius).toBe("999px");
+    }
+    expect(buttons[0]!.style.background).toContain("linear-gradient");
+    // the mark: four bars on an accent square (corner radius 7), built as DOM nodes
     const mark = banner.root.querySelector("svg")!;
+    expect(mark.getAttribute("width")).toBe("40");
     expect(mark.querySelectorAll("line")).toHaveLength(4);
     expect(mark.querySelector("rect")?.getAttribute("fill")).toBe("#4f46e5");
+    expect(mark.querySelector("rect")?.getAttribute("rx")).toBe("7");
   });
 
-  it("has an unchecked checkbox with a label, and a hint only while it is checked", () => {
-    const { banner, checkbox } = show("en", "meet");
-    const label = checkbox.closest("label")!;
-    expect(label.textContent).toBe("Always record calls in Google Meet");
-    expect(checkbox.checked).toBe(false);
-    const hint = [...banner.root.querySelectorAll("div")].find((d) => d.textContent === "You can change this in the extension settings")!;
-    expect(hint.hidden).toBe(true);
-    checkbox.click();
-    expect(hint.hidden).toBe(false);
-    checkbox.click();
-    expect(hint.hidden).toBe(true);
+  it("the title does not wrap and the subtitle truncates, so long names never push the buttons out", () => {
+    const { banner } = show("en", "a-very-long-platform-name-that-does-not-exist");
+    const title = banner.root.querySelector("[aria-live]") as HTMLElement;
+    expect(title.style.whiteSpace).toBe("nowrap");
+    const sub = title.nextElementSibling as HTMLElement;
+    expect(sub.style.overflow).toBe("hidden");
+    expect(sub.style.textOverflow).toBe("ellipsis");
+    expect(sub.parentElement!.style.minWidth).toBe("0px");
+    // and a window too narrow for the three drops the answers to a second line
+    expect((banner.root.querySelector("button")!.parentElement as HTMLElement).style.flexWrap).toBe("wrap");
   });
 
-  it("the checkbox is in Russian too, and keyboard reachable", () => {
-    const { banner, checkbox } = show("ru-RU", "telemost");
-    expect(checkbox.closest("label")!.textContent).toBe("Всегда записывать звонки в Телемосте");
-    expect(banner.root.textContent).toContain("Это можно поменять в настройках расширения");
-    expect(checkbox.tabIndex).toBeGreaterThanOrEqual(0);
-    expect(checkbox.disabled).toBe(false);
+  describe("the «always» switch", () => {
+    it("is a real checkbox with role=switch, off, with aria-checked, labelled with the platform", () => {
+      const { checkbox } = show("en", "meet");
+      expect(checkbox.getAttribute("role")).toBe("switch");
+      expect(checkbox.checked).toBe(false);
+      expect(checkbox.getAttribute("aria-checked")).toBe("false");
+      expect(checkbox.closest("label")!.textContent).toBe("Always record calls in Google Meet");
+      expect(checkbox.disabled).toBe(false);
+      expect(checkbox.tabIndex).toBeGreaterThanOrEqual(0); // visually hidden but still focusable
+    });
+
+    it("is in Russian too", () => {
+      const { checkbox } = show("ru-RU", "telemost");
+      expect(checkbox.closest("label")!.textContent).toBe("Всегда записывать звонки в Телемосте");
+    });
+
+    it("toggles by a click on the label or the input, and aria-checked and the knob follow", () => {
+      const { banner, checkbox } = show();
+      const label = checkbox.closest("label")!;
+      const knob = banner.root.querySelector("[data-knob]") as HTMLElement;
+      const track = knob.parentElement as HTMLElement;
+      expect(knob.style.transform).toBe("translateX(0px)");
+      expect(track.style.background).toMatch(/rgba\(255, 255, 255, 0\.22\)/);
+      label.click();
+      expect(checkbox.checked).toBe(true);
+      expect(checkbox.getAttribute("aria-checked")).toBe("true");
+      expect(knob.style.transform).toBe("translateX(14px)");
+      expect(track.style.background).toMatch(/#6366f1|rgb\(99, 102, 241\)/);
+      checkbox.click();
+      expect(checkbox.checked).toBe(false);
+      expect(checkbox.getAttribute("aria-checked")).toBe("false");
+      expect(knob.style.transform).toBe("translateX(0px)");
+    });
+
+    it("toggles with Space on the focused switch (a browser clicks a checkbox on Space's keyup)", () => {
+      const { banner, checkbox } = show();
+      checkbox.focus();
+      expect(banner.root.activeElement).toBe(checkbox);
+      const events = (["keydown", "keyup"] as const).map((type) => {
+        const event = new KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true, composed: true });
+        checkbox.dispatchEvent(event);
+        return event;
+      });
+      // the banner must leave Space alone, or a browser would not toggle the switch
+      expect(events.map((e) => e.defaultPrevented)).toEqual([false, false]);
+      // jsdom has no native key activation: do what the browser does for a focused checkbox on Space
+      if (!checkbox.checked) checkbox.click();
+      expect(checkbox.checked).toBe(true);
+      expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("shows a focus ring only for keyboard focus, not after a mouse press", () => {
+      const { banner, checkbox } = show();
+      const track = (banner.root.querySelector("[data-knob]") as HTMLElement).parentElement as HTMLElement;
+      checkbox.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true }));
+      checkbox.focus();
+      expect(track.style.boxShadow).toMatch(/#a5b4fc|rgb\(165, 180, 252\)/);
+      checkbox.blur();
+      expect(track.style.boxShadow).toBe("");
+      checkbox.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+      checkbox.focus();
+      expect(track.style.boxShadow).toBe("");
+    });
+
+    it("a mouse press forgotten on blur: a later keyboard Tab-in shows the ring again", () => {
+      const { banner, checkbox } = show();
+      const track = (banner.root.querySelector("[data-knob]") as HTMLElement).parentElement as HTMLElement;
+      checkbox.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+      checkbox.focus();
+      expect(track.style.boxShadow).toBe("");
+      checkbox.blur(); // the user went on to the call chat
+      checkbox.focus(); // Tab back in: its keydown happened on the page, outside the banner
+      expect(track.style.boxShadow).toMatch(/#a5b4fc|rgb\(165, 180, 252\)/);
+    });
+
+    describe("forced colors", () => {
+      const force = () =>
+        Object.defineProperty(window, "matchMedia", {
+          value: (query: string) => ({ matches: query.includes("forced-colors"), media: query }),
+          configurable: true,
+          writable: true,
+        });
+      afterEach(() => delete (window as unknown as Record<string, unknown>).matchMedia);
+
+      it("tells on from off by system colours and a border, and keeps a ring as an outline", () => {
+        force();
+        const { banner, checkbox } = show();
+        const knob = banner.root.querySelector("[data-knob]") as HTMLElement;
+        const track = knob.parentElement as HTMLElement;
+        expect(track.style.border).toMatch(/canvastext/i);
+        expect(track.style.getPropertyValue("forced-color-adjust")).toBe("none");
+        const off = [track.style.background, knob.style.background];
+        checkbox.click();
+        const on = [track.style.background, knob.style.background];
+        expect(on).not.toEqual(off);
+        expect(off).toEqual(["canvas", "canvastext"].map((c) => expect.stringMatching(new RegExp(c, "i"))));
+        checkbox.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true }));
+        checkbox.focus();
+        expect(track.style.outline).toMatch(/highlight/i);
+      });
+
+      it("does not change the normal look", () => {
+        const { banner } = show();
+        const track = (banner.root.querySelector("[data-knob]") as HTMLElement).parentElement as HTMLElement;
+        expect(track.style.border).toBe("");
+        expect(track.style.getPropertyValue("forced-color-adjust")).toBe("");
+      });
+    });
+
+    it("carries the «change it later» hint as the title and an accessible description, not as a line", () => {
+      const { banner, checkbox } = show("en", "meet");
+      const label = checkbox.closest("label")!;
+      expect(label.title).toBe("You can change this in the extension settings");
+      const description = banner.root.getElementById?.(checkbox.getAttribute("aria-describedby")!) ??
+        banner.root.querySelector(`#${checkbox.getAttribute("aria-describedby")}`);
+      expect(description?.textContent).toBe("You can change this in the extension settings");
+      expect(banner.root.textContent).toContain("Always record calls in Google Meet");
+      const ru = show("ru", "meet");
+      expect(ru.checkbox.closest("label")!.title).toBe("Это можно поменять в настройках расширения");
+    });
   });
 
-  it("Yes alone is {yes, always:false}; checkbox + Yes is {yes, always:true}", () => {
+  it("Record alone is {yes, always:false}; switch on + Record is {yes, always:true}", () => {
     const a = show();
     a.buttons[0]!.click();
     expect(a.decisions).toEqual([{ decision: "yes", always: false }]);
@@ -93,9 +237,14 @@ describe("consent banner", () => {
     b.checkbox.click();
     b.buttons[0]!.click();
     expect(b.decisions).toEqual([{ decision: "yes", always: true }]);
+    const c = show();
+    c.checkbox.click();
+    c.checkbox.click();
+    c.buttons[0]!.click();
+    expect(c.decisions).toEqual([{ decision: "yes", always: false }]);
   });
 
-  it("checkbox + No is always:false, and so is checkbox + Escape", () => {
+  it("switch on + No is always:false, and so is switch on + Escape", () => {
     const a = show();
     a.checkbox.click();
     a.buttons[1]!.click();
@@ -106,7 +255,7 @@ describe("consent banner", () => {
     expect(b.decisions).toEqual([{ decision: "no", always: false }]);
   });
 
-  it("answers once: Yes, then the banner is gone", () => {
+  it("answers once: Record, then the banner is gone", () => {
     const { banner, decisions, buttons } = show();
     buttons[0]!.click();
     buttons[1]!.click();
@@ -129,7 +278,7 @@ describe("consent banner", () => {
       button.focus();
       expect(banner.root.activeElement).toBe(button);
     }
-    expect(banner.root.querySelector("[role=dialog]")?.getAttribute("aria-label")).toContain("Record this Google Meet call?");
+    expect(banner.root.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Record this call in Google Meet?");
     buttons[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
     expect(decisions).toEqual([{ decision: "no", always: false }]);
   });
@@ -139,7 +288,7 @@ describe("consent banner", () => {
     const dialog = banner.root.querySelector("[role]")!;
     expect(dialog.getAttribute("role")).toBe("dialog");
     expect(banner.root.querySelector("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
-    expect(banner.root.querySelector("[aria-live]")?.textContent).toContain("Record this");
+    expect(banner.root.querySelector("[aria-live]")?.textContent).toContain("Record this call");
   });
 
   it("does not take focus when it appears", () => {
@@ -150,12 +299,12 @@ describe("consent banner", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("keeps the call's bottom control bar clear: fixed in the top right corner", () => {
+  it("keeps the call's bottom control bar clear: fixed at the top, never at the bottom", () => {
     const { banner } = show();
     expect(banner.host.style.position).toBe("fixed");
     expect(banner.host.style.top).not.toBe("");
     expect(banner.host.style.bottom).toBe("");
-    expect(banner.host.style.right).not.toBe("");
+    expect(banner.host.style.right).toBe("");
   });
 
   it("sits in a closed shadow root and loads nothing external", () => {
@@ -181,20 +330,38 @@ describe("consent banner", () => {
       delete (window as unknown as Record<string, unknown>).matchMedia;
     });
 
-    it("slides in (200 ms) and pulses the glow for about three seconds", () => {
+    it("slides down (about 220 ms) keeping translateX(-50%), then pulses the ring for about three seconds", () => {
       const animate = stubMotion(false);
-      show();
+      const { banner } = show();
       expect(animate).toHaveBeenCalledTimes(2);
       const [entrance, pulse] = animate.mock.calls.map((c) => c[1] as KeyframeAnimationOptions);
-      expect(entrance!.duration).toBe(200);
+      expect(entrance!.duration).toBe(220);
       expect(Number(pulse!.duration) * Number(pulse!.iterations)).toBeGreaterThanOrEqual(2800);
       expect(Number(pulse!.duration) * Number(pulse!.iterations)).toBeLessThanOrEqual(3200);
+      const slide = animate.mock.calls[0]![0] as Keyframe[];
+      expect(slide.map((k) => k.transform)).toEqual(["translateX(-50%) translateY(-12px)", "translateX(-50%) translateY(0)"]);
+      expect(slide.map((k) => k.opacity)).toEqual([0, 1]);
+      expect(animate.mock.contexts[0]).toBe(banner.host); // the one that holds the centring transform
+      for (const frame of animate.mock.calls[1]![0] as Keyframe[]) {
+        expect(String(frame.boxShadow)).toContain("rgba(99,102,241");
+      }
     });
 
     it("does not animate under prefers-reduced-motion: reduce", () => {
       const animate = stubMotion(true);
-      show();
+      const { banner } = show();
       expect(animate).not.toHaveBeenCalled();
+      // the switch does not glide either
+      const knob = banner.root.querySelector("[data-knob]") as HTMLElement;
+      expect(knob.style.transition).toBe("");
+      expect((knob.parentElement as HTMLElement).style.transition).toBe("");
+    });
+
+    it("the switch glides (a CSS transition) when motion is allowed", () => {
+      stubMotion(false);
+      const { banner } = show();
+      const knob = banner.root.querySelector("[data-knob]") as HTMLElement;
+      expect(knob.style.transition).toContain("transform");
     });
 
     it("does not animate (and does not throw) where the page has no Web Animations", () => {

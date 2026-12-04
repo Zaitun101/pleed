@@ -46,34 +46,36 @@ uv tool install "pleed[mlx,openai] @ ./daemon"
 
 On an Intel Mac use `pleed[faster,openai]`. If you change the extension's code, rebuild that folder before installing (it needs [Node.js](https://nodejs.org/) 22.22.2+, 24.15.0+ or 26+): `cd extension && npm ci && node scripts/bundle.mjs`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-## 2. Run the guided setup
+## 2. Run the setup
 
 ```sh
 pleed setup
 ```
 
-It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and goes through ten steps. Every step shows what it recommends; Enter takes it. When a step fails you can try again, answer differently or skip it, and the run always ends with the same checks `pleed doctor` makes.
+It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and asks nothing: everything it picks can be changed later on the settings page. In order:
 
-1. **Welcome**: what will happen.
-2. **System check**: macOS version, Python, free disk, whether port 47811 is free, and an existing install (your settings are kept).
-3. **Transcription**: the engine recommended for this Mac (Apple silicon: `mlx-whisper`), the model with its download size, then the download with a progress bar. If you pick a cloud engine, the API key is asked with hidden input and stored in the keychain; a test request is sent only after you agree. See [engines.md](engines.md).
-4. **Language and your name**: the language spoken in your calls (`auto` detects it per call) and the name for your own microphone track (empty: the name the call shows for you).
-5. **Where transcripts go**: the folder (default `~/pleed/transcripts`), a preview of the file name, and the formats: Markdown, JSON, SRT, WebVTT, plain text.
-6. **Recording**: per platform, on or off, and how recording starts: **Always**, **Ask** (default: a banner on every call) or **Manual** (only when you press record in the extension). See [privacy.md](privacy.md#consent-and-start-modes).
-7. **Calendar** (optional): paste a calendar's secret iCal address so calls get their meeting titles. The help for Google, Yandex and Outlook is right there; details in [calendar.md](calendar.md).
-8. **Background service**: installs a launchd agent (`io.github.pleed`) that starts pleed at login, and checks that it answers.
-9. **Browser extension**: lists the browsers it finds, copies the extension into a stable folder, opens that folder and prints the steps to load it (below). Then it shows a large 6-digit pairing code and waits up to 10 minutes for the extension to use it.
-10. **All set**: the result of every check, and how to make a test call.
+1. **System check**: one line when all is fine (macOS, GPU, free disk). The details show only when something needs attention, such as little free disk space or port 47811 held by another program.
+2. **Transcription**: the engine and model recommended for this Mac (Apple silicon: `mlx-whisper` with `whisper-large-v3-turbo`, 1.6 GB; Intel: `faster-whisper`). Setup names the model and its download size, then downloads it with a progress bar. A model that is already downloaded is not fetched again. If the disk has no room for the model plus 0.5 GB, setup does not start the download: it says how much space is missing, goes on with the other steps, and the summary marks the transcription as not finished. See [engines.md](engines.md).
+3. **Settings**: the defaults. The language of your calls is detected per call (`auto`), your own microphone track gets the name the call shows for you, transcripts go to `~/pleed/transcripts` as Markdown and JSON, recording starts with **Ask** on every platform (see [privacy.md](privacy.md#consent-and-start-modes)), and no calendar is connected.
+4. **Background service**: installs a launchd agent (`io.github.pleed`) that starts pleed at login, and checks that it answers.
+5. **Browser extension**, the only part that needs you: setup copies the extension into a stable folder, opens that folder and prints the steps to load it (below) in your default browser, or in the first supported browser it finds. Other browsers it finds are named on one line with the command for them (`pleed extension open --browser <name>`); when it recognises none, it prints the steps for both kinds of browser. Then it shows a large 6-digit pairing code and waits up to 10 minutes for the extension to use it.
+6. **All set**: the result of every check `pleed doctor` makes and how to make a test call. Then setup opens the settings page in your browser: change the engine and model, language, your name, folders, file names and formats, recording per platform, and connect a calendar there.
 
-**Keep the terminal open after step 9:** it is waiting for the pairing code while you do [3. Load the extension](#3-load-the-extension-in-your-browser) and [4. Pair the browser](#4-pair-the-browser) below. If it stops waiting (10 minutes), finish the setup anyway and get a new code later with `pleed pair`.
+If a step fails, setup says why and offers to try again or skip it (type the number of your choice); the run always ends with the checks.
 
-Run `pleed setup` again whenever you like: it keeps your settings, keys and recordings and offers to repair, review or continue.
+**Keep the terminal open while it shows the pairing code:** it is waiting for the code while you do [3. Load the extension](#3-load-the-extension-in-your-browser) and [4. Pair the browser](#4-pair-the-browser) below. If it stops waiting (10 minutes), finish the setup anyway and get a new code later with `pleed pair`.
 
-For scripts, `pleed setup --non-interactive` asks nothing and uses the flags you give, else the current settings, else the recommendation for the machine (it never sends a test request to a cloud engine). Useful flags: `--engine <name>`, `--model <size or repo>`, `--output-dir <folder>`, `--formats markdown,json`, `--no-service`, `--no-extension`, `--yes` (download and install without asking), `--calendar-url-stdin` (reads a calendar address from standard input, never as an argument). See `pleed setup --help`.
+Run `pleed setup` again whenever you like: it keeps your settings, keys and recordings, fills in only what is missing, registers the service again and updates the extension files. It asks for a pairing code only when no browser is paired yet; for another browser use `pleed pair`.
+
+### `pleed setup --custom`
+
+The full wizard, for when you would rather choose in the terminal: ten steps (welcome, system check, engine and model, language and your name, folder, file names and formats, recording per platform, calendar, service, browser extension, summary) that ask about each choice; Enter takes what it recommends. A cloud engine's API key is asked with hidden input and stored in the keychain, and a test request is sent only after you agree. On a re-run it offers to keep and repair, go through every step, or continue an unfinished run.
+
+A plain `pleed setup` needs a terminal; run without one (from a script or another program) it changes nothing and points to `--non-interactive`. For scripts, `pleed setup --non-interactive` asks nothing and uses the flags you give, else the current settings, else the recommendation for the machine (it never sends a test request to a cloud engine). Useful flags: `--engine <name>`, `--model <size or repo>`, `--output-dir <folder>`, `--formats markdown,json`, `--no-service`, `--no-extension`, `--yes` (with `--custom`: download and install without asking), `--calendar-url-stdin` (reads a calendar address from standard input, never as an argument). See `pleed setup --help`.
 
 ## 3. Load the extension in your browser
 
-The setup's step 9 does the copying and prints these steps with the real paths. To do it again later, or for another browser, run `pleed extension open` (add `--browser chrome`, `--browser zen` and so on; `pleed extension --help` lists the names). The extension lives in the pleed data folder, `~/Library/Application Support/pleed/extension/`, and keeps its path across updates.
+`pleed setup` does the copying and prints these steps with the real paths. To do it again later, or for another browser, run `pleed extension open` (add `--browser chrome`, `--browser zen` and so on; `pleed extension --help` lists the names). The extension lives in the pleed data folder, `~/Library/Application Support/pleed/extension/`, and keeps its path across updates.
 
 **Chrome and other Chromium browsers**
 
@@ -104,7 +106,7 @@ The popup then shows **Ready**. Pair another browser any time with `pleed pair`.
 
 ## 5. Make a test call
 
-Open [meet.new](https://meet.new) and join the call. With the start mode **Ask**, a banner in the corner asks "pleed: record this call?". Press **Yes** (or **Record this call** in the popup). The toolbar icon turns red while it records.
+Open [meet.new](https://meet.new) and join the call. With the start mode **Ask**, a banner at the top centre of the page asks "Record this call?". Press **Record** (or **Record this call** in the popup). The toolbar icon turns red while it records.
 
 ![The popup while a call waits for consent](img/popup-consent.png)
 

@@ -93,7 +93,7 @@ Store the key once; it goes into the system keychain (service `pleed`, entry nam
 pleed engines key openai
 ```
 
-The key is asked with hidden input. The same works for `groq`, `deepgram` and `elevenlabs`; `pleed setup` asks for it when you pick a cloud engine. To replace a key, run the command again.
+The key is asked with hidden input. The same works for `groq`, `deepgram` and `elevenlabs`; `pleed setup --custom` asks for it when you pick a cloud engine. To replace a key, run the command again.
 
 A key that the provider rejects, or an exhausted quota (Groq's per-day limits included), takes the engine out of the chain for the rest of that call, and the next engine takes over.
 

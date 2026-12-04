@@ -2,7 +2,7 @@
 
 English · [Русский](install-linux.ru.md)
 
-**Coming in step 6.** Linux support is planned as its own step: a systemd user service that starts pleed at login, engine defaults for Linux, and an end-to-end test on a fresh Ubuntu install, from this page to a first transcript. This page gets the full guide when that step lands. Until then, use [macOS](install-macos.md).
+**Not yet.** Linux is not supported yet, and there is no date for it. Support would mean a systemd user service that starts pleed at login, engine defaults for Linux, and an end-to-end test on a fresh Ubuntu install, from this page to a first transcript. Until then, use [macOS](install-macos.md).
 
 What already works, for the curious (no support yet):
 

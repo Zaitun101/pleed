@@ -17,6 +17,7 @@ from pleed.wizard_base import (
     CLOUD_PROVIDERS,
     DEFAULT_FILENAME,
     DEFAULT_FORMATS,
+    DOWNLOAD_HEADROOM_BYTES,
     ENGINE_ORDER,
     FORMAT_LABELS,
     LANGUAGE_CODE,
@@ -30,6 +31,7 @@ from pleed.wizard_base import (
     EngineStatus,
     ModelInfo,
     Outcome,
+    Phase,
     Quit,
     SetupError,
     Step,
@@ -46,7 +48,7 @@ from pleed.wizard_base import (
     size_text,
     when_text,
 )
-from pleed.wizard_ui import Choice, PollResult
+from pleed.wizard_ui import Choice, PollResult, Status
 
 DAEMON_CHECK_POLLS = 10  # while waiting for the pairing, check every ~10 s that the daemon still runs
 
@@ -58,6 +60,12 @@ class Welcome(Step):
 
     def act(self, ctx: Context, answers: dict[str, Any]) -> Outcome:
         t = ctx.t
+        if ctx.opt.express:  # what happens without a question, and where the choices are; no pause
+            ctx.ui.intro(
+                t("welcome.heading"),
+                [t("welcome.lead"), "", t("express.what"), t("express.later"), "", t("welcome.privacy")],
+            )
+            return "ok"
         ctx.ui.intro(
             t("welcome.heading"),
             [
@@ -99,29 +107,42 @@ class SystemCheck(Step):
                     t("system.config_fix", path=config.path()),
                     fatal=True,
                 ) from None
-        ui.status("ok", t("system.os", os=f"{m.os_name} {m.os_version}".strip(), arch=m.arch))
-        ui.status("ok", t("system.python", version=m.python))
+        os_text = f"{m.os_name} {m.os_version}".strip()
+        lines: list[tuple[Status, str, str]] = [
+            ("ok", t("system.os", os=os_text, arch=m.arch), ""),
+            ("ok", t("system.python", version=m.python), ""),
+        ]
         if m.platform == "darwin-arm64":
-            gpu = t("system.gpu_apple")
+            gpu = short_gpu = t("system.gpu_apple")
         elif m.nvidia:
-            gpu = t("system.gpu_nvidia")
+            gpu = short_gpu = t("system.gpu_nvidia")
         else:
-            gpu = t("system.gpu_none")
+            gpu, short_gpu = t("system.gpu_none"), t("system.gpu_none_short")
         memory = t("system.ram", gb=round(m.ram_bytes / 1024**3)) if m.ram_bytes else t("system.ram_unknown")
-        ui.status("ok", f"{memory} · {gpu}")
+        lines.append(("ok", f"{memory} · {gpu}", ""))
         free_gb = f"{m.free_disk / 1024**3:.0f}"
         if m.free_disk < LOW_DISK_BYTES:
-            ui.status("warn", t("system.disk_low", gb=free_gb), t("system.disk_fix"))
+            lines.append(("warn", t("system.disk_low", gb=free_gb), t("system.disk_fix")))
         else:
-            ui.status("ok", t("system.disk", gb=free_gb))
+            lines.append(("ok", t("system.disk", gb=free_gb), ""))
         port = ctx.settings.server.port
+        taken = None
         if ctx.system.daemon_health() is not None:  # our own background program holds it
-            ui.status("ok", t("system.port_ours", port=port))
+            lines.append(("ok", t("system.port_ours", port=port), ""))
         else:
             port_check = ctx.system.port_check(port)
-            if not port_check.ok:
-                raise SetupError(t("system.port_taken", detail=port_check.message), port_check.fix)
-            ui.status("ok", t("system.port", port=port))
+            if port_check.ok:
+                lines.append(("ok", t("system.port", port=port), ""))
+            else:
+                taken = SetupError(t("system.port_taken", detail=port_check.message), port_check.fix)
+        fine = taken is None and all(kind == "ok" for kind, _, _ in lines)
+        if ctx.opt.express and fine:  # one line; the details only when something needs attention
+            ui.status("ok", t("system.ready", os=os_text, gpu=short_gpu, gb=free_gb))
+        else:
+            for kind, text, fix in lines:
+                ui.status(kind, text, fix)
+        if taken is not None:
+            raise taken
         if ctx.mode is None:
             self._pick_mode(ctx)
         return "ok"
@@ -160,10 +181,14 @@ class SystemCheck(Step):
                 recommended=default == "review",
             ),
         ]
-        # Non-interactive takes the same default a person would get: continue an unfinished run, keep a
-        # finished one, go through every step (with quiet answers) when only a settings file exists.
-        mode = ui.choose(t("system.mode_q"), choices, default) if ctx.opt.interactive else default
+        # Express and non-interactive take the default a person would get here, without the question:
+        # continue an unfinished run, keep a finished one, go through every step (with quiet answers)
+        # when only a settings file exists.
+        asks = ctx.opt.interactive and not ctx.opt.express
+        mode = ctx.choose(t("system.mode_q"), choices, default) if asks else default
         ctx.mode = mode  # type: ignore[assignment]
+        if ctx.opt.express:
+            ui.status("info", t("system.express_keep"))
         if mode == "continue":
             ctx.finished_before = frozenset(done)
             ctx.progress = {"completed": list(done), "finished": False}
@@ -193,7 +218,22 @@ class Transcription(Step):
         a non-interactive run the configured engine. None: the person picks it in step 3."""
         if ctx.opt.engine is not None:
             return ctx.auto_means() if ctx.opt.engine == "auto" else ctx.opt.engine
-        return None if ctx.opt.interactive else cls._configured(ctx)
+        if ctx.opt.interactive and not ctx.opt.express:
+            return None
+        known, _ = cls._chain_engine(ctx)
+        return known or ctx.auto_means()
+
+    @staticmethod
+    def _chain_engine(ctx: Context) -> tuple[str | None, list[str]]:
+        """The first engine of the configured list this version has («auto» resolved), and the names
+        before it that it lacks (a newer pleed's engine, an engine package not installed, a typo)."""
+        unknown = []
+        for name in ctx.settings.transcription.engines or ["auto"]:
+            resolved = ctx.auto_means() if name == "auto" else name
+            if resolved in engines.registry:
+                return resolved, unknown
+            unknown.append(name)
+        return None, unknown
 
     def ask(self, ctx: Context) -> dict[str, Any]:
         t, ui, opt = ctx.t, ctx.ui, ctx.opt
@@ -202,6 +242,21 @@ class Transcription(Step):
         if current in ctx.unavailable:  # it failed to run or install: preselect the next engine
             current = next((n for n in self._names() if n not in ctx.unavailable), current)
         preset = None if opt.engine is None else ctx.auto_means() if opt.engine == "auto" else opt.engine
+        # Nobody answers: the configured list stays exactly as it is (never reordered or prepended);
+        # the first engine in it this version has is the one prepared.
+        keep_chain = quiet and preset is None and ctx.preserving
+        if keep_chain:
+            known, unknown = self._chain_engine(ctx)
+            names = ", ".join(unknown)
+            if known is None:
+                raise SetupError(
+                    t("transcription.no_known_engine", names=names),
+                    t("transcription.no_known_engine_fix"),
+                    suggest="change",
+                )
+            if unknown:
+                ui.status("warn", t("transcription.unknown_engines", names=names, engine=known))
+            current = known
         recommended = t("transcription.recommended", engine=ctx.rec.engine, reason=t(ctx.rec.reason))
         if self._installable(ctx, ctx.rec.engine):
             recommended += " " + t("transcription.rec_not_installed")
@@ -210,12 +265,12 @@ class Transcription(Step):
             if preset is not None or quiet:
                 engine = preset or current
             else:
-                engine = ui.choose(t("transcription.engine_q"), self._engine_choices(ctx), current)
+                engine = ctx.choose(t("transcription.engine_q"), self._engine_choices(ctx), current)
             info = engines.registry[engine].info
             if info.kind != "cloud":
                 for code in info.notes:  # what to know before using it (GigaAM: Russian only, size, weights)
                     ui.status("warn", t(f"engine.note.{code}"))
-                return {"engine": engine, "model": self._model(ctx, engine, quiet)}
+                return {"engine": engine, "model": self._model(ctx, engine, quiet), "keep_chain": keep_chain}
             provider = CLOUD_PROVIDERS.get(engine, engine)
             if preset is not None:  # chosen by a flag: no question, but still said plainly
                 ui.status("warn", t("transcription.privacy_note", provider=provider))
@@ -224,7 +279,8 @@ class Transcription(Step):
                 if not ui.confirm(t("transcription.privacy_q", provider=provider), False):
                     continue
             model = resolve_model(engine, opt.model) if opt.model else None  # no list: passed through
-            return {"engine": engine, "model": model, **self._key(ctx, engine, provider, quiet)}
+            key = self._key(ctx, engine, provider, quiet)
+            return {"engine": engine, "model": model, "keep_chain": keep_chain, **key}
 
     @staticmethod
     def _names() -> list[str]:
@@ -268,8 +324,12 @@ class Transcription(Step):
         if ctx.opt.model and flag is None:  # not for this engine: say so and ask (or recommend)
             ctx.ui.status("warn", unknown_model_text(t, engine, ctx.opt.model))
         default = flag or current or suggested
-        if quiet and ctx.mode in ("keep", "continue") and not flag:
-            return current  # keeping: never add a model the user did not set (None: the engine's default)
+        # Keeping a finished setup: never add a model the user did not set (None: the engine's default).
+        # A step that never finished (a failed download) still gets the model recommended here.
+        saved = bool(ctx.settings.transcription.options.get(engine))
+        keeping = ctx.mode == "keep" or self.id in ctx.finished_before or saved
+        if quiet and keeping and not flag:
+            return current
         if flag or quiet or not MODELS.get(engine):
             return default
         choices = []
@@ -282,7 +342,7 @@ class Transcription(Step):
                 note += " · " + t("transcription.model_cached")
             choices.append(Choice(info.value, info.label, note, recommended=info.value == suggested))
         ctx.ui.line(t("transcription.model_hint"), dim=True)
-        return ctx.ui.choose(t("transcription.model_q"), choices, default or choices[0].value)
+        return ctx.choose(t("transcription.model_q"), choices, default or choices[0].value)
 
     def _key(self, ctx: Context, engine: str, provider: str, quiet: bool) -> dict[str, Any]:
         """Ask for (or keep) the API key, store it in the keychain, and ask whether to check it."""
@@ -300,7 +360,8 @@ class Transcription(Step):
                 Choice("keep", t("transcription.key_keep"), recommended=default == "keep"),
                 Choice("new", t("transcription.key_new"), recommended=default == "new"),
             ]
-            replace = ui.choose(t("transcription.key_q_stored", provider=provider), choices, default) == "new"
+            question = t("transcription.key_q_stored", provider=provider)
+            replace = ctx.choose(question, choices, default) == "new"
         if replace:
             value = ui.ask(
                 t("transcription.key_q", provider=provider),
@@ -362,10 +423,14 @@ class Transcription(Step):
             else:
                 ui.status("info", t("transcription.not_verified", engine=engine))
         elif status.cached:
-            ui.status("ok", t("transcription.model_ready", model=label))
+            ready = "transcription.model_present" if ctx.opt.express else "transcription.model_ready"
+            ui.status("ok", t(ready, model=label))
         else:
             outcome = self._download(ctx, answers, engine, options, label, model_info)
-        ctx.update(lambda s: self._save(ctx, s, engine, options))
+            if outcome == "failed":  # not started (no room): nothing saved, a re-run picks it up
+                return outcome
+        keep_chain = bool(answers.get("keep_chain"))
+        ctx.update(lambda s: self._save(ctx, s, engine, options, keep_chain))
         ui.status("ok", t("transcription.saved", engine=engine, model=label))
         return outcome
 
@@ -452,6 +517,17 @@ class Transcription(Step):
     ) -> Outcome:
         t, ui = ctx.t, ctx.ui
         size = size_text(model_info.size_mb, t) if model_info else "?"
+        if ctx.opt.express and model_info:  # nobody confirms the download: do not start what cannot fit
+            needed = model_info.size_mb * 1_000_000 + DOWNLOAD_HEADROOM_BYTES
+            if ctx.machine.free_disk < needed:
+                missing = size_text(max(1, -(-(needed - ctx.machine.free_disk) // 1_000_000)), t)
+                free = size_text(ctx.machine.free_disk // 1_000_000, t)
+                ui.status(
+                    "fail",
+                    t("transcription.disk_short", model=label, size=size, free=free, missing=missing),
+                    t("transcription.disk_short_fix", engine=engine),
+                )
+                return "failed"
         if model_info and ctx.machine.free_disk < model_info.size_mb * 1_000_000 + LOW_DISK_BYTES // 2:
             ui.status("warn", t("transcription.disk_tight", size=size))
         wanted = True
@@ -462,6 +538,8 @@ class Transcription(Step):
         if not wanted:
             ui.status("warn", t("transcription.download_later"), f"pleed engines test {engine}")
             return "warn"
+        if ctx.opt.express:  # not asked: say what downloads and how big before it starts
+            ui.status("info", t("transcription.download_express", model=label, size=size))
         try:
             with ui.download(t("transcription.downloading", model=label)) as progress:
                 interruptible(
@@ -476,11 +554,18 @@ class Transcription(Step):
         ui.status("ok", t("transcription.model_ready", model=label))
         return "ok"
 
-    def _save(self, ctx: Context, settings: config.Settings, engine: str, options: dict[str, Any]) -> None:
+    def _save(
+        self,
+        ctx: Context,
+        settings: config.Settings,
+        engine: str,
+        options: dict[str, Any],
+        keep_chain: bool = False,
+    ) -> None:
         tr = settings.transcription
         chain = tr.engines or ["auto"]
         first = ctx.auto_means() if chain[0] == "auto" else chain[0]
-        if first != engine:  # «auto» that already means this engine stays «auto»
+        if first != engine and not keep_chain:  # «auto» that already means this engine stays «auto»
             tr.engines = chain_with_first(chain, engine, ctx.auto_means())
         if options:
             tr.options = {**tr.options, engine: options}
@@ -515,7 +600,7 @@ class Language(Step):
         if general.language not in {c.value for c in choices}:
             choices.append(Choice(general.language, general.language))
         choices.append(Choice("other", t("language.other")))
-        language = ui.choose(t("language.q"), choices, general.language)
+        language = ctx.choose(t("language.q"), choices, general.language)
         if language == "other":
             language = ui.ask(
                 t("language.code_q"),
@@ -553,8 +638,12 @@ class Outputs(Step):
         uniform = len({o.dir for o in outs}) <= 1 and len({o.filename for o in outs}) <= 1
         folder = outs[0].dir if outs else str(paths.default_output_dir())
         template = outs[0].filename if outs else DEFAULT_FILENAME
-        types = [o.type for o in outs] or list(DEFAULT_FORMATS)
         quiet = ctx.quiet(self.id)
+        # No outputs at all is a choice the settings page offers (a webhook-only setup): it stays.
+        off = not outs and quiet and ctx.preserving and opt.formats is None
+        types = [] if off else [o.type for o in outs] or list(DEFAULT_FORMATS)
+        if off:
+            folder = None
         sample = sample_transcript(t("outputs.sample_title"))
         if not uniform:  # different folders or names per format: only the settings page edits them
             template = None
@@ -627,6 +716,9 @@ class Outputs(Step):
             settings.outputs = kept + added
 
         ctx.update(save)
+        if not ctx.settings.outputs:
+            ui.status("ok", t("outputs.off"))
+            return "ok"
         shown_folder = (
             home_short(folder) if folder else ", ".join(dict.fromkeys(o.dir for o in ctx.settings.outputs))
         )
@@ -675,7 +767,7 @@ class Recording(Step):
                 Choice("off", t("recording.mode_off")),
             ]
             label = PLATFORM_LABELS.get(name, name)
-            modes[name] = ui.choose(t("recording.platform_q", platform=label), choices, self._mode(platform))
+            modes[name] = ctx.choose(t("recording.platform_q", platform=label), choices, self._mode(platform))
         return {"modes": modes}
 
     def act(self, ctx: Context, answers: dict[str, Any]) -> Outcome:
@@ -717,7 +809,7 @@ class Calendar(Step):
         ui.line(t("calendar.lead"))
         choices = [Choice("skip", t("calendar.skip"), recommended=True)]
         choices += [Choice(p, t(f"calendar.{p}"), t("calendar.ical")) for p in self.PROVIDERS]
-        provider = ui.choose(t("calendar.q"), choices, "skip")
+        provider = ctx.choose(t("calendar.q"), choices, "skip")
         if provider == "skip":
             return {"url": None}
         ui.panel(t(f"calendar.{provider}"), t(f"calendar.{provider}_steps").split("\n"))
@@ -769,7 +861,7 @@ class Service(Step):
             if finished:  # answered no in the run being continued
                 return {"install": False}
             # keep mode with no service: doctor sends people here to install it, so do (or ask)
-        if not ctx.opt.interactive or ctx.opt.yes:
+        if not ctx.opt.interactive or ctx.opt.yes or ctx.opt.express:
             return {"install": True}
         ctx.ui.line(ctx.t("service.lead"), dim=True)
         return {"install": ctx.ui.confirm(ctx.t("service.q"), True)}
@@ -831,6 +923,11 @@ class Extension(Step):
             if refreshed:
                 ui.status("ok", t("extension.refreshed"), "\n".join(refreshed))
             return "ok"
+        if "chosen" not in answers and ctx.opt.express:  # no question: the browser this person uses
+            found = system.detect_browsers()
+            shown = pick_browser(found, system.default_browser())
+            answers["chosen"] = [shown] if shown else []
+            answers["others"] = [b for b in found if b is not shown]
         if "chosen" not in answers:
             found = system.detect_browsers()
             if not found:
@@ -850,8 +947,21 @@ class Extension(Step):
         if not answers.get("opened"):
             for browser in chosen:
                 ui.panel(browser.name, system.open_extension(browser, ctx.t.lang))
+            if ctx.opt.express and not chosen:  # none recognised: it may be one setup does not know
+                ui.status("warn", t("extension.none_found"))
+                for family, lines in system.generic_extension_steps(ctx.t.lang):
+                    ui.panel(t(f"extension.generic_{family}"), lines)
+            others = answers.get("others") or []
+            if others:  # one line: the command names the browser, or each name shows its id
+                if len(others) == 1:
+                    names, target = others[0].name, others[0].id
+                else:
+                    names, target = ", ".join(f"{b.name} ({b.id})" for b in others), "<name>"
+                ui.status(
+                    "info", t("extension.others", names=names), f"pleed extension open --browser {target}"
+                )
             answers["opened"] = True
-            if ctx.opt.interactive:
+            if ctx.opt.interactive and not ctx.opt.express:  # express: the pairing wait proves it loaded
                 ui.pause(t("extension.loaded_q"))
         port = ctx.settings.server.port
         if system.daemon_health() is None:  # nothing could pair: fail now instead of a 10-minute wait
@@ -884,8 +994,17 @@ class Extension(Step):
             raise SetupError(t("extension.daemon_gone"), t("extension.daemon_fix"))
         if result == "expired":
             raise SetupError(t("extension.expired"), t("extension.expired_fix"))
-        ui.status("ok", t("extension.paired", browsers=", ".join(b.name for b in chosen)))
+        if ctx.opt.express:  # the code may have been typed into another browser than the one shown
+            ui.status("ok", t("extension.paired_any"))
+        else:
+            ui.status("ok", t("extension.paired", browsers=", ".join(b.name for b in chosen)))
         return "ok"
+
+
+def pick_browser(found: list[Browser], preferred: str | None) -> Browser | None:
+    """The browser express shows the steps for: the system default when it is supported and installed,
+    else the first one found; None when no supported browser was found."""
+    return next((b for b in found if b.id == preferred), found[0] if found else None)
 
 
 def _engine_default_model(engine: str) -> str | None:
@@ -908,22 +1027,35 @@ class Summary(Step):
             kind = "fail" if not check.ok else "warn" if check.warn else "ok"
             ui.status(kind, check.message, "" if kind == "ok" else check.fix)
         folder = ctx.settings.outputs[0].dir if ctx.settings.outputs else str(paths.default_output_dir())
-        ui.intro(
-            t("summary.tip_title"),
-            [
-                t("summary.tip_call"),
-                t("summary.tip_sessions"),
-                t("summary.tip_folder", folder=escape(home_short(folder))),  # intro reads markup
-                t("summary.tip_settings"),
-            ],
-        )
+        tips = [
+            t("summary.tip_call"),
+            t("summary.tip_sessions"),
+            t("summary.tip_folder", folder=escape(home_short(folder))),  # intro reads markup
+        ]
+        if not ctx.opt.express:  # express ends on its own line about the settings page
+            tips.append(t("summary.tip_settings"))
+        ui.intro(t("summary.tip_title"), tips)
         failed = [t(f"{step}.title") for step, outcome in ctx.results.items() if outcome == "failed"]
         if failed:
             ui.status("warn", t("summary.unfinished", steps=", ".join(failed)), t("summary.rerun"))
         else:
             ui.status("ok", t("summary.done"))
         self._record(ctx, bool(failed))
+        if ctx.opt.express:
+            self._express_end(ctx)
         return "ok"
+
+    @staticmethod
+    def _express_end(ctx: Context) -> None:
+        """Where everything express did not ask about is changed, and that page opened in the browser:
+        only in a terminal run, with a screen, and with a daemon that can serve it."""
+        t, ui, system = ctx.t, ctx.ui, ctx.system
+        if ctx.existing.paired and ctx.results.get("extension") == "ok":
+            ui.status("info", t("summary.pair_more"), "pleed pair")
+        can_open = ctx.opt.interactive and system.daemon_health() is not None
+        opened = can_open and system.open_settings()
+        fix = t("summary.settings_opened") if opened else t("summary.settings_open")
+        ui.status("info", t("summary.settings_page"), fix)
 
     @staticmethod
     def _record(ctx: Context, failed: bool) -> None:
@@ -939,6 +1071,29 @@ class Summary(Step):
             progress["finished"] = not failed
         progress["version"] = pleed.__version__
         ctx.system.save_progress(progress)
+
+
+def phases(steps: list[Step], express: bool) -> list[Phase]:
+    """How ``steps`` show on screen. The full wizard: one numbered step each. Express: the welcome
+    without a header, and the four steps it answers with defaults (language, outputs, recording,
+    calendar) under one «Settings» header, so six numbered steps."""
+    if not express:
+        return [Phase(f"{step.id}.title", [step]) for step in steps]
+    by_id = {step.id: step for step in steps}
+
+    def one(step_id: str) -> Phase:
+        return Phase(f"{step_id}.title", [by_id[step_id]])
+
+    defaults = [by_id[i] for i in ("language", "outputs", "recording", "calendar")]
+    return [
+        Phase(None, [by_id["welcome"]]),
+        one("system"),
+        one("transcription"),
+        Phase("express.settings_title", defaults, "express.settings_lead"),
+        one("service"),
+        one("extension"),
+        one("summary"),
+    ]
 
 
 def all_steps(settings_error: Exception | None) -> list[Step]:

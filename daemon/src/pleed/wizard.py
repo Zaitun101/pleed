@@ -1,4 +1,13 @@
-"""``pleed setup``: the guided first run, ten steps from welcome to a passing ``doctor``.
+"""``pleed setup``: the guided first run, from welcome to a passing ``doctor``.
+
+Two ways through the same steps. Express (a plain ``pleed setup``) asks nothing: it keeps whatever the
+settings already hold, takes the recommendation for this machine for the rest (engine and model,
+language ``auto``, default folder and formats, «ask» before recording, no calendar), downloads the
+model, installs the service and shows a pairing code: the person only types it into the extension.
+At the end it opens the settings page, where every choice it skipped is made. ``pleed setup
+--custom`` is the full ten-step wizard that asks each question. ``--non-interactive`` answers like
+express for scripts (no terminal needed, no settings page). Express and non-interactive never change
+a value the settings hold: not an empty output list, not the order of the engine list.
 
 The flow is a list of steps over two seams: ``System`` (everything that touches the machine: service,
 downloads, keychain, browsers, network) and ``UI`` (the screen, see ``wizard_ui``). Both are injected,
@@ -8,7 +17,8 @@ Each step asks its questions (``ask``), then does its work (``act``). When the w
 can try again, answer differently or skip; nothing in the flow is a dead end and the run always ends
 in the ``doctor`` summary. Settings change only when a step succeeds, and each change is a fresh
 load-modify-save, so Ctrl-C at any point leaves the settings as the last finished step left them. A
-re-run never wipes anything: it keeps the settings and offers to repair, review or continue.
+re-run never wipes anything: express repairs and completes it with the kept settings (pairing only
+when no browser is paired yet); the full wizard offers to repair, review or continue.
 """
 
 from __future__ import annotations
@@ -44,7 +54,7 @@ from pleed.wizard_base import (
     size_text,
     write_progress,
 )
-from pleed.wizard_steps import Transcription, all_steps, unknown_model_text
+from pleed.wizard_steps import Transcription, all_steps, phases, unknown_model_text
 from pleed.wizard_text import Texts
 from pleed.wizard_ui import UI, Choice
 
@@ -75,6 +85,7 @@ __all__ = [
 
 def run(system: System, ui: UI, options: Options) -> int:
     """Run the wizard; the process exit code (0 done, 1 a step failed or could not start, 130 stopped)."""
+    options.express = options.express and options.interactive  # express is the terminal way
     existing = system.existing()
     try:
         settings = system.read_settings()
@@ -89,25 +100,31 @@ def run(system: System, ui: UI, options: Options) -> int:
         resolved = resolve_model(engine, options.model) if engine else options.model
         if resolved is None and engine is not None:
             message = unknown_model_text(t, engine, options.model)
-            if not options.interactive:
+            if not options.interactive or options.express:  # nobody would be asked: stop before a download
                 ui.status("fail", message)
                 return EXIT_USAGE
         elif resolved is not None:
             options.model = resolved
-    steps = all_steps(settings_error)
+    plan = phases(all_steps(settings_error), options.express)
+    total = sum(1 for phase in plan if phase.title)
     number = 0
     try:
-        for number, step in enumerate(steps, start=1):
-            ui.header(t("step", number=number, total=len(steps)), t(f"{step.id}.title"))
-            outcome = run_step(ctx, step)
-            ctx.results[step.id] = outcome
-            if outcome != "failed":
-                ctx.mark_done(step.id)
+        for phase in plan:
+            if phase.title:
+                number += 1
+                ui.header(t("step", number=number, total=total), t(phase.title))
+            if phase.lead:
+                ui.line(t(phase.lead), dim=True)
+            for step in phase.steps:
+                outcome = run_step(ctx, step)
+                ctx.results[step.id] = outcome
+                if outcome != "failed":
+                    ctx.mark_done(step.id)
     except KeyboardInterrupt:
         ui.line()
         ui.intro(
             t("paused.title"),
-            [t("paused.body", number=number, total=len(steps)), t("paused.resume")],
+            [t("paused.body", number=max(number, 1), total=total), t("paused.resume")],
         )
         return EXIT_INTERRUPTED
     except Quit:
@@ -148,7 +165,7 @@ def run_step(ctx: Context, step: Step) -> Outcome:
             if step.has_questions:
                 choices.append(Choice("change", t("failed.change"), recommended=suggest == "change"))
             choices.append(Choice("skip", t("failed.skip")))
-        picked = ui.choose(t("failed.what"), choices, suggest)
+        picked = ctx.choose(t("failed.what"), choices, suggest)
         if picked == "quit":
             raise Quit
         if picked == "skip":

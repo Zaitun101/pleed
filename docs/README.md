@@ -5,7 +5,7 @@ New here? Start with the [README](../README.md) ([на русском](../README
 | For users | English | Русский |
 |---|---|---|
 | install, set up, load and pair the extension, first call, update, uninstall | [install-macos.md](install-macos.md) | [install-macos.ru.md](install-macos.ru.md) |
-| Linux and Windows: coming in step 6 | [install-linux.md](install-linux.md) · [install-windows.md](install-windows.md) | [install-linux.ru.md](install-linux.ru.md) · [install-windows.ru.md](install-windows.ru.md) |
+| Windows (in progress) and Linux (not yet) | [install-windows.md](install-windows.md) · [install-linux.md](install-linux.md) | [install-windows.ru.md](install-windows.ru.md) · [install-linux.ru.md](install-linux.ru.md) |
 | every setting with its default and an example | [settings.md](settings.md) | [settings.ru.md](settings.ru.md) |
 | speech-to-text engines, models, API keys, what leaves the machine | [engines.md](engines.md) | [engines.ru.md](engines.ru.md) |
 | calendar titles for calls; where each provider keeps the secret address | [calendar.md](calendar.md) | [calendar.ru.md](calendar.ru.md) |

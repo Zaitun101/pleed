@@ -302,6 +302,61 @@ _EN: dict[str, str] = {
     "paused.resume": "Run `pleed setup` to continue: your settings are kept.",
     "quit.body": "Setup stopped: the settings file must be fixed first.",
     "quit.fix": "fix the file, then run `pleed setup` again",
+    # express setup and menus
+    "menu.type_number": "Type a number",
+    "express.settings_title": "Settings",
+    "express.settings_lead": (
+        "No questions here: what you set before stays, the rest takes the default. The settings page "
+        "changes any of it."
+    ),
+    "express.what": (
+        "Setup picks the recommended settings, downloads the speech model and starts pleed in the "
+        "background. The one thing it needs from you: load the browser extension and type the pairing"
+        " code it shows."
+    ),
+    "express.later": (
+        "Engine, language, your name, folders, formats, recording and calendar are changed on the "
+        "settings page, which opens at the end. `pleed setup --custom` asks about each of them here "
+        "instead."
+    ),
+    "system.gpu_none_short": "speech on the processor",
+    "system.ready": "This computer is ready: {os}, {gpu}, {gb} GB free",
+    "system.express_keep": (
+        "Your settings stay as they are; setup only fills in what is missing and repairs the rest."
+    ),
+    "transcription.model_present": "{model} is already downloaded",
+    "transcription.download_express": "downloading {model} ({size})",
+    "summary.pair_more": "To link another browser:",
+    "summary.settings_page": (
+        "Engine and model, language, your name, folders, formats, recording per platform and "
+        "calendar: change them on the settings page."
+    ),
+    "summary.settings_opened": "it is open in your browser now; later: `pleed settings`",
+    "summary.settings_open": "open it with `pleed settings`",
+    "extension.others": "Other browsers found: {names}. To load pleed there:",
+    "extension.none_found": "No browser setup knows was found; here are the steps for both kinds of browser.",
+    "extension.generic_chromium": "Chromium family: Chrome, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser",
+    "extension.generic_firefox": "Firefox family: Firefox, Zen, LibreWolf, Floorp",
+    "extension.paired_any": "Browser paired. pleed is ready for your next call.",
+    "transcription.unknown_engines": (
+        "this version has no engine named {names}; it uses the next one in your list, {engine} (your "
+        "list stays as it is)"
+    ),
+    "transcription.no_known_engine": (
+        "this version has none of the engines in your list ({names}); your list stays as it is"
+    ),
+    "transcription.no_known_engine_fix": (
+        "pick an engine on the settings page (`pleed settings`), or choose “Answer differently”"
+    ),
+    "transcription.disk_short": (
+        "not enough free disk for {model} ({size}): {free} free, {missing} more needed; not downloaded"
+    ),
+    "transcription.disk_short_fix": (
+        "free some space and run `pleed setup` again, or pick a smaller model on the settings page or"
+        " with `pleed setup --custom`; the model can also download later: `pleed engines test "
+        "{engine}`"
+    ),
+    "outputs.off": "no transcript files: every output is turned off (the settings page turns them on)",
 }
 
 _RU: dict[str, str] = {
@@ -588,6 +643,61 @@ _RU: dict[str, str] = {
     "paused.resume": "Запустите `pleed setup`, чтобы продолжить: настройки сохранятся.",
     "quit.body": "Настройка остановлена: сначала нужно исправить файл настроек.",
     "quit.fix": "исправьте файл и снова запустите `pleed setup`",
+    "menu.type_number": "Введите номер",
+    "express.settings_title": "Настройки",
+    "express.settings_lead": (
+        "Без вопросов: то, что вы уже настроили, остаётся, остальное по умолчанию. Всё это меняется на "
+        "странице настроек."
+    ),
+    "express.what": (
+        "Настройка выберет рекомендуемые параметры, скачает модель распознавания и запустит pleed в "
+        "фоне. От вас нужно одно: добавить расширение в браузер и ввести код подключения, который оно"
+        " покажет."
+    ),
+    "express.later": (
+        "Движок, язык, ваше имя, папки, форматы, запись и календарь меняются на странице настроек: "
+        "она откроется в конце. `pleed setup --custom` спросит обо всём этом здесь."
+    ),
+    "system.gpu_none_short": "распознавание на процессоре",
+    "system.ready": "Компьютер готов: {os}, {gpu}, свободно {gb} ГБ",
+    "system.express_keep": (
+        "Ваши настройки остаются как есть; настройка только дополнит недостающее и починит остальное."
+    ),
+    "transcription.model_present": "{model} уже скачана",
+    "transcription.download_express": "скачиваю {model} ({size})",
+    "summary.pair_more": "Подключить ещё один браузер:",
+    "summary.settings_page": (
+        "Движок и модель, язык, ваше имя, папки, форматы, запись по платформам и календарь меняются "
+        "на странице настроек."
+    ),
+    "summary.settings_opened": "она открыта в браузере; потом: `pleed settings`",
+    "summary.settings_open": "откройте её командой `pleed settings`",
+    "extension.others": "Найдены и другие браузеры: {names}. Чтобы загрузить pleed туда:",
+    "extension.none_found": "Знакомых настройке браузеров не нашлось; вот шаги для обоих видов браузеров.",
+    "extension.generic_chromium": (
+        "Семейство Chromium: Chrome, Edge, Brave, Arc, Vivaldi, Opera, Яндекс Браузер"
+    ),
+    "extension.generic_firefox": "Семейство Firefox: Firefox, Zen, LibreWolf, Floorp",
+    "extension.paired_any": "Браузер подключён. pleed готов к следующему созвону.",
+    "transcription.unknown_engines": (
+        "в этой версии нет движка {names}; используется следующий из вашего списка, {engine} (список "
+        "остаётся как есть)"
+    ),
+    "transcription.no_known_engine": (
+        "в этой версии нет ни одного движка из вашего списка ({names}); список остаётся как есть"
+    ),
+    "transcription.no_known_engine_fix": (
+        "выберите движок на странице настроек (`pleed settings`) или «Ответить иначе»"
+    ),
+    "transcription.disk_short": (
+        "мало места на диске для {model} ({size}): свободно {free}, нужно ещё {missing}; не скачано"
+    ),
+    "transcription.disk_short_fix": (
+        "освободите место и снова запустите `pleed setup` или выберите модель поменьше на странице "
+        "настроек или через `pleed setup --custom`; скачать модель можно и потом: `pleed engines test"
+        " {engine}`"
+    ),
+    "outputs.off": "файлы расшифровок не пишутся: все выходы выключены (их включает страница настроек)",
 }
 
 TEXT: dict[str, dict[str, str]] = {"en": _EN, "ru": _RU}

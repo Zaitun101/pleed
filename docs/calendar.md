@@ -51,7 +51,7 @@ pleed calendar add --id work  # replace the secret address of an existing calend
 pleed calendar remove work    # remove it, its keychain entry and its cached events
 ```
 
-**Setup:** `pleed setup` offers the same in its calendar step. For scripts, `pleed setup --calendar-url-stdin` reads the address from standard input.
+**Setup:** `pleed setup` leaves the calendar to the settings page, which it opens at the end; `pleed setup --custom` offers the same in its calendar step. For scripts, `pleed setup --calendar-url-stdin` reads the address from standard input.
 
 ## Where to find the secret address
 

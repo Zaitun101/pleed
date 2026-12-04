@@ -8,8 +8,9 @@ import urllib.request
 from typing import Any
 
 from pleed import config
+from pleed.server import auth
 
-__all__ = ["DaemonError", "base_url", "call", "configured_port", "health"]
+__all__ = ["DaemonError", "base_url", "call", "configured_port", "health", "settings_url"]
 
 DEFAULT_PORT = config.Server().port
 
@@ -33,6 +34,11 @@ def configured_port() -> int:
 
 def base_url(port: int | None = None) -> str:
     return f"http://127.0.0.1:{configured_port() if port is None else port}"
+
+
+def settings_url() -> str:
+    """The settings page with the UI token in the fragment (it never reaches a server log)."""
+    return f"{base_url()}/ui/#token={auth.ui_token()}"
 
 
 def call(

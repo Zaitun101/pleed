@@ -935,7 +935,7 @@ def test_output_to_a_pipe_is_utf8_on_windows():
     """`pleed doctor > out.txt` and scripts: a ✓ or a Cyrillic word must not end the command."""
     env = {**os.environ, "PYTHONIOENCODING": "", "PYTHONUTF8": "0", "LANG": "ru_RU.UTF-8"}
     done = subprocess.run(
-        [sys.executable, "-m", "pleed", "doctor"], capture_output=True, env=env, timeout=120
+        [sys.executable, "-m", "pleed", "doctor"], check=False, capture_output=True, env=env, timeout=120
     )
     assert b"Traceback" not in done.stderr, done.stderr.decode("utf-8", "replace")
     assert "служба".encode() in done.stdout or "демон".encode() in done.stdout, done.stdout[:300]

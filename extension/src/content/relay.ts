@@ -257,7 +257,7 @@ export class Relay {
     }
   }
 
-  /** Popup «Record this call»: the same as «Yes» on the banner. */
+  /** Popup «Record this call»: the same as «Record» on the banner. */
   recordStart(): boolean {
     const session = this.session;
     if (!session) return false;

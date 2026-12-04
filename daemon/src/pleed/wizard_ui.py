@@ -48,6 +48,7 @@ _MARKS: dict[str, tuple[str, str]] = {
 }
 ACCENT = "cyan"
 BIG_CODE_MIN_WIDTH = 56  # narrower terminals get the spaced code only
+NUMBER_PROMPT = "Type a number"  # what a numbered menu's input line says; the wizard passes its translation
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,9 @@ class UI(Protocol):
     def line(self, text: str = "", *, dim: bool = False) -> None: ...
     def status(self, kind: Status, text: str, fix: str = "") -> None: ...
     def table(self, headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None: ...
-    def choose(self, prompt: str, choices: Sequence[Choice], default: str) -> str: ...
+    def choose(
+        self, prompt: str, choices: Sequence[Choice], default: str, number_prompt: str = ...
+    ) -> str: ...
     def checklist(
         self, prompt: str, choices: Sequence[Choice], selected: Sequence[str], hint: str
     ) -> list[str]: ...
@@ -197,24 +200,28 @@ class RichUI:
             self.console.print()
             raise KeyboardInterrupt from None
 
-    def _options(self, choices: Sequence[Choice], default: str) -> None:
+    def _options(self, choices: Sequence[Choice]) -> None:
+        """Numbered lines, all drawn alike: nothing that looks like a cursor, since the arrow keys do
+        not move one. The recommended choice has a ★ after its label; the default is the number the
+        prompt shows."""
         for number, choice in enumerate(choices, start=1):
-            pointer = "›" if choice.value == default else " "
-            label = Text.assemble(
-                (f"  {pointer} {number}. ", f"bold {ACCENT}" if choice.value == default else "dim"),
-                (choice.label, "bold" if choice.value == default else ""),
-            )
+            label = Text.assemble((f"    {number}. ", ACCENT), choice.label)
             if choice.recommended:
                 label.append("  ★", style="green")
             if choice.note:
                 label.append(f"  {choice.note}", style="dim")
             self.console.print(label)
 
-    def choose(self, prompt: str, choices: Sequence[Choice], default: str) -> str:
-        self._options(choices, default)
+    def choose(
+        self, prompt: str, choices: Sequence[Choice], default: str, number_prompt: str = NUMBER_PROMPT
+    ) -> str:
+        """``prompt`` is the question, shown above the choices; the input line says ``number_prompt``
+        (the translated «Type a number») with the default's number."""
+        self.console.print(Text.assemble("  ", (prompt, "bold")))
+        self._options(choices)
         default_number = next((i for i, c in enumerate(choices, start=1) if c.value == default), 1)
         while True:
-            answer = self._read(f"  {prompt} [dim]\\[{default_number}][/dim] ").strip()
+            answer = self._read(f"  {number_prompt} [dim]\\[{default_number}][/dim] ").strip()
             if not answer:
                 return default
             picked = _match(answer, choices)

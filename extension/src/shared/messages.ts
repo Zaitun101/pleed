@@ -52,7 +52,7 @@ export interface AuthChangedMessage {
   kind: "auth_changed";
 }
 
-/** The relay, after «Yes» with «always record <platform>» ticked on the consent banner: switch
+/** The relay, after «Record» with «always record <platform>» ticked on the consent banner: switch
  *  that platform's start mode in the daemon's settings. The background validates and applies it. */
 export interface SetPlatformStartMessage {
   kind: "set_platform_start";
@@ -174,7 +174,7 @@ export interface MessageSender {
 }
 
 // A content script (a web page's world is one step away) feeds the pipeline and, after the user's
-// «Yes + always» on the consent banner, may switch its own platform's start mode (the background
+// «Record + always» on the consent banner, may switch its own platform's start mode (the background
 // checks the platform against the sender's host). Only our own pages (the popup, the onboarding
 // page) may ask about or change the pairing.
 export const FROM_CONTENT_SCRIPTS: ReadonlySet<ToBackground["kind"]> = new Set([

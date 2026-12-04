@@ -2,7 +2,7 @@
 
 English · [Русский](settings.ru.md)
 
-All settings live in one TOML file, `config.toml`, created with the defaults below the first time pleed starts (`pleed setup` writes your answers into it).
+All settings live in one TOML file, `config.toml`, created with the defaults below the first time pleed starts (`pleed setup` fills it in, keeping what is already there).
 
 | OS | `config.toml` |
 |---|---|
@@ -114,7 +114,7 @@ One table per call platform: `meet`, `telemost`, `discord`, `zoom`. All four pla
 | Key | Default | Allowed | What it does | Settings page |
 |---|---|---|---|---|
 | `enabled` | `true` | `true`, `false` | Record calls on this platform at all. | Recording → Platforms → On (also the switch in the extension popup) |
-| `start` | `"ask"` | `"always"`, `"ask"`, `"manual"` | How a recording starts: **always** records every call; **ask** shows a banner "pleed: record this call?" in each call; **manual** records only when you press **Record this call** in the popup. With `ask` and `manual` nothing leaves the page until you agree, see [privacy.md](privacy.md#consent-and-start-modes). | Recording → Platforms → Start |
+| `start` | `"ask"` | `"always"`, `"ask"`, `"manual"` | How a recording starts: **always** records every call; **ask** shows a banner "Record this call?" in each call; **manual** records only when you press **Record this call** in the popup. With `ask` and `manual` nothing leaves the page until you agree, see [privacy.md](privacy.md#consent-and-start-modes). | Recording → Platforms → Start |
 | `engines` | not set | list of engine names | The engine chain for this platform's calls, replacing `transcription.engines`. Not set or empty: the main chain. | Transcription → Per platform |
 
 ```toml

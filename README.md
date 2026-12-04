@@ -18,21 +18,21 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Call platform | Chromium family (Chrome 116+, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser) | Firefox family (Firefox 128+, Zen, LibreWolf, Floorp) |
 |---|---|---|
 | Google Meet | Works: tested live in Chrome on 2026-12-04 ([an early-end bug found there is fixed](docs/troubleshooting.md#chrome-a-call-was-marked-as-ended-while-it-went-on-fixed), not yet re-tested live) | Works: tested live in Zen on 2026-12-04. With Meet in a language other than English or Russian, Zen's transcript can come up to 15 minutes late ([why](docs/troubleshooting.md#the-transcript-comes-15-minutes-after-a-call-in-zen)) |
-| Yandex Telemost | Built; live acceptance pending ([limits](#platform-limits)) | Built; live acceptance pending ([limits](#platform-limits)) |
-| Discord (web) | Built; live acceptance pending ([limits](#platform-limits)) | Built; live acceptance pending ([limits](#platform-limits); needs Firefox 142+) |
-| Zoom (web client) | Built; live acceptance pending ([limits](#platform-limits)) | Built; live acceptance pending ([limits](#platform-limits)) |
+| Yandex Telemost | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. 16 of 16 guest phrases under the right speaker; leaving and rejoining, or reloading the page, gives one transcript ([limits](#platform-limits)) |
+| Discord (web) | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. A track per person, speakers attributed right; leaving and rejoining gives one transcript ([limits](#platform-limits); needs Firefox 142+) |
+| Zoom (web client) | Works: tested live in Chrome on 2026-12-04, in the mixed-recording mode (one recording cut by Zoom's active-speaker signal: approximate, [limits](#platform-limits)). Every guest phrase went to one consistent speaker; the ends of turns after a pause went to `Unattributed`, a timing bug fixed since and not yet re-tested live | Records: tested live in Zen on 2026-12-04, in the same mixed-recording mode, with the speaker attributed; not graded ([limits](#platform-limits)) |
 
 | Operating system | Status |
 |---|---|
 | macOS (Apple silicon or Intel) | Supported. Apple silicon uses `mlx-whisper` on the GPU, Intel uses `faster-whisper`. The background service starts at login. |
-| Linux | Coming in step 6 ([details](docs/install-linux.md)) |
-| Windows | Coming in step 6 ([details](docs/install-windows.md)) |
+| Windows | In progress ([details](docs/install-windows.md)) |
+| Linux | Not yet ([details](docs/install-linux.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
 
 ### Platform limits
 
-«Built; live acceptance pending» means the adapter is in the extension and passes its automated tests on synthetic calls, but no graded live call has been run yet. A platform is called supported here only after a passed live run in one Chromium-family and one Firefox-family browser ([the rule](docs/adding-a-platform.md#testing-expectations), [the checklists](docs/testing.md#live-acceptance-telemost-discord-and-zoom)).
+«Works: tested live» means a real call in that browser on macOS gave a transcript with the right speakers. «Built; not yet tested live» means the adapter is in the extension and passes its automated tests on synthetic calls, but no live call has been run in that browser family yet. Google Meet has passed live in both families; Telemost and Discord so far only in the Firefox family (Zen), and Zoom has been tested live in both, only in its mixed-recording mode ([the rule](docs/adding-a-platform.md#testing-expectations), [the checklists](docs/testing.md#live-acceptance-telemost-discord-and-zoom)).
 
 - **Telemost** (`telemost.yandex.ru`, `telemost.360.yandex.ru`): Telemost sends the extension one mixed recording of everyone else, so pleed cuts it up by Telemost's own "who is speaking" signal. When two people talk at once the line is one segment named `Anna + Boris`. With more than 12 people, or during a screen share in a narrow window (Telemost then has no speaking slot for some participants), their speech is `Unattributed`. Your own microphone is a separate track, as everywhere.
 - **Discord** (`discord.com`, `ptb`, `canary`, in the browser; not the desktop app): one track per person, as on Meet. Needs Firefox 142 or newer in the Firefox family (Discord's own requirement for its encrypted voice). A user you have muted locally is not recorded, because Discord stops sending their audio. A user with a default avatar may stay `Speaker N`, because the name is found through the avatar. Audio of someone's Go Live stream is not recorded.
@@ -58,19 +58,19 @@ uv tool install "pleed[mlx,openai] @ git+https://github.com/Zaitun101/pleed#subd
 
 On an Intel Mac, use `pleed[faster,openai]` instead of `pleed[mlx,openai]`. The built browser extension comes with it; Node.js is not needed. While the repository is private, git needs access to it (a logged-in `gh`, an SSH key or a token).
 
-**2. Run the guided setup.**
+**2. Run the setup.**
 
 ```sh
 pleed setup
 ```
 
-It checks the machine, recommends and downloads a speech engine, asks where transcripts go and how recording should start, optionally connects a calendar, installs the background service, puts the browser extension in a stable folder with the exact steps to load it, and shows a 6-digit pairing code. Keep the terminal open while you load the extension and enter the code in its toolbar popup.
+It asks nothing. It checks the machine, picks the speech engine and model recommended for it and downloads the model (it shows the size first), takes the defaults (the language detected per call, transcripts in `~/pleed/transcripts` as Markdown and JSON, "ask" before every recording, no calendar), installs the background service, and puts the browser extension in a stable folder with the exact steps to load it. The one thing it needs from you: load the extension and type the 6-digit pairing code it shows into the extension's toolbar popup; keep the terminal open until then. At the end it opens the settings page in your browser: the engine, model, language, your name, folders, formats, recording per platform and the calendar are changed there. `pleed setup --custom` asks about each of them in the terminal instead.
 
-**3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), answer "Yes" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
+**3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), press "Record" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
 
-### Linux and Windows
+### Windows and Linux
 
-Coming in step 6. See [docs/install-linux.md](docs/install-linux.md) and [docs/install-windows.md](docs/install-windows.md) for what works already.
+Windows support is in progress; Linux is not supported yet. See [docs/install-windows.md](docs/install-windows.md) and [docs/install-linux.md](docs/install-linux.md) for what works already.
 
 ## What you get
 
@@ -127,7 +127,7 @@ The commands you will use most:
 
 | Command | What it does |
 |---|---|
-| `pleed setup` | the guided setup; run it again any time to repair or change things |
+| `pleed setup` | sets everything up without questions; run it again any time to repair. `--custom` asks every question |
 | `pleed doctor` | checks the installation; every problem comes with the command that fixes it |
 | `pleed settings` | opens the settings page |
 | `pleed sessions` | recorded calls and their state |
@@ -141,7 +141,7 @@ The commands you will use most:
 - Audio goes from the call page to the extension and over `127.0.0.1` to the program on the same computer. The program listens only on the loopback address and every request needs a token made by pairing.
 - Nothing leaves your machine unless you configure a cloud engine (the audio of each utterance goes to that provider), a webhook, or a calendar (its feed is downloaded from your calendar provider). No telemetry, no accounts.
 - API keys and calendar links live in the system keychain, never in the settings file or logs.
-- Recording others may require their consent where you or they are. pleed does not announce itself in the call; whether and how to tell the other participants is up to you. The default start mode `ask` asks before every call, and nothing leaves the page until you answer "Yes".
+- Recording others may require their consent where you or they are. pleed does not announce itself in the call; whether and how to tell the other participants is up to you. The default start mode `ask` asks before every call, and nothing leaves the page until you press "Record" on the banner.
 
 Details: [docs/privacy.md](docs/privacy.md).
 

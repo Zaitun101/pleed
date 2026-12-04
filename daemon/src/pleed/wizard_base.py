@@ -25,7 +25,7 @@ from pleed.engines.catalog import MODELS, ModelInfo
 from pleed.install_method import InstallPlan
 from pleed.model import Transcript
 from pleed.wizard_text import Texts
-from pleed.wizard_ui import UI, DownloadProgress
+from pleed.wizard_ui import UI, Choice, DownloadProgress
 
 STEPS = (
     "welcome",
@@ -43,6 +43,10 @@ EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 PROGRESS_FILE = "setup.json"
 SMALL_RAM_BYTES = 12 * 1024**3  # below it a CPU machine gets the small model
 LOW_DISK_BYTES = 4 * 1024**3
+# Express never starts a model download unless the model plus this much stays free: the Hugging Face
+# client only warns about space, and a disk filled to zero breaks other programs (and leaves a partial
+# blob in the cache).
+DOWNLOAD_HEADROOM_BYTES = 512 * 1024**2
 DEFAULT_FILENAME = config.OutputSettings.model_fields["filename"].default
 DEFAULT_FORMATS = ("markdown", "json")
 FORMAT_LABELS = {
@@ -166,9 +170,13 @@ FASTER_WHISPER_SIZES = frozenset(
 
 @dataclass
 class Options:
-    """What the command line fixed in advance; None means «ask» (or, non-interactive, «keep or recommend»)."""
+    """What the command line fixed in advance; None means «ask» (or, non-interactive or express, «keep or
+    recommend»). ``express``: the plain ``pleed setup``, which takes the current settings, else the
+    recommendation, without a question and leaves only the browser pairing to the person; False is the
+    full wizard of ``pleed setup --custom``."""
 
     interactive: bool = True
+    express: bool = False
     yes: bool = False
     lang: str | None = None
     engine: str | None = None
@@ -214,9 +222,12 @@ class System(Protocol):
     def default_browser(self) -> str | None: ...
     def refresh_extensions(self, lang: str) -> list[str]: ...
     def open_extension(self, browser: Browser, lang: str) -> list[str]: ...
+    # No browser recognised: the steps for each family (``chromium``, ``firefox``), extension copied.
+    def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]: ...
     def new_pairing_code(self) -> str: ...
     def paired_count(self) -> int: ...
     def doctor(self, lang: str = "en") -> list[Check]: ...
+    def open_settings(self) -> bool: ...  # False: no screen to open a browser on (an SSH session)
     def log(self, message: str) -> None: ...
     def cancel_download(self) -> None: ...
     def clock(self) -> float: ...
@@ -425,12 +436,22 @@ class Context:
     unavailable: set[str] = field(default_factory=set)  # engines that failed to run or install this run
 
     def quiet(self, step_id: str) -> bool:
-        """Answer this step's questions without asking: non-interactive, «keep», or already done."""
+        """Answer this step's questions without asking: non-interactive, express, «keep», or already done."""
         if step_id in self.ask_again:
             return False
-        if not self.opt.interactive or self.mode == "keep":
+        if not self.opt.interactive or self.opt.express or self.mode == "keep":
             return True
         return self.mode == "continue" and step_id in self.finished_before
+
+    @property
+    def preserving(self) -> bool:
+        """No person answers the questions (express or non-interactive): quiet answers must keep every
+        value the settings hold, even an empty output list or an engine name this version lacks."""
+        return self.opt.express or not self.opt.interactive
+
+    def choose(self, prompt: str, choices: Sequence[Choice], default: str) -> str:
+        """A numbered menu whose input line says, in the wizard's language, to type a number."""
+        return self.ui.choose(prompt, choices, default, self.t("menu.type_number"))
 
     def update(self, change: Callable[[config.Settings], None]) -> None:
         self.settings = self.system.update_settings(change)
@@ -457,3 +478,13 @@ class Step:
 
     def act(self, ctx: Context, answers: dict[str, Any]) -> Outcome:
         raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class Phase:
+    """What the screen shows as one numbered step: a title (a text key; None: no header) over one or
+    more steps, with an optional dim lead line under the header."""
+
+    title: str | None
+    steps: list[Step]
+    lead: str | None = None

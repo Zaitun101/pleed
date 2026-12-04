@@ -189,7 +189,7 @@ Known issues from these runs:
 
 ## Live acceptance: Telemost, Discord and Zoom
 
-The three adapters are built and pass their automated tests on synthetic calls built from recon facts (invented names and ids). Everything below needs a live call, and the owner has deferred those runs: until the checklists pass, the README rows say «Built; live acceptance pending», and a platform is «supported» only after a graded run in one Chromium-family and one Firefox-family browser ([the rule](adding-a-platform.md#testing-expectations)). Each line has an expected result. A fact you pin goes into the code in the same commit: replace the `unverified (<source>); pin at the first live run` comment of the constant by where and when you saw it, and add a synthetic fixture with invented names and ids (real payloads only in the gitignored `extension/tests/fixtures/private/`). Payloads of these platforms carry credentials (Telemost `hello`, Discord voice op 0 and 7, Zoom event 12039): look at their shape in DevTools, write down key names and types, never values.
+The three adapters are built and pass their automated tests on synthetic calls built from recon facts (invented names and ids). Everything below needs a live call. The first live calls ran on 2026-12-04 (Telemost and Discord in Zen, Zoom in Chrome and Zen, Zoom only in its WASM mixed-recording mode); their results are in the table under each checklist, and a cell those runs did not measure says «not graded» or «not recorded». A browser family without a live run is «Built; not yet tested live» in the README, and a platform is «supported» only after a graded run in one Chromium-family and one Firefox-family browser ([the rule](adding-a-platform.md#testing-expectations)). Each line has an expected result. A fact you pin goes into the code in the same commit: replace the `unverified (<source>); pin at the first live run` comment of the constant by where and when you saw it, and add a synthetic fixture with invented names and ids (real payloads only in the gitignored `extension/tests/fixtures/private/`). Payloads of these platforms carry credentials (Telemost `hello`, Discord voice op 0 and 7, Zoom event 12039): look at their shape in DevTools, write down key names and types, never values.
 
 ### All platforms: a browser must run the current build
 
@@ -218,7 +218,9 @@ Host in Chrome (the owner creates the Telemost call and copies its `/j/<digits>`
 
 | Date | Browser | Start mode | Guests right speaker % | Owner misattributed | Coverage | T2 measured on / off lag (ms) | Findings pinned (T3 to T11) | Notes |
 |---|---|---|---|---|---|---|---|---|
-| not run | | | | | | | | |
+| 2026-12-04 (run 1) | Zen | not recorded | not graded (speakers attributed right when read) | not graded | not graded | not measured | not recorded | Leaving and rejoining the call merged into one transcript. |
+| 2026-12-04 18:58–19:02 (run 2) | Zen | not recorded | 16/16 guest phrases (100 %), bot guests Anna and Boris | 0 | 1.0 | not measured | not recorded | A page reload mid-call merged into one transcript. The first ~70 s were missing: recording started late because the extension's host permissions were not granted after an update (fixed since: the popup shows a card asking for them). Recall not graded. |
+| not run | Chrome | | | | | | | |
 
 ### Discord
 
@@ -251,7 +253,8 @@ Give B the server nickname «Анна». B talks the wav (it loops); A reads the
 
 | Date | Browser | Close code (D5) | Guests right speaker % | Owner misattributed | Coverage | Selectors pinned (D6) | Default avatar (D7) | Deafen (D8) | Resume shape (D9) | ICE failed (D11) | Switch order (D14) | DM op 0 (D16) | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| not run | | | | | | | | | | | | | |
+| 2026-12-04 | Zen | not run | 100 % (attribution) | not graded | not graded | not recorded | not run | not run | not run | not run | not run | not run | PASS, the owner and a second account: a track per person, attribution 100 %, a leave and rejoin merged into one transcript (`join 1`, D3). |
+| not run | Chrome | | | | | | | | | | | | |
 
 ### Zoom
 
@@ -286,4 +289,6 @@ Host in Chrome on a meeting from the owner's own account (a meeting whose host h
 
 | Date | Browser | Meeting | Mode (Z1) | Evidence | Guests right speaker % | Owner misattributed | Coverage | asn2/asn3 (Z3) | Associate shape (Z5) | Lags measured (Z10) | CPU delta | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| not run | | | | | | | | | | | | |
+| 2026-12-04 | Chrome | not recorded | `wasm` | one mixed recording, cut by Zoom's DOM active-speaker signal | 7/7 guest phrases under one consistent speaker each (bot guests; their display names were typed by hand and swapped, not an attribution error) | not graded | 76 % | not graded | not applicable (`wasm`) | not measured | not run | Tails of turns after pauses went to `Unattributed`. Root cause: Chrome's 60 ms Opus frames broke the chunk clock. Fixed afterwards (the clock is fit from packet timestamps); not re-run live after the fix. |
+| 2026-12-04 (first try) | Zen | not recorded | not recorded | nothing recorded | not graded | not graded | not graded | not graded | not graded | not measured | not run | Did not record: Firefox plays Zoom's audio through a page `MediaStreamAudioDestinationNode` into an off-DOM `<audio>` with `setSinkId`, which the extension did not tap. Fixed. |
+| 2026-12-04 (after the fix) | Zen | not recorded | `wasm` | mix lane | not graded | not graded | not graded | not graded | not applicable (`wasm`) | not measured | not run | Records: the consent banner showed and the active speaker was attributed. No mic lane in that session (the owner was muted). Not graded. |
