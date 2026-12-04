@@ -1,3 +1,7 @@
+# Text files are LF in every checkout, also on Windows with core.autocrlf=true: the extension's build
+# id is a hash of its files, and the committed bundle must be byte for byte a fresh build.
+* text=auto eol=lf
+
 # The built extension is committed (a git install has no build step) and a test compares it byte for
 # byte with a fresh build: git must never rewrite its line endings.
 daemon/src/pleed/extension_dist/** -text
