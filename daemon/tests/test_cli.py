@@ -173,7 +173,7 @@ def test_cli_help_lists_commands():
 
 def test_python_dash_m_runs_the_same_cli():
     done = subprocess.run(
-        [sys.executable, "-m", "pleed", "--help"], check=False, capture_output=True, text=True
+        [sys.executable, "-m", "pleed", "--help"], check=False, capture_output=True, encoding="utf-8"
     )
     assert done.returncode == 0
     assert "doctor" in done.stdout
