@@ -2,7 +2,7 @@
 
 English · [Русский](install-windows.ru.md)
 
-From nothing to your first transcript; most of the waiting is the model download. Works on Windows 10 and 11 (x64). No administrator rights are needed.
+From nothing to your first transcript; most of the waiting is the model download. Tested on Windows 11 (x64); Windows 10 should work but has not been tested. No administrator rights are needed.
 
 You need:
 

@@ -25,7 +25,7 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Operating system | Status |
 |---|---|
 | macOS (Apple silicon or Intel) | Supported. Apple silicon uses `mlx-whisper` on the GPU, Intel uses `faster-whisper`. The background service starts at login. |
-| Windows 10 / 11 | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (every guest phrase under the right speaker). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
+| Windows 11 (10 not tested) | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (every guest phrase under the right speaker). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
 
