@@ -114,7 +114,7 @@ Extra check: the transcript must include minute 0 to 2 (the page buffers audio u
 
 Run each as a normal Step 3 call (Chrome, mode `always`) with the guests.
 
-On Windows the service is the Task Scheduler task `pleed`: `pleed status` shows `service: running` or `stopped`, and `schtasks /Query /TN pleed` lists the task. Where a step below uses `launchctl` or macOS paths (PowerShell):
+On Windows the service is the Task Scheduler task `pleed`: `pleed status` shows `service: running` or `stopped`, and `schtasks /Query /TN pleed` lists the task. Where a step below uses `launchctl` or macOS paths (PowerShell; these commands come from the code and have not been run on Windows yet):
 
 - Stop the daemon the way the service manager does, with the Python of the pleed install: `& "$(uv tool dir)\pleed\Scripts\python.exe" -c "from pleed.service.windows import request_stop; print(request_stop())"` prints `True` when the daemon heard it. Task Scheduler starts the daemon again by itself within 5 minutes; to keep it down longer (step d), run `schtasks /Change /TN pleed /DISABLE` first.
 - Start it again with `schtasks /Run /TN pleed` (after `schtasks /Change /TN pleed /ENABLE` if you disabled it).
