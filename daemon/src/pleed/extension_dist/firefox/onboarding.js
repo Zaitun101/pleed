@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-b5e3e2223371" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-ed32672c29b0" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -445,21 +445,16 @@
     os_label: "Your system",
     os_mac: "macOS",
     os_win: "Windows",
-    install_and: "and",
-    install_help: "Only have the extension? Install pleed",
-    install_mac: "In Terminal, run the command below. It uses",
-    install_win: "In PowerShell, run the command below. It uses",
-    daemon_setup: "Once the installation finishes, run setup to start the background program.",
-    install_finish: "Return to this page. Run pleed pair in your terminal and enter the code above.",
-    install_more: "More details on GitHub",
-    daemon_help_hint: "You can find the installation instructions below, in the browser pairing step.",
+    daemon_install: "Install pleed",
+    daemon_uv: "needs uv",
+    daemon_setup: "Set it up: it picks a speech engine, downloads the model and starts pleed at login",
     daemon_note_unsupported: "pleed runs on macOS and Windows; this system is not supported.",
     check_checking: "Checking\u2026",
     check_daemon_fail: "Not running yet",
     check_daemon_ok: "pleed {version} is running",
     pair_title: "Pair this browser",
-    pair_desc: "Enter the 6-digit code here once pleed is running.",
-    pair_other: "Already set up pleed? Run this command in your terminal for a code. It works for 10 minutes.",
+    pair_desc: "Setup ends with a 6-digit code. Type or paste it here: the boxes fill themselves.",
+    pair_other: "No code, or it expired? Run this and use the new one:",
     check_pair_wait: "Waiting for the code",
     check_pair_ok: "Paired",
     check_locked: "After step {n}",
@@ -486,21 +481,16 @@
     os_label: "\u0412\u0430\u0448\u0430 \u0441\u0438\u0441\u0442\u0435\u043C\u0430",
     os_mac: "macOS",
     os_win: "Windows",
-    install_and: "\u0438",
-    install_help: "\u0422\u043E\u043B\u044C\u043A\u043E \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435? \u041A\u0430\u043A \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C pleed",
-    install_mac: "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u0443 \u0432 \u0422\u0435\u0440\u043C\u0438\u043D\u0430\u043B\u0435. \u0414\u043B\u044F \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0438 \u043D\u0443\u0436\u043D\u044B",
-    install_win: "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u0443 \u0432 PowerShell. \u0414\u043B\u044F \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0438 \u043D\u0443\u0436\u043D\u044B",
-    daemon_setup: "\u041A\u043E\u0433\u0434\u0430 \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0430 \u0437\u0430\u0432\u0435\u0440\u0448\u0438\u0442\u0441\u044F, \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0443 \u0444\u043E\u043D\u043E\u0432\u043E\u0439 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u044B.",
-    install_finish: "\u0412\u0435\u0440\u043D\u0438\u0442\u0435\u0441\u044C \u043D\u0430 \u044D\u0442\u0443 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0443. \u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 pleed pair \u0432 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B\u0435 \u0438 \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u043D\u044B\u0439 \u043A\u043E\u0434 \u0432\u044B\u0448\u0435.",
-    install_more: "\u041F\u043E\u0434\u0440\u043E\u0431\u043D\u0435\u0435 \u043D\u0430 GitHub",
-    daemon_help_hint: "\u0418\u043D\u0441\u0442\u0440\u0443\u043A\u0446\u0438\u044F \u043F\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0435 \u043D\u0430\u0445\u043E\u0434\u0438\u0442\u0441\u044F \u043D\u0438\u0436\u0435, \u0432 \u0448\u0430\u0433\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0430.",
+    daemon_install: "\u0423\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u0435 pleed",
+    daemon_uv: "\u043D\u0443\u0436\u0435\u043D uv",
+    daemon_setup: "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u0442\u0435: \u043A\u043E\u043C\u0430\u043D\u0434\u0430 \u0432\u044B\u0431\u0435\u0440\u0435\u0442 \u0434\u0432\u0438\u0436\u043E\u043A \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0432\u0430\u043D\u0438\u044F, \u0441\u043A\u0430\u0447\u0430\u0435\u0442 \u043C\u043E\u0434\u0435\u043B\u044C \u0438 \u0432\u043A\u043B\u044E\u0447\u0438\u0442 \u0437\u0430\u043F\u0443\u0441\u043A pleed \u043F\u0440\u0438 \u0432\u0445\u043E\u0434\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043C\u0443",
     daemon_note_unsupported: "pleed \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 macOS \u0438 Windows; \u044D\u0442\u0430 \u0441\u0438\u0441\u0442\u0435\u043C\u0430 \u043D\u0435 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u0442\u0441\u044F.",
     check_checking: "\u041F\u0440\u043E\u0432\u0435\u0440\u044F\u044E\u2026",
     check_daemon_fail: "\u041F\u043E\u043A\u0430 \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430",
     check_daemon_ok: "pleed {version} \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442",
     pair_title: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0431\u0440\u0430\u0443\u0437\u0435\u0440 \u043A pleed",
-    pair_desc: "\u041A\u043E\u0433\u0434\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0441\u044F, \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u0441\u044E\u0434\u0430 \u0448\u0435\u0441\u0442\u0438\u0437\u043D\u0430\u0447\u043D\u044B\u0439 \u043A\u043E\u0434.",
-    pair_other: "\u041F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0443\u0436\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043D\u0430? \u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u0443 \u0432 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B\u0435, \u0447\u0442\u043E\u0431\u044B \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u043A\u043E\u0434 \u043D\u0430 10 \u043C\u0438\u043D\u0443\u0442.",
+    pair_desc: "\u0412 \u043A\u043E\u043D\u0446\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043F\u043E\u044F\u0432\u0438\u0442\u0441\u044F 6-\u0437\u043D\u0430\u0447\u043D\u044B\u0439 \u043A\u043E\u0434. \u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0438\u043B\u0438 \u0432\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u0435\u0433\u043E \u0441\u044E\u0434\u0430, \u043A\u043B\u0435\u0442\u043A\u0438 \u0437\u0430\u043F\u043E\u043B\u043D\u044F\u0442\u0441\u044F \u0441\u0430\u043C\u0438.",
+    pair_other: "\u041A\u043E\u0434\u0430 \u043D\u0435\u0442 \u0438\u043B\u0438 \u043E\u043D \u0438\u0441\u0442\u0451\u043A? \u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u044D\u0442\u0443 \u043A\u043E\u043C\u0430\u043D\u0434\u0443 \u0438 \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043D\u043E\u0432\u044B\u0439:",
     check_pair_wait: "\u0416\u0434\u0443 \u043A\u043E\u0434",
     check_pair_ok: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
     check_locked: "\u041F\u043E\u0441\u043B\u0435 \u0448\u0430\u0433\u0430 {n}",
@@ -909,49 +899,22 @@
     }
     function renderInstall() {
       for (const input of osPicker.querySelectorAll("input")) input.checked = input.value === os;
-      const guide = `https://github.com/Zaitun101/pleed/blob/main/docs/install-${os === "mac" ? "macos" : "windows"}${lang === "ru" ? ".ru" : ""}.md`;
-      const parts = [
-        h(
-          "p",
-          {},
-          tr(os === "mac" ? "install_mac" : "install_win"),
-          " ",
-          h("a", { href: "https://git-scm.com/downloads", target: "_blank", rel: "noopener noreferrer", class: "link" }, "Git"),
-          ` ${tr("install_and")} `,
-          h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, "uv"),
-          "."
-        ),
-        commandLine(env2, installCommand(os, arch)),
-        h("p", {}, tr("daemon_setup")),
-        commandLine(env2, `${SETUP_COMMAND} --no-extension`),
-        h("p", {}, tr("install_finish")),
-        h("a", { href: guide, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("install_more"), icon2("external"))
-      ];
-      installBox.replaceChildren(...parts);
+      const parts = [];
+      if (unsupported) parts.push(h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("daemon_note_unsupported"))));
+      parts.push(
+        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon2("external")))), commandLine(env2, installCommand(os, arch))),
+        h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr("daemon_setup"))), commandLine(env2, SETUP_COMMAND))
+      );
+      installBox.replaceChildren(...parts.filter((p) => Boolean(p)));
     }
-    const systemNote = h("p", { class: "muted small" });
-    const daemonStep = step("daemon", 1, tr("daemon_title"), tr("daemon_desc"), systemNote);
+    const daemonStep = step("daemon", 1, tr("daemon_title"), tr("daemon_desc"), h("div", { class: "step-content" }, h("div", { class: "os-row" }, h("span", { class: "os-label" }, tr("os_label")), osPicker), installBox));
     const pairStep = step(
       "pair",
       2,
       tr("pair_title"),
       tr("pair_desc"),
-      h("div", { class: "step-content" }, pairingForm(env2, () => void check()))
+      h("div", { class: "step-content" }, pairingForm(env2, () => void check()), h("div", { class: "sub-label muted" }, tr("pair_other")), commandLine(env2, PAIR_COMMAND))
     );
-    const installHelp = h(
-      "details",
-      { class: "install-help" },
-      h("summary", {}, tr("install_help")),
-      h("div", { class: "step-content" }, h("div", { class: "os-row" }, h("span", { class: "os-label" }, tr("os_label")), osPicker), installBox)
-    );
-    const pairHelp = h(
-      "div",
-      { class: "step-content" },
-      h("p", { class: "muted small" }, tr("pair_other")),
-      commandLine(env2, PAIR_COMMAND),
-      installHelp
-    );
-    pairStep.content.after(pairHelp);
     const openCall = h("button", { type: "button", class: "btn btn-primary btn-lg" }, icon2("video"), tr("test_open"));
     openCall.addEventListener("click", () => env2.openTab(TEST_CALL_URL));
     const testStep = step("test", 3, tr("test_title"), tr("test_desc"), h("div", { class: "step-content row-gap" }, openCall, h("span", { class: "muted small" }, tr("test_any"))));
@@ -1003,8 +966,6 @@
       if (!daemonOk) setStep(pairStep, 2, "locked", tr("check_locked", { n: 1 }));
       else if (paired) setStep(pairStep, 2, "ok", tr("check_pair_ok"));
       else setStep(pairStep, 2, "current", tr("check_pair_wait"));
-      systemNote.textContent = unsupported ? tr("daemon_note_unsupported") : tr("daemon_help_hint");
-      pairHelp.hidden = daemonOk && paired;
       const pairOk = daemonOk && paired;
       if (!pairOk) setStep(testStep, 3, "locked", tr("check_locked", { n: 2 }));
       else if (testSeen) setStep(testStep, 3, "ok", tr("check_test_ok"));
@@ -1079,7 +1040,6 @@
         os = system ?? "mac";
         arch = info.arch;
         renderInstall();
-        update();
       },
       () => void 0
     );

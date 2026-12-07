@@ -62,7 +62,6 @@ describe("onboarding live checks update", () => {
     paste(step(root, "pair").querySelector(".code-field input")!, "123456");
     await settle(vi);
     expect(stateOf(root, "pair")).toBe("ok");
-    expect(step(root, "pair").querySelector("details")!.closest("[hidden]")).not.toBeNull();
     expect(stateOf(root, "test")).toBe("current");
     expect(env.toBackground.map((m) => m.kind)).toContain("auth_changed"); // accepted from a page in a tab
 
@@ -143,30 +142,24 @@ describe("onboarding live checks update", () => {
   });
 
   it("shows the install command for this computer, with a copy button, and switches OS", async () => {
-    const env = fakeEnv({ paired: false });
+    const env = fakeEnv();
     env.daemon.up = false;
     env.platform = { os: "mac", arch: "arm" };
     const root = await open(env);
-    const help = step(root, "pair").querySelector("details")!;
-    expect(help.open).toBe(false);
-    expect(help.closest("[hidden]")).toBeNull();
-    help.querySelector("summary")!.click();
-    expect(help.open).toBe(true);
-    const commands = () => [...help.querySelectorAll(".cmd code")].map((c) => c.textContent);
-    expect(commands()).toEqual([installCommand("mac", "arm"), "pleed setup --no-extension"]);
-    help.querySelector<HTMLButtonElement>(".cmd button")!.click();
+    const daemon = step(root, "daemon");
+    const commands = () => [...daemon.querySelectorAll(".cmd code")].map((c) => c.textContent);
+    expect(commands()).toEqual([installCommand("mac", "arm"), "pleed setup"]);
+    daemon.querySelector<HTMLButtonElement>(".cmd button")!.click();
     await settle(vi);
     expect(env.copied).toEqual([installCommand("mac", "arm")]);
 
-    const win = help.querySelector<HTMLInputElement>('input[value="win"]')!;
-    win.click();
-    expect(commands()).toEqual([installCommand("win", "x86-64"), "pleed setup --no-extension"]);
-    expect(help.querySelector('a[href$="/docs/install-windows.md"]')).not.toBeNull();
-    env.daemon.up = true;
-    await page!.check();
-    expect(help.open).toBe(true);
-    expect(help.closest("[hidden]")).toBeNull();
-    expect(text(step(root, "pair"))).toContain("pleed pair");
+    expect(daemon.querySelector('input[value="linux"]')).toBeNull(); // macOS and Windows only
+    const win = daemon.querySelector<HTMLInputElement>('input[value="win"]')!;
+    win.checked = true;
+    win.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(commands()).toEqual([installCommand("win", "x86-64"), "pleed setup"]);
+    expect(text(daemon)).toMatch(/at login/); // Windows has the background service now
+    expect(text(daemon)).not.toMatch(/not supported/);
   });
 
   it("on a system pleed does not run on, says which systems it supports", async () => {
@@ -176,7 +169,7 @@ describe("onboarding live checks update", () => {
     const root = await open(env);
     const daemon = step(root, "daemon");
     expect(text(daemon)).toMatch(/macOS and Windows/);
-    expect(root.querySelector<HTMLInputElement>('input[value="mac"]')!.checked).toBe(true);
+    expect(daemon.querySelector<HTMLInputElement>('input[value="mac"]')!.checked).toBe(true);
   });
 
   it("speaks Russian without the word «демон»", async () => {
