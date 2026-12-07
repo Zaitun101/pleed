@@ -247,7 +247,7 @@ class FakeSystem:
         self.generic_steps += 1
         return [
             ("chromium", ["Open the Chrome Web Store."]),
-            ("firefox", ["1. Open about:debugging#/runtime/this-firefox."]),
+            ("firefox", ["Open the signed Firefox download."]),
         ]
 
     def new_pairing_code(self) -> str:
@@ -1892,7 +1892,7 @@ def test_express_without_a_known_browser_prints_the_steps_for_both_families():
     assert code == 0, out
     assert prompts == []
     assert system.opened == [] and system.generic_steps == 1
-    assert "Chrome Web Store" in out and "about:debugging" in out
+    assert "Chrome Web Store" in out and "signed Firefox download" in out
     assert system.codes and system.paired == 1  # still waits for the code: the browser may be one we missed
 
 
@@ -1923,7 +1923,7 @@ def test_real_system_prints_the_steps_for_both_families():
     assert [family for family, _ in found] == ["chromium", "firefox"]
     text = {family: "\n".join(lines) for family, lines in found}
     assert "chromewebstore.google.com" in text["chromium"]
-    assert "about:debugging" in text["firefox"]
+    assert "pleed-firefox-0.1.0.xpi" in text["firefox"]
     assert "pleed pair" not in text["chromium"]  # setup shows the code itself
 
 

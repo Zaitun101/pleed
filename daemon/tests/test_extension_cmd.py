@@ -101,7 +101,7 @@ def test_extension_open_copies_and_prints_steps(bundle, ran, mac_with):
 
 def test_extension_open_zen_makes_xpi_and_needs_no_pref(bundle, ran, mac_with):
     mac_with("zen")
-    result = runner.invoke(app, ["extension", "open", "--browser", "zen"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "--browser", "zen"])
 
     assert result.exit_code == 0, result.output
     folder = paths.data_dir() / "extension" / "firefox"
@@ -125,7 +125,7 @@ def test_extension_open_zen_makes_xpi_and_needs_no_pref(bundle, ran, mac_with):
 @pytest.mark.parametrize("browser_id", ["librewolf", "floorp", "firefox-dev", "firefox-nightly"])
 def test_extension_open_unsigned_browsers_get_the_pref_and_the_xpi(bundle, ran, mac_with, browser_id):
     mac_with(browser_id)
-    result = runner.invoke(app, ["extension", "open", "-b", browser_id])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", browser_id])
     assert result.exit_code == 0, result.output
     out = result.output
     xpi = paths.data_dir() / "extension" / "pleed.xpi"
@@ -138,7 +138,7 @@ def test_extension_open_unsigned_browsers_get_the_pref_and_the_xpi(bundle, ran, 
 
 def test_extension_open_release_firefox_gets_temporary_steps_only(bundle, ran, mac_with):
     mac_with("firefox")
-    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "firefox"])
     assert result.exit_code == 0, result.output
     out = result.output
     assert "Load Temporary Add-on" in out
@@ -152,11 +152,11 @@ def test_extension_open_release_firefox_gets_temporary_steps_only(bundle, ran, m
 def test_extension_open_firefox_family_in_russian(bundle, ran, mac_with):
     set_language("ru")
     mac_with("zen", "librewolf", "firefox")
-    zen = runner.invoke(app, ["extension", "open", "-b", "zen"]).output
+    zen = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "zen"]).output
     assert "Zen принимает неподписанные расширения" in zen and "xpinstall" not in zen
-    wolf = runner.invoke(app, ["extension", "open", "-b", "librewolf"]).output
+    wolf = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "librewolf"]).output
     assert "xpinstall.signatures.required в false" in wolf and "Установить дополнение из файла" in wolf
-    release = runner.invoke(app, ["extension", "open", "-b", "firefox"]).output
+    release = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "firefox"]).output
     assert "Загрузить временное дополнение" in release
     assert "xpinstall" not in release and "только если оно подписано" in release
     assert "Load Temporary" not in release
@@ -235,9 +235,9 @@ def test_extension_takes_the_system_default_browser(bundle, ran, mac_with, monke
     monkeypatch.setattr(browsers, "default_browser_id", lambda *a, **k: "zen")
     result = runner.invoke(app, ["extension", "open"])
     assert result.exit_code == 0, result.output
-    assert "about:addons" in result.output or "about:debugging" in result.output
+    assert extension_install.signed_xpi_url("0.1.0") in result.output
     assert "chrome://extensions" not in result.output
-    assert (paths.data_dir() / "extension" / "firefox").is_dir()
+    assert not (paths.data_dir() / "extension" / "firefox").exists()
 
 
 def test_extension_browser_not_installed_still_prints_steps(bundle, ran, mac_with):
@@ -442,7 +442,7 @@ def test_a_failing_zip_does_not_hide_the_installed_folder(bundle, ran, mac_with,
         raise OSError("simulated: read-only")
 
     monkeypatch.setattr(extension_install, "_zip_xpi", boom)
-    result = runner.invoke(app, ["extension", "open", "-b", "zen"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "zen"])
     assert result.exit_code == 0, result.output
     folder = paths.data_dir() / "extension" / "firefox"
     assert (folder / "manifest.json").is_file()

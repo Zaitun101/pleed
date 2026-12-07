@@ -437,26 +437,19 @@ class RealSystem:
         return browsers.detect()
 
     def open_extension(self, browser: browsers.Browser, lang: str) -> list[str]:
-        if browser.id == "chrome":
-            return extension_install.chrome_store_steps(
-                browser, lang, run=extension_install.run_command, pair_step=False
-            )
+        run = extension_install.run_command
+        lines = extension_install.online_steps(browser, lang, run=run, pair_step=False)
+        if lines is not None:
+            return lines
         try:
-            installed = extension_install.install(
-                browser.family, make_xpi=browser.unsigned_permanent, signed=browser.family == "firefox"
-            )
+            installed = extension_install.install(browser.family)
         except extension_install.BundleMissing:
             raise SetupError(extension_install.bundle_missing_message(lang)) from None
         except OSError as exc:
             raise SetupError(extension_install.install_failed_message(exc, lang)) from None
         system = browsers.current_system()
-        run = extension_install.run_command
-        # The browser opens the signed file and asks «Add pleed?»; never over an installed copy
-        # (a second install of the same add-on can end with none). No folder to show then.
-        fresh = browser_profiles.pleed_installed(browser.id) is not True
-        signed = installed.signed_xpi if fresh else None
-        revealed = signed is None and extension_install.reveal(installed.folder, system=system, run=run)
-        launched = extension_install.launch_browser(browser, system=system, run=run, target=signed)
+        revealed = extension_install.reveal(installed.folder, system=system, run=run)
+        launched = extension_install.launch_browser(browser, system=system, run=run)
         return extension_install.steps(
             browser, installed, lang, revealed=revealed, launched=launched, pair_step=False
         )
@@ -466,21 +459,14 @@ class RealSystem:
         chrome = browsers.by_id("chrome")
         firefox = browsers.by_id("firefox")
         assert chrome is not None and firefox is not None
-        chrome_steps = extension_install.chrome_store_steps(chrome, lang, pair_step=False)
+        chrome_steps = extension_install.online_steps(chrome, lang, pair_step=False)
+        firefox_steps = extension_install.online_steps(firefox, lang, pair_step=False)
+        assert chrome_steps is not None and firefox_steps is not None
         chrome_steps.append(
             "Для другого браузера на Chromium: pleed extension open --browser <имя>"
             if lang == "ru" else "For another Chromium browser: pleed extension open --browser <name>"
         )
-        try:
-            installed = extension_install.install(firefox.family, signed=True)
-        except extension_install.BundleMissing:
-            raise SetupError(extension_install.bundle_missing_message(lang)) from None
-        except OSError as exc:
-            raise SetupError(extension_install.install_failed_message(exc, lang)) from None
-        return [
-            (chrome.family, chrome_steps),
-            (firefox.family, extension_install.steps(firefox, installed, lang, pair_step=False)),
-        ]
+        return [(chrome.family, chrome_steps), (firefox.family, firefox_steps)]
 
     def new_pairing_code(self) -> str:
         return PairingManager().new_code()

@@ -69,7 +69,7 @@ def pleed_home(tmp_path, monkeypatch):
 def no_release_downloads(monkeypatch):
     """No test downloads the signed Firefox build from GitHub; tests that need it fake ``_download``."""
 
-    def offline(url: str) -> bytes | None:
+    def offline(url: str, **kwargs) -> bytes | None:
         raise OSError(f"network is off in tests: {url}")
 
     monkeypatch.setattr(extension_install, "_download", offline)

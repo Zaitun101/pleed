@@ -133,7 +133,7 @@ Sorry, joined late. Is the demo still on Friday?
 | `pleed retry <id>` / `pleed process <id>` | обработать неудачный созвон заново / расшифровать созвон заново из его звука |
 | `pleed engines list` | какие движки работают на этом компьютере и какой выбран |
 | `pleed pair` | код подключения для ещё одного браузера |
-| `pleed extension open` | открывает Chrome Web Store для Chrome или показывает шаги установки для другого браузера |
+| `pleed extension open` | открывает Chrome Web Store или прямую ссылку на подписанное расширение для Firefox |
 
 ### Календарь: где взять секретную ссылку
 
@@ -176,7 +176,7 @@ pleed читает календарь по секретной iCal-ссылке 
 Нажмите «Остановить запись» во всплывающем окне. Чтобы встреча никогда не записывалась, добавьте её название или код в «Никогда не записывать» на странице настроек (`recording.exclude`).
 
 **Есть ли расширение в Chrome Web Store или на addons.mozilla.org?**
-Для Chrome установите pleed из [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff). Для Firefox у релизов есть подписанная Mozilla сборка ([инструкция](docs/install-macos.ru.md#3-загрузите-расширение-в-браузер)).
+Для Chrome установите pleed из [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff). Для Firefox установщик открывает прямую ссылку на подписанное Mozilla расширение ([инструкция](docs/install-macos.ru.md#3-загрузите-расширение-в-браузер)).
 
 ## Документация
 

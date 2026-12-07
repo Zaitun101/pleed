@@ -133,7 +133,7 @@ The commands you will use most:
 | `pleed retry <id>` / `pleed process <id>` | process a failed call again / transcribe a call again from its audio |
 | `pleed engines list` | which engines can run here and which one is in use |
 | `pleed pair` | a code to pair another browser |
-| `pleed extension open` | opens the Chrome Web Store for Chrome or guides installation for another browser |
+| `pleed extension open` | opens the Chrome Web Store or the signed Firefox download for the selected browser |
 
 ## Privacy and consent
 
@@ -168,7 +168,7 @@ On Apple silicon, the default `mlx-whisper` (fast, local). On other machines, `f
 Press **Stop recording** in the popup. Add the meeting title or code to "Never record" (`recording.exclude`) to keep it out for good.
 
 **Is it in the Chrome Web Store or on addons.mozilla.org?**
-Install pleed from the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome. Firefox releases include a Mozilla-signed build ([instructions](docs/install-macos.md#3-load-the-extension-in-your-browser)).
+Install pleed from the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome. Firefox opens a direct link to the signed extension ([instructions](docs/install-macos.md#3-load-the-extension-in-your-browser)).
 
 ## Documentation
 

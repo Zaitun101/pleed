@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from pleed import browsers, cli_extension, extension_install, paths
+from pleed import browser_profiles, browsers, cli_extension, extension_install, paths
 from pleed.cli import app
 
 runner = CliRunner()
@@ -83,11 +83,37 @@ def test_the_url_is_the_release_of_this_version():
     assert extension_install.signed_xpi_url("0.1.0") == URL
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_firefox_link_while_awaiting_review(mac_with, monkeypatch, installed):
+    mac_with("firefox")
+    monkeypatch.setattr(browser_profiles, "pleed_installed", lambda browser: installed)
+    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    assert result.exit_code == 0, result.output
+    assert URL in result.output and "pleed pair" in result.output
+    assert "about:addons" not in result.output and "Load Temporary" not in result.output
+    assert not (paths.data_dir() / "extension").exists()
+    assert len(mac_with.ran) == 1
+    command = mac_with.ran[0]
+    assert command[:2] == ["open", "-a"]
+    assert (URL in command) is not installed
+
+
+def test_public_mozilla_file_is_used_once_approved(monkeypatch):
+    url = "https://addons.mozilla.org/firefox/downloads/file/12345/pleed.xpi"
+
+    def approved(endpoint, *, timeout):
+        assert endpoint == extension_install.AMO_ADDON_URL
+        return json.dumps({"current_version": {"file": {"url": url, "status": "public"}}}).encode()
+
+    monkeypatch.setattr(extension_install, "_download", approved)
+    assert extension_install.firefox_install_url() == url
+
+
 def test_release_firefox_gets_the_signed_build_installed_from_file(bundle, mac_with, published):
     answers, asked = published
     answers[URL] = signed_xpi()
     mac_with("firefox")
-    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "firefox"])
 
     assert result.exit_code == 0, result.output
     signed = paths.data_dir() / "extension" / extension_install.SIGNED_XPI_NAME
@@ -135,14 +161,14 @@ def test_zen_also_prefers_the_signed_build(bundle, mac_with, published):
     answers, _ = published
     answers[URL] = signed_xpi()
     mac_with("zen")
-    out = runner.invoke(app, ["extension", "open", "-b", "zen"]).output
+    out = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "zen"]).output
     assert "signed by Mozilla" in out
     assert "Zen accepts unsigned" not in out and "Only to try it" not in out
 
 
 def test_not_published_falls_back_to_the_temporary_load(bundle, mac_with, published):
     mac_with("firefox")  # nothing answers: 404
-    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "firefox"])
     assert result.exit_code == 0, result.output
     out = result.output
     assert "Load Temporary Add-on" in out
@@ -156,7 +182,7 @@ def test_a_network_error_falls_back_without_a_traceback(bundle, mac_with, publis
     answers, _ = published
     answers[URL] = httpx.ConnectError("offline")
     mac_with("firefox")
-    result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "firefox"])
     assert result.exit_code == 0, result.output
     assert "Traceback" not in result.output
     assert "Load Temporary Add-on" in result.output

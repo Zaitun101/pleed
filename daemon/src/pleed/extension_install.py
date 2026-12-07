@@ -23,14 +23,14 @@ from pathlib import Path
 
 import httpx
 
-from pleed import CHROME_STORE_EXTENSION_ID, _fs, paths
+from pleed import CHROME_STORE_EXTENSION_ID, _fs, browser_profiles, paths
 from pleed import browsers as _browsers
 from pleed import reveal as reveal_cmd
 from pleed.browsers import Browser, Family
 
 __all__ = [
     "CHROME_STORE_URL",
-    "chrome_store_steps",
+    "online_steps",
     "BundleMissing",
     "Installed",
     "Runner",
@@ -51,6 +51,7 @@ XPI_NAME = "pleed.xpi"
 SIGNED_XPI_NAME = "pleed-signed.xpi"
 RELEASES_URL = "https://github.com/Zaitun101/pleed/releases/download"
 GECKO_ID = "extension@pleed"
+AMO_ADDON_URL = "https://addons.mozilla.org/api/v5/addons/addon/extension%40pleed/"
 _SIGNED_MAX_BYTES = 32 * 1024 * 1024
 _SIGNATURES = ("META-INF/mozilla.rsa", "META-INF/cose.sig")
 
@@ -153,11 +154,13 @@ def signed_xpi_url(version: str) -> str:
     return f"{RELEASES_URL}/v{version}/pleed-firefox-{version}.xpi"
 
 
-def _http_get(url: str, *, transport: httpx.BaseTransport | None = None) -> bytes | None:
+def _http_get(
+    url: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 20.0
+) -> bytes | None:
     """The body at ``url``, or None when nothing is published there (404). Raises on network trouble,
     another error status, or a body over the size limit. ``transport``: tests."""
     with (
-        httpx.Client(transport=transport, follow_redirects=True, timeout=20.0) as http,
+        httpx.Client(transport=transport, follow_redirects=True, timeout=timeout) as http,
         http.stream("GET", url) as response,
     ):
         if response.status_code == 404:
@@ -385,6 +388,8 @@ def launch_browser(browser: Browser, *, system: str, run: Runner, target: Path |
 
 _TEXT = {
     "en": {
+        "firefox_link": "Open this link in {name} and choose «Add» to install pleed.",
+        "firefox_installed": "pleed is installed in {name}. For another profile, open this link there.",
         "chrome_store": "In Chrome, open the store page and click «Add to Chrome».",
         "chromium": [
             "Open {url} in {name}: paste it into the address bar.",
@@ -453,6 +458,8 @@ _TEXT = {
         },
     },
     "ru": {
+        "firefox_link": "Откройте ссылку в {name} и нажмите «Добавить», чтобы установить pleed.",
+        "firefox_installed": "В {name} уже есть pleed. Для другого профиля откройте ссылку в нём.",
         "chrome_store": "Откройте страницу магазина в Chrome и нажмите «Установить».",
         "chromium": [
             "Откройте {url} в {name}: вставьте адрес в адресную строку.",
@@ -530,14 +537,42 @@ _TEXT = {
 }
 
 
-def chrome_store_steps(
+def firefox_install_url() -> str:
+    """Prefer the public AMO file. The signed self-distributed release also works during review."""
+    try:
+        data = _download(AMO_ADDON_URL, timeout=3.0)
+        if data:
+            file = json.loads(data)["current_version"]["file"]
+            url = file["url"]
+            if file["status"] == "public" and url.startswith(
+                "https://addons.mozilla.org/firefox/downloads/file/"
+            ):
+                return url
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return signed_xpi_url("0.1.0")
+
+
+def online_steps(
     browser: Browser, lang: str, *, run: Runner | None = None, pair_step: bool = True
-) -> list[str]:
-    """Offer the listing even if Chrome could not be launched or was not detected."""
-    if run is not None:
-        launch_browser(browser, system=_browsers.current_system(), run=run, target=CHROME_STORE_URL)
+) -> list[str] | None:
+    """Print a usable link even when no browser can be launched. Other Chromium browsers use a folder."""
     text = _TEXT.get(lang, _TEXT["en"])
-    lines = [text["chrome_store"], CHROME_STORE_URL]
+    if browser.id == "chrome":
+        url, message = CHROME_STORE_URL, text["chrome_store"]
+    elif browser.family == "firefox":
+        url, message = firefox_install_url(), text["firefox_link"].format(name=browser.name)
+    else:
+        return None
+
+    if run is not None:
+        target = url
+        if browser.family == "firefox" and browser_profiles.pleed_installed(browser.id) is True:
+            # An existing installation may belong to a different profile. Leave the link available.
+            target = None
+            message = text["firefox_installed"].format(name=browser.name)
+        launch_browser(browser, system=_browsers.current_system(), run=run, target=target)
+    lines = [message, url]
     if pair_step:
         lines.append(text["pair"])
     return lines

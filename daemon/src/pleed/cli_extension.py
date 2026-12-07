@@ -67,15 +67,17 @@ def extension_default(ctx: typer.Context, browser: BrowserOpt = None) -> None:
 @extension_app.command("open")
 def extension_open(
     browser: BrowserOpt = None,
-    unpacked: Annotated[bool, typer.Option("--unpacked", help="Load Chrome from a folder.")] = False,
+    unpacked: Annotated[bool, typer.Option("--unpacked", help="Use the bundled extension files.")] = False,
 ) -> None:
-    """Open the Chrome Web Store or guide installation for the selected browser."""
+    """Open the installation link or guide installation from the bundled files."""
     lang = pick_language(_load_settings().general.ui_language)
     chosen = _pick(browser)
-    if chosen.id == "chrome" and not unpacked:
-        for line in extension_install.chrome_store_steps(chosen, lang, run=_RUN):
-            typer.echo(line)
-        return
+    if not unpacked:
+        lines = extension_install.online_steps(chosen, lang, run=_RUN)
+        if lines is not None:
+            for line in lines:
+                typer.echo(line)
+            return
     installed = _install(chosen, lang)
     system = browsers.current_system()
     # The browser opens the signed file and asks «Add pleed?»; never over an installed copy
