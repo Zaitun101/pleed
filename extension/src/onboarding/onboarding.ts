@@ -10,7 +10,7 @@ import { INSTALL_OSES, PAIR_COMMAND, SETUP_COMMAND, UV_URL, installCommand, inst
 import type { StatusReply } from "../shared/messages";
 import { stateText } from "../popup/i18n";
 import { commandLine } from "../ui/command";
-import { h, type Child } from "../ui/dom";
+import { h } from "../ui/dom";
 import { daemonClient, type UiEnv } from "../ui/env";
 import { icon } from "../ui/icons";
 import { pairingForm } from "../ui/pairing";
@@ -76,23 +76,34 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
 
   function renderInstall(): void {
     for (const input of osPicker.querySelectorAll("input")) input.checked = input.value === os;
-    const parts: Child[] = [];
-    if (unsupported) parts.push(h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("daemon_note_unsupported"))));
-    parts.push(
-      h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "1"), h("span", { class: "sub-text" }, tr("daemon_install"), h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("daemon_uv"), icon("external")))), commandLine(env, installCommand(os, arch))),
-      h("div", { class: "sub-step" }, h("div", { class: "sub-label" }, h("span", { class: "sub-num" }, "2"), h("span", { class: "sub-text" }, tr("daemon_setup"))), commandLine(env, SETUP_COMMAND)),
-    );
-    installBox.replaceChildren(...parts.filter((p): p is HTMLElement => Boolean(p)));
+    const guide = `https://github.com/Zaitun101/pleed/blob/main/docs/install-${os === "mac" ? "macos" : "windows"}${lang === "ru" ? ".ru" : ""}.md`;
+    const parts = [
+      h("p", {}, tr(os === "mac" ? "install_mac" : "install_win"), " ",
+        h("a", { href: "https://git-scm.com/downloads", target: "_blank", rel: "noopener noreferrer", class: "link" }, "Git"),
+        ` ${tr("install_and")} `, h("a", { href: UV_URL, target: "_blank", rel: "noopener noreferrer", class: "link" }, "uv"), "."),
+      commandLine(env, installCommand(os, arch)),
+      h("p", {}, tr("daemon_setup")),
+      commandLine(env, `${SETUP_COMMAND} --no-extension`),
+      h("p", {}, tr("install_finish")),
+      h("a", { href: guide, target: "_blank", rel: "noopener noreferrer", class: "link" }, tr("install_more"), icon("external")),
+    ];
+    installBox.replaceChildren(...parts);
   }
 
-  const daemonStep = step("daemon", 1, tr("daemon_title"), tr("daemon_desc"), h("div", { class: "step-content" }, h("div", { class: "os-row" }, h("span", { class: "os-label" }, tr("os_label")), osPicker), installBox));
+  const systemNote = h("p", { class: "muted small" });
+  const daemonStep = step("daemon", 1, tr("daemon_title"), tr("daemon_desc"), systemNote);
   const pairStep = step(
-    "pair",
-    2,
-    tr("pair_title"),
-    tr("pair_desc"),
-    h("div", { class: "step-content" }, pairingForm(env, () => void check()), h("div", { class: "sub-label muted" }, tr("pair_other")), commandLine(env, PAIR_COMMAND)),
+    "pair", 2, tr("pair_title"), tr("pair_desc"),
+    h("div", { class: "step-content" }, pairingForm(env, () => void check())),
   );
+  const installHelp = h("details", { class: "install-help" },
+    h("summary", {}, tr("install_help")),
+    h("div", { class: "step-content" }, h("div", { class: "os-row" }, h("span", { class: "os-label" }, tr("os_label")), osPicker), installBox),
+  );
+  const pairHelp = h("div", { class: "step-content" },
+    h("p", { class: "muted small" }, tr("pair_other")), commandLine(env, PAIR_COMMAND), installHelp,
+  );
+  pairStep.content.after(pairHelp);
   const openCall = h("button", { type: "button", class: "btn btn-primary btn-lg" }, icon("video"), tr("test_open"));
   openCall.addEventListener("click", () => env.openTab(TEST_CALL_URL));
   const testStep = step("test", 3, tr("test_title"), tr("test_desc"), h("div", { class: "step-content row-gap" }, openCall, h("span", { class: "muted small" }, tr("test_any"))));
@@ -155,6 +166,8 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
     else if (paired) setStep(pairStep, 2, "ok", tr("check_pair_ok"));
     else setStep(pairStep, 2, "current", tr("check_pair_wait"));
 
+    systemNote.textContent = unsupported ? tr("daemon_note_unsupported") : tr("daemon_help_hint");
+    pairHelp.hidden = daemonOk && paired;
     const pairOk = daemonOk && paired;
     if (!pairOk) setStep(testStep, 3, "locked", tr("check_locked", { n: 2 }));
     else if (testSeen) setStep(testStep, 3, "ok", tr("check_test_ok"));
@@ -238,6 +251,7 @@ export function mountOnboarding(root: HTMLElement, env: UiEnv): Onboarding {
       os = system ?? "mac";
       arch = info.arch;
       renderInstall();
+      update();
     },
     () => undefined,
   );

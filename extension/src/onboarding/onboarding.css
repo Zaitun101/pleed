@@ -63,16 +63,9 @@ body { min-height: 100vh; }
 .os-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .os-label { font-size: var(--ct-text-sm); color: var(--ct-fg-muted); }
 .install { display: flex; flex-direction: column; gap: 12px; }
-.sub-step { display: flex; flex-direction: column; gap: 6px; }
-.sub-label { display: flex; align-items: flex-start; gap: var(--ct-space-1); font-size: var(--ct-text-sm); font-weight: var(--ct-weight-medium); }
-.sub-label.muted { font-weight: normal; margin-top: 4px; }
-.sub-num {
-  width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none;
-  font-size: var(--ct-text-xs); font-weight: var(--ct-weight-strong); background: var(--ct-accent-soft); color: var(--ct-accent);
-}
-.sub-label .link { font-weight: normal; }
-.sub-text { flex: 1; min-width: 0; padding-top: 1px; }
-.sub-text .link { margin-left: var(--ct-space-1); }
+.install-help { font-size: var(--ct-text-sm); }
+.install-help summary { cursor: pointer; color: var(--ct-accent); }
+.step[data-state="locked"]:has(.install-help) .step-body { opacity: 1; }
 .cmd { font-size: 13px; padding: 6px 6px 6px 12px; }
 /* The install command is long: it wraps at its spaces (after the «@»), never inside the URL or before
    its closing quote; the prompt stays on the first line. Narrow screens may break anywhere. */

@@ -114,11 +114,11 @@ def test_launch_with_a_file_per_os():
 
     zen = browsers.Browser("zen", "Zen", "firefox", Path("/Apps/Zen.app"))
     xpi = Path("/data/extension/pleed-signed.xpi")
-    assert extension_install.launch_browser(zen, system="Darwin", run=run, open_file=xpi)
+    assert extension_install.launch_browser(zen, system="Darwin", run=run, target=xpi)
     win = browsers.Browser(
         "firefox", "Firefox", "firefox", Path("C:/Program Files/Mozilla Firefox/firefox.exe")
     )
-    assert extension_install.launch_browser(win, system="Windows", run=run, open_file=xpi)
+    assert extension_install.launch_browser(win, system="Windows", run=run, target=xpi)
     assert calls == [["open", "-a", str(zen.app_path), str(xpi)], [str(win.app_path), str(xpi)]]
 
 

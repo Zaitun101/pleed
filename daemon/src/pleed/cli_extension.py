@@ -1,8 +1,4 @@
-"""``pleed extension [open|path] [--browser X]``: install the bundled extension for a browser.
-
-Copies the build to a stable folder, reveals it, starts the browser when the OS allows and prints
-the numbered steps in the interface language. It never writes into a browser profile.
-"""
+"""Install the extension for a selected browser, or locate its bundled files."""
 
 from __future__ import annotations
 
@@ -19,7 +15,7 @@ _RUN: extension_install.Runner = extension_install.run_command
 
 extension_app = typer.Typer(
     name="extension",
-    help="Install the browser extension that ships with pleed.",
+    help="Install the pleed browser extension.",
     invoke_without_command=True,
 )
 
@@ -69,10 +65,17 @@ def extension_default(ctx: typer.Context, browser: BrowserOpt = None) -> None:
 
 
 @extension_app.command("open")
-def extension_open(browser: BrowserOpt = None) -> None:
-    """Copy the extension to a stable folder, reveal it, and print how to load it."""
+def extension_open(
+    browser: BrowserOpt = None,
+    unpacked: Annotated[bool, typer.Option("--unpacked", help="Load Chrome from a folder.")] = False,
+) -> None:
+    """Open the Chrome Web Store or guide installation for the selected browser."""
     lang = pick_language(_load_settings().general.ui_language)
     chosen = _pick(browser)
+    if chosen.id == "chrome" and not unpacked:
+        for line in extension_install.chrome_store_steps(chosen, lang, run=_RUN):
+            typer.echo(line)
+        return
     installed = _install(chosen, lang)
     system = browsers.current_system()
     # The browser opens the signed file and asks «Add pleed?»; never over an installed copy
@@ -80,7 +83,7 @@ def extension_open(browser: BrowserOpt = None) -> None:
     fresh = browser_profiles.pleed_installed(chosen.id) is not True
     signed = installed.signed_xpi if fresh else None
     revealed = signed is None and extension_install.reveal(installed.folder, system=system, run=_RUN)
-    launched = extension_install.launch_browser(chosen, system=system, run=_RUN, open_file=signed)
+    launched = extension_install.launch_browser(chosen, system=system, run=_RUN, target=signed)
     for line in extension_install.steps(chosen, installed, lang, revealed=revealed, launched=launched):
         typer.echo(line)
 

@@ -437,6 +437,10 @@ class RealSystem:
         return browsers.detect()
 
     def open_extension(self, browser: browsers.Browser, lang: str) -> list[str]:
+        if browser.id == "chrome":
+            return extension_install.chrome_store_steps(
+                browser, lang, run=extension_install.run_command, pair_step=False
+            )
         try:
             installed = extension_install.install(
                 browser.family, make_xpi=browser.unsigned_permanent, signed=browser.family == "firefox"
@@ -452,31 +456,31 @@ class RealSystem:
         fresh = browser_profiles.pleed_installed(browser.id) is not True
         signed = installed.signed_xpi if fresh else None
         revealed = signed is None and extension_install.reveal(installed.folder, system=system, run=run)
-        launched = extension_install.launch_browser(browser, system=system, run=run, open_file=signed)
+        launched = extension_install.launch_browser(browser, system=system, run=run, target=signed)
         return extension_install.steps(
             browser, installed, lang, revealed=revealed, launched=launched, pair_step=False
         )
 
     def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
-        """Both builds copied into place, with the steps for a typical browser of each family (Chrome;
-        Firefox: the signed build when this version has one, else the temporary load, which works in
-        every Firefox-family browser)."""
-        result = []
-        for browser_id in ("chrome", "firefox"):
-            browser = browsers.by_id(browser_id)
-            assert browser is not None
-            try:
-                installed = extension_install.install(
-                    browser.family, make_xpi=False, signed=browser.family == "firefox"
-                )
-            except extension_install.BundleMissing:
-                raise SetupError(extension_install.bundle_missing_message(lang)) from None
-            except OSError as exc:
-                raise SetupError(extension_install.install_failed_message(exc, lang)) from None
-            result.append(
-                (browser.family, extension_install.steps(browser, installed, lang, pair_step=False))
-            )
-        return result
+        """When detection fails, print the store link and manual guidance without opening a browser."""
+        chrome = browsers.by_id("chrome")
+        firefox = browsers.by_id("firefox")
+        assert chrome is not None and firefox is not None
+        chrome_steps = extension_install.chrome_store_steps(chrome, lang, pair_step=False)
+        chrome_steps.append(
+            "Для другого браузера на Chromium: pleed extension open --browser <имя>"
+            if lang == "ru" else "For another Chromium browser: pleed extension open --browser <name>"
+        )
+        try:
+            installed = extension_install.install(firefox.family, signed=True)
+        except extension_install.BundleMissing:
+            raise SetupError(extension_install.bundle_missing_message(lang)) from None
+        except OSError as exc:
+            raise SetupError(extension_install.install_failed_message(exc, lang)) from None
+        return [
+            (chrome.family, chrome_steps),
+            (firefox.family, extension_install.steps(firefox, installed, lang, pair_step=False)),
+        ]
 
     def new_pairing_code(self) -> str:
         return PairingManager().new_code()

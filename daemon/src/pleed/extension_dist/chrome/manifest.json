@@ -126,7 +126,7 @@
       "all_frames": true
     }
   ],
-  "version": "0.1.1",
+  "version": "0.1.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxGuy5gWMpRQmgqfQA6diNvkHKi+X7YccLFdyKYTtuDl8fZt4mhemr5DZsTV2MbT3HDh796+3MTJxUXFbU59ek1lyZld3FltxaAXGK7vd3r+/F3l/Y3yE9J5HRPdyyoH10bZfq+fL/Xyk4Zizjm3oo9yKjdkRTLBgBEZULboOl4WqpulfdNRDnixa4hAXiMWeDND+D2MNWVTkS4JDtdpXJHINovd2FnDt4bbHSFSiLwmiB2uyfIzx4pWF7hyWMnt0YMZvgtcSMZ5R4n0YWP29w9VYr6Pm0wq8i0JYY9/MCKIli/vZCWhIKh7qlJEFx5mcGrJdJrdmCvJB+b++azBVowIDAQAB",
   "minimum_chrome_version": "116",
   "background": {

@@ -66,9 +66,20 @@ def set_language(value: str) -> None:
     config.save(settings)
 
 
+def test_chrome_opens_only_the_store(ran, mac_with):
+    apps = mac_with("chrome")
+    result = runner.invoke(app, ["extension"])
+    url = extension_install.CHROME_STORE_URL
+    assert result.exit_code == 0, result.output
+    assert ran == [["open", "-a", str(apps["chrome"]), url]]
+    assert url in result.output and "pleed pair" in result.output
+    assert "Developer mode" not in result.output
+    assert not (paths.data_dir() / "extension").exists()
+
+
 def test_extension_open_copies_and_prints_steps(bundle, ran, mac_with):
     apps = mac_with("chrome")
-    result = runner.invoke(app, ["extension", "open", "--browser", "chrome"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "--browser", "chrome"])
 
     assert result.exit_code == 0, result.output
     folder = paths.data_dir() / "extension" / "chromium"
@@ -182,12 +193,8 @@ def test_extension_pick_uses_detection_on_windows_and_linux(
     result = runner.invoke(app, ["extension", "open"])
 
     assert result.exit_code == 0, result.output
-    assert "chrome://extensions" in result.output
-    assert [str(exe)] in ran  # the browser itself is started
-    reveal = (
-        f'explorer /select,"{paths.data_dir() / "extension" / "chromium"}"' if setup == "win" else None
-    )  # one command string: explorer mis-parses the quoted list form for a path with a space
-    assert (reveal in ran) if reveal else any(c[0] == "xdg-open" for c in ran)
+    assert extension_install.CHROME_STORE_URL in result.output
+    assert ran == [[str(exe), extension_install.CHROME_STORE_URL]]
 
 
 def test_extension_open_in_russian(bundle, ran, mac_with):
@@ -206,7 +213,8 @@ def test_extension_open_auto_language_follows_the_system(bundle, ran, mac_with, 
     monkeypatch.delenv("LC_MESSAGES", raising=False)
     monkeypatch.setenv("LANG", "ru_RU.UTF-8")
     result = runner.invoke(app, ["extension", "open", "-b", "chrome"])
-    assert "Режим разработчика" in result.output
+    assert "Установить" in result.output
+    assert "Режим разработчика" not in result.output
 
 
 def test_extension_bare_command_is_open(bundle, ran, mac_with):
@@ -257,7 +265,7 @@ def test_extension_open_replaces_the_old_copy(bundle, ran, mac_with):
     folder.mkdir(parents=True)
     (folder / "old.js").write_text("old")
     (bundle / "VERSION").write_text("0.2.0\n")
-    result = runner.invoke(app, ["extension", "open", "-b", "chrome"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "chrome"])
     assert result.exit_code == 0, result.output
     assert not (folder / "old.js").exists()
     assert "0.2.0" in result.output
@@ -282,7 +290,7 @@ def test_missing_bundle_message_for_an_installed_package_says_reinstall(tmp_path
         extension_install, "bundle_dir", lambda: tmp_path / "site-packages" / "extension_dist"
     )
     monkeypatch.setattr(extension_install, "_repair_command", lambda: "uv tool install --force pleed")
-    result = runner.invoke(app, ["extension", "open", "-b", "chrome"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "chrome"])
     assert result.exit_code == 1
     assert "uv tool install --force pleed" in result.output
     assert "npm" not in result.output  # an installed package has no extension sources to build
@@ -416,7 +424,7 @@ def test_cli_reports_a_failing_swap_without_a_traceback(bundle, ran, mac_with, m
     seed_old(paths.data_dir() / "extension")
     rename, _ = failing_rename(lambda src, dst: src == "chromium")
     monkeypatch.setattr(extension_install, "_rename", rename)
-    result = runner.invoke(app, ["extension", "open", "-b", "chrome"])
+    result = runner.invoke(app, ["extension", "open", "--unpacked", "-b", "chrome"])
     assert result.exit_code == 1
     assert "Could not install the extension" in result.output and "folder in use" in result.output
     assert "Traceback" not in result.output

@@ -23,12 +23,14 @@ from pathlib import Path
 
 import httpx
 
-from pleed import _fs, paths
+from pleed import CHROME_STORE_EXTENSION_ID, _fs, paths
 from pleed import browsers as _browsers
 from pleed import reveal as reveal_cmd
 from pleed.browsers import Browser, Family
 
 __all__ = [
+    "CHROME_STORE_URL",
+    "chrome_store_steps",
     "BundleMissing",
     "Installed",
     "Runner",
@@ -42,6 +44,7 @@ __all__ = [
     "steps",
 ]
 
+CHROME_STORE_URL = f"https://chromewebstore.google.com/detail/pleed/{CHROME_STORE_EXTENSION_ID}"
 XPI_NAME = "pleed.xpi"
 # The Firefox build signed by Mozilla (the addons.mozilla.org listing), published with every release:
 # release Firefox keeps only signed extensions across restarts. Downloaded next to the folder.
@@ -366,13 +369,13 @@ def reveal(folder: Path, *, system: str, run: Runner) -> bool:
     return run(["xdg-open", str(folder)])
 
 
-def launch_browser(browser: Browser, *, system: str, run: Runner, open_file: Path | None = None) -> bool:
+def launch_browser(browser: Browser, *, system: str, run: Runner, target: Path | str | None = None) -> bool:
     """Open the browser itself. Its extensions page cannot be opened by URL from outside on most
     browsers (``chrome://`` and ``about:`` are refused), so the user pastes the address.
-    ``open_file``: a signed .xpi to open in it; a Firefox-family browser then asks «Add pleed?»."""
+    ``target`` may be a store URL or a signed .xpi."""
     if browser.app_path is None:
         return False
-    extra = [str(open_file)] if open_file is not None else []
+    extra = [str(target)] if target is not None else []
     if system == "Darwin":
         return run(["open", "-a", str(browser.app_path), *extra])
     return run([str(browser.app_path), *extra])
@@ -382,6 +385,7 @@ def launch_browser(browser: Browser, *, system: str, run: Runner, open_file: Pat
 
 _TEXT = {
     "en": {
+        "chrome_store": "In Chrome, open the store page and click «Add to Chrome».",
         "chromium": [
             "Open {url} in {name}: paste it into the address bar.",
             "Turn on «Developer mode» (the switch on that page).",
@@ -449,6 +453,7 @@ _TEXT = {
         },
     },
     "ru": {
+        "chrome_store": "Откройте страницу магазина в Chrome и нажмите «Установить».",
         "chromium": [
             "Откройте {url} в {name}: вставьте адрес в адресную строку.",
             "Включите «Режим разработчика» (переключатель на этой странице).",
@@ -523,6 +528,19 @@ _TEXT = {
         },
     },
 }
+
+
+def chrome_store_steps(
+    browser: Browser, lang: str, *, run: Runner | None = None, pair_step: bool = True
+) -> list[str]:
+    """Offer the listing even if Chrome could not be launched or was not detected."""
+    if run is not None:
+        launch_browser(browser, system=_browsers.current_system(), run=run, target=CHROME_STORE_URL)
+    text = _TEXT.get(lang, _TEXT["en"])
+    lines = [text["chrome_store"], CHROME_STORE_URL]
+    if pair_step:
+        lines.append(text["pair"])
+    return lines
 
 
 def steps(

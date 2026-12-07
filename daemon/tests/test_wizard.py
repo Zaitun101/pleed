@@ -246,7 +246,7 @@ class FakeSystem:
     def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
         self.generic_steps += 1
         return [
-            ("chromium", ["1. Open chrome://extensions and turn on Developer mode."]),
+            ("chromium", ["Open the Chrome Web Store."]),
             ("firefox", ["1. Open about:debugging#/runtime/this-firefox."]),
         ]
 
@@ -1892,7 +1892,7 @@ def test_express_without_a_known_browser_prints_the_steps_for_both_families():
     assert code == 0, out
     assert prompts == []
     assert system.opened == [] and system.generic_steps == 1
-    assert "chrome://extensions" in out and "about:debugging" in out
+    assert "Chrome Web Store" in out and "about:debugging" in out
     assert system.codes and system.paired == 1  # still waits for the code: the browser may be one we missed
 
 
@@ -1903,11 +1903,26 @@ def test_custom_still_asks_for_the_browsers_and_waits_for_enter():
     assert "Browsers" in out
 
 
+def test_real_setup_opens_chrome_listing_and_leaves_pairing_to_wizard(tmp_path, monkeypatch):
+    app = tmp_path / "Google Chrome.app"
+    chrome = browsers.Browser("chrome", "Google Chrome", "chromium", app)
+    calls = []
+    monkeypatch.setattr(browsers, "current_system", lambda: "Darwin")
+    monkeypatch.setattr(
+        wizard_system.extension_install, "run_command", lambda args: calls.append(args) or True
+    )
+    lines = wizard_system.RealSystem().open_extension(chrome, "en")
+    url = wizard_system.extension_install.CHROME_STORE_URL
+    assert calls == [["open", "-a", str(app), url]]
+    assert url in lines and "pleed pair" not in " ".join(lines)
+    assert not (paths.data_dir() / "extension").exists()
+
+
 def test_real_system_prints_the_steps_for_both_families():
     found = wizard_system.RealSystem().generic_extension_steps("en")
     assert [family for family, _ in found] == ["chromium", "firefox"]
     text = {family: "\n".join(lines) for family, lines in found}
-    assert "chrome://extensions" in text["chromium"]
+    assert "chromewebstore.google.com" in text["chromium"]
     assert "about:debugging" in text["firefox"]
     assert "pleed pair" not in text["chromium"]  # setup shows the code itself
 

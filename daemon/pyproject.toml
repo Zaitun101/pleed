@@ -1,6 +1,6 @@
 [project]
 name = "pleed"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local daemon that transcribes per-participant call recordings captured by a browser extension"
 readme = "README.md"
 license = "MIT"
