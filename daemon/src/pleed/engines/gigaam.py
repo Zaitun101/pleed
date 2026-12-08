@@ -20,7 +20,6 @@ import tempfile
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +69,10 @@ def _quiet_ffmpeg() -> Iterator[None]:
             # A different GigaAM release may read audio without this runner.
             yield
             return
-        preprocess.run = partial(original, **flags)
+        def _run(*args: Any, **kwargs: Any) -> Any:
+            return original(*args, **{**flags, **kwargs})
+
+        preprocess.run = _run
         try:
             yield
         finally:

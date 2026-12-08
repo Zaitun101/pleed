@@ -309,6 +309,24 @@ def test_gigaam_with_another_audio_loader_can_still_transcribe(gigaam, monkeypat
     assert GigaAMEngine().transcribe(TONE, "ru") == "part1"
 
 
+def test_gigaam_ffmpeg_does_not_fail_when_caller_passes_creationflags(gigaam, monkeypatch):
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+
+    def transcribe(path):
+        gigaam.preprocess.run(["ffmpeg", "-i", path], capture_output=True, creationflags=0x10)
+        return FakeResult("тихо")
+
+    gigaam.preprocess.run = run
+    gigaam.model.transcribe = transcribe
+    monkeypatch.setattr(gigaam_engine, "no_window", lambda: {"creationflags": 0x08000000})
+    assert GigaAMEngine().transcribe(TONE, "ru") == "тихо"
+    assert seen[0][1] == {"capture_output": True, "creationflags": 0x10}
+    assert gigaam.preprocess.run is run
+
+
 def test_empty_audio_loads_nothing(gigaam):
     assert GigaAMEngine().transcribe(np.zeros(0, np.float32), "ru") == ""
     assert gigaam.loads == []
