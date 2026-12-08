@@ -25,8 +25,6 @@ from pleed.server import refine_api
 
 __all__ = ["glossary_app", "refine_app"]
 
-KEY_NAME = "refine-api"
-
 refine_app = typer.Typer(
     name="refine", help="AI refine of transcripts: provider, key, check.", no_args_is_help=True
 )
@@ -54,6 +52,12 @@ def refine_status(as_json: JsonOpt = False) -> None:
     provider, problem = refine_api.problem_of(refine)
     second = refine.second_engine
     pending = suggestions.pending(settings)
+    shown = refine.endpoint()  # the server a key is looked for first: the saved one
+    key_host = providers.host_of(shown) if shown else None
+    candidates = [h for _, url in config.REFINE_PRESETS.values() if (h := providers.host_of(url))]
+    if key_host:
+        candidates.append(key_host)
+    key_hosts = [h for h in dict.fromkeys(candidates) if secrets.stored(f"{providers.KEY_PREFIX}:{h}")]
     data = {
         "enabled": refine.enabled,
         "provider": refine.provider,
@@ -65,7 +69,9 @@ def refine_status(as_json: JsonOpt = False) -> None:
         "claude_path": refine.claude_path,
         "codex_path": refine.codex_path,
         "second_engine": second,
-        "key_set": bool(secrets.stored(KEY_NAME)),
+        "key_set": key_host in key_hosts,
+        "key_host": key_host,
+        "key_hosts": key_hosts,
         "destination": refine_api.destination(provider) if provider else None,
         "problem": problem.message if problem else None,
         "glossary_terms": len(settings.glossary),
@@ -83,21 +89,57 @@ def refine_status(as_json: JsonOpt = False) -> None:
         typer.echo(f"call text: {where}")
     if data["problem"]:
         typer.echo(f"cannot run: {data['problem']}")
-    typer.echo(f"API key: {'stored' if data['key_set'] else 'not stored'} (pleed refine key)")
+    if key_host:
+        typer.echo(
+            f"API key for {key_host}: {'stored' if data['key_set'] else 'not stored (pleed refine key)'}"
+        )
+    if key_hosts:
+        typer.echo(f"keys stored for: {', '.join(key_hosts)}")
     typer.echo(f"second engine: {second or 'none'}")
     typer.echo(f"glossary: {data['glossary_terms']} term(s), {data['suggestions']} suggested")
 
 
+def _key_url(target: str | None, refine: config.Refine) -> str:
+    """The server address a key is for: a preset id, an address, or (no ``--for``) the saved endpoint."""
+    if target is None:
+        url = refine.endpoint()
+        if not url:
+            raise _fail(
+                "no server address is saved: say which server the key is for "
+                "(--for openai|openrouter|ollama|lmstudio|<url>)"
+            )
+        return url
+    if target in config.REFINE_PRESETS:
+        return config.REFINE_PRESETS[target][1]
+    if target.startswith(("http://", "https://")):
+        return _address(target)
+    raise _fail(f"unknown server {target!r}: use a preset ({', '.join(config.REFINE_PRESETS)}) or an address")
+
+
 @refine_app.command("key")
 def refine_key(
+    for_: Annotated[
+        str | None,
+        typer.Option(
+            "--for", help="Server the key is for: openai, openrouter, ollama, lmstudio or an address."
+        ),
+    ] = None,
     delete: Annotated[bool, typer.Option("--delete", help="Remove the stored key.")] = False,
 ) -> None:
-    """Store the API key of an OpenAI-compatible server in the system keychain (hidden input)."""
+    """Store the API key of an OpenAI-compatible server in the system keychain (hidden input).
+
+    A key is kept for one host (`pleed/refine-api:<host>`) and is sent to that host only. Default: the
+    server in the saved settings.
+    """
+    url = _key_url(for_, _load_settings().refine)
+    name, host = providers.key_name(url), providers.host_of(url)
+    if not name or not host:  # _address / the presets cannot produce this; stay safe
+        raise _fail("cannot tell the host of that address")
     if delete:
-        secrets.delete(KEY_NAME)
-        typer.echo("Key removed from the system keychain (if there was one).")
+        secrets.delete(name)
+        typer.echo(f"Key for {host} removed from the system keychain (if there was one).")
         return
-    _prompt_key(KEY_NAME, "the AI refine server")
+    _prompt_key(name, host)
 
 
 def _executable(raw: str, what: str) -> str:

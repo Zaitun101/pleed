@@ -1545,14 +1545,126 @@ def _saved(**refine) -> config.Settings:
 
 
 def test_refine_info_reports_key_presence_not_key(client, auth, no_ai_programs):
-    secrets.set("refine-api", "sk-very-secret")
-    r = client.get("/v1/refine", headers=auth)
+    secrets.set("refine-api:api.openai.com", "sk-very-secret")
+    r = client.get("/v1/refine?preset=openai", headers=auth)
     assert r.status_code == 200
     body = r.json()
-    assert body["key_set"] is True
+    assert body["key_set"] is True and body["key_host"] == "api.openai.com"
     assert "sk-very-secret" not in r.text
-    secrets.delete("refine-api")
+    # key_set is about the endpoint being shown: another preset's host has no key
+    other = client.get("/v1/refine?preset=openrouter", headers=auth).json()
+    assert other["key_set"] is False and other["key_host"] == "openrouter.ai"
+    # nothing chosen at all (Claude Code saved): no host
+    none = client.get("/v1/refine", headers=auth).json()
+    assert none["key_set"] is False and none["key_host"] is None
+    # the saved endpoint is the default one
+    _saved(provider="openai-compatible", model="m", preset="openai")
+    saved = client.get("/v1/refine", headers=auth).json()
+    assert saved["key_set"] is True and saved["key_host"] == "api.openai.com"
+    secrets.delete("refine-api:api.openai.com")
     assert client.get("/v1/refine", headers=auth).json()["key_set"] is False
+
+
+class FakeHttp:
+    """Stands in for httpx for the model list and the chat call: remembers each request's address and
+    Authorization header, answers like a server."""
+
+    def __init__(self):
+        self.requests: list[tuple[str, str | None]] = []
+
+    def get(self, url, headers=None, timeout=None, **kw):
+        self.requests.append((url, (headers or {}).get("Authorization")))
+        return _FakeResponse({"data": [{"id": "m"}]})
+
+    def client(self, **kw):
+        outer = self
+
+        class Client:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def post(self, url, json=None, headers=None):
+                outer.requests.append((url, (headers or {}).get("Authorization")))
+                return _FakeResponse({"choices": [{"message": {"content": SAMPLE_REPLY}}]})
+
+        return Client()
+
+
+SAMPLE_REPLY = json.dumps(
+    [{"i": 0, "t": "Давайте посмотрим на Fast Sell в пятницу."}, {"i": 1, "t": "Да."}, {"i": 2, "t": "Угу."}],
+    ensure_ascii=False,
+)
+
+
+class _FakeResponse:
+    status_code = 200
+
+    def __init__(self, body):
+        self._body = body
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._body
+
+
+@pytest.fixture
+def fake_http(monkeypatch):
+    import httpx
+
+    fake = FakeHttp()
+    monkeypatch.setattr(httpx, "get", fake.get)
+    monkeypatch.setattr(httpx, "Client", fake.client)
+    return fake
+
+
+SECRET = "sk-bound-to-openai"
+
+
+def test_a_key_stored_for_one_host_is_never_sent_to_another_preset(client, auth, no_ai_programs, fake_http):
+    secrets.set("refine-api:api.openai.com", SECRET)
+    for preset in ("openrouter", "ollama", "lmstudio"):
+        r = client.get(f"/v1/refine?preset={preset}", headers=auth)
+        assert r.status_code == 200 and SECRET not in r.text
+        r = client.post(
+            "/v1/refine/test",
+            json={"provider": "openai-compatible", "preset": preset, "model": "m"},
+            headers=auth,
+        )
+        assert r.status_code == 200 and SECRET not in r.text
+    assert len(fake_http.requests) == 6
+    assert all(auth_header is None for _, auth_header in fake_http.requests), fake_http.requests
+
+
+def test_a_key_stored_for_openai_goes_to_openai_only(client, auth, no_ai_programs, fake_http):
+    secrets.set("refine-api:api.openai.com", SECRET)
+    assert client.get("/v1/refine?preset=openai", headers=auth).status_code == 200
+    r = client.post(
+        "/v1/refine/test",
+        json={"provider": "openai-compatible", "preset": "openai", "model": "m"},
+        headers=auth,
+    )
+    assert r.status_code == 200 and r.json()["ok"] is True and SECRET not in r.text
+    assert [h for _, h in fake_http.requests] == [f"Bearer {SECRET}"] * 2
+    assert all(url.startswith("https://api.openai.com/") for url, _ in fake_http.requests)
+
+
+def test_the_key_is_in_no_log(client, auth, no_ai_programs, fake_http, caplog):
+    import logging
+
+    secrets.set("refine-api:api.openai.com", SECRET)
+    with caplog.at_level(logging.DEBUG):
+        client.get("/v1/refine?preset=openai", headers=auth)
+        client.post(
+            "/v1/refine/test",
+            json={"provider": "openai-compatible", "preset": "openai", "model": "m"},
+            headers=auth,
+        )
+    assert SECRET not in caplog.text
 
 
 def test_refine_info_shape_without_programs(client, auth, no_ai_programs):
@@ -1597,7 +1709,7 @@ def test_refine_info_finds_the_programs_and_names_who_gets_the_text(client, auth
 def test_refine_info_destination_of_a_server_and_a_command(client, auth, no_ai_programs, monkeypatch):
     from pleed.refine import providers
 
-    monkeypatch.setattr(providers, "server_models", lambda base_url, key: [])
+    monkeypatch.setattr(providers, "server_models", lambda base_url: [])
     _saved(provider="openai-compatible", model="m", base_url="https://user:pw@api.example.com/v1")
     body = client.get("/v1/refine", headers=auth).json()
     assert body["destination"] == {"label": "api.example.com", "local": False, "kind": "api"}
@@ -1615,7 +1727,7 @@ def test_refine_info_server_models_come_with_a_reason(client, auth, no_ai_progra
     from pleed.refine import providers
     from pleed.refine.providers import ProviderError
 
-    def refused(base_url, key):
+    def refused(base_url):
         raise ProviderError("auth", "HTTP 401")
 
     monkeypatch.setattr(providers, "server_models", refused)
@@ -1623,7 +1735,7 @@ def test_refine_info_server_models_come_with_a_reason(client, auth, no_ai_progra
     models = client.get("/v1/refine", headers=auth).json()["models"]["openai-compatible"]
     assert models == {"items": [], "error": "key rejected"}
     monkeypatch.setattr(
-        providers, "server_models", lambda base_url, key: [{"id": "m", "label": "m", "detail": ""}]
+        providers, "server_models", lambda base_url: [{"id": "m", "label": "m", "detail": ""}]
     )
     models = client.get("/v1/refine", headers=auth).json()["models"]["openai-compatible"]
     assert models["items"] == [{"id": "m", "label": "m", "detail": ""}] and models["error"] is None
@@ -1633,7 +1745,7 @@ def test_refine_info_preset_asks_that_servers_models(client, auth, no_ai_program
     from pleed.refine import providers
 
     asked = []
-    monkeypatch.setattr(providers, "server_models", lambda url, key: asked.append(url) or [])
+    monkeypatch.setattr(providers, "server_models", lambda url: asked.append(url) or [])
     body = client.get("/v1/refine", headers=auth).json()  # nothing chosen: nobody is asked
     assert "openai-compatible" not in body["models"] and asked == []
     body = client.get("/v1/refine?preset=openrouter", headers=auth).json()

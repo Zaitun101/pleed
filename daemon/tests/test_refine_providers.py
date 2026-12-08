@@ -599,7 +599,7 @@ def test_make_provider_command():
 
 
 def test_make_provider_openai_compatible(monkeypatch):
-    secrets.set("refine-api", KEY)
+    secrets.set("refine-api:openrouter.ai", KEY)
     provider = providers.make_provider(
         config.Refine(provider="openai-compatible", preset="openrouter", model="x/y")
     )
@@ -628,7 +628,7 @@ def test_list_models_per_provider(codex):
 
 def test_list_models_openai_compatible_from_the_server(api):
     url, seen, reply = api
-    secrets.set("refine-api", KEY)
+    secrets.set(providers.key_name(url), KEY)
     reply["body"] = {"data": [{"id": "zeta"}, {"id": "alpha"}]}
     listed = providers.list_models(config.Refine(provider="openai-compatible", base_url=url))
     assert [m["id"] for m in listed] == ["alpha", "zeta"]
@@ -640,6 +640,58 @@ def test_list_models_openai_compatible_from_the_server(api):
         == []
     )
     assert providers.list_models(config.Refine(provider="openai-compatible")) == []
+
+
+@pytest.mark.parametrize(
+    "url, host",
+    [
+        ("https://api.openai.com/v1", "api.openai.com"),
+        ("https://API.OpenAI.com:443/v1/", "api.openai.com:443"),
+        ("http://localhost:11434/v1", "localhost:11434"),
+        ("https://user:pw@Example.COM/v1?k=1", "example.com"),  # credentials never name a key
+        ("http://[::1]:1234/v1", "::1:1234"),
+        ("not a url", None),
+        ("", None),
+    ],
+)
+def test_the_key_is_named_after_the_host_of_the_address(url, host):
+    assert providers.host_of(url) == host
+    assert providers.key_name(url) == (f"refine-api:{host}" if host else None)
+
+
+def test_a_key_is_returned_only_for_exactly_its_host():
+    secrets.set("refine-api:api.openai.com", KEY)
+    assert providers.api_key("api.openai.com") == KEY
+    for other in ("openrouter.ai", "localhost:11434", "api.openai.com:8443", "evil.api.openai.com", None):
+        assert providers.api_key(other) is None
+    secrets.set("refine-api", "the-old-unbound-name")  # no longer read at all
+    assert providers.api_key("openrouter.ai") is None
+
+
+def test_make_provider_does_not_hand_one_hosts_key_to_another(api):
+    secrets.set("refine-api:api.openai.com", KEY)
+    openai = providers.make_provider(config.Refine(provider="openai-compatible", preset="openai", model="m"))
+    assert openai._key == KEY
+    for preset in ("openrouter", "ollama", "lmstudio"):
+        other = providers.make_provider(config.Refine(provider="openai-compatible", preset=preset, model="m"))
+        assert other._key is None
+    url, seen, reply = api  # the request itself carries no Authorization for a host that has no key
+    reply["body"] = {"choices": [{"message": {"content": "x"}}]}
+    providers.make_provider(config.Refine(provider="openai-compatible", base_url=url, model="m")).complete(
+        "p", 10
+    )
+    assert seen[-1]["auth"] is None
+
+
+def test_server_models_sends_the_key_of_that_host_only(api):
+    url, seen, reply = api
+    reply["body"] = {"data": []}
+    secrets.set("refine-api:api.openai.com", KEY)
+    providers.server_models(url)
+    assert seen[-1]["auth"] is None
+    secrets.set(providers.key_name(url), "key-for-this-host")
+    providers.server_models(url)
+    assert seen[-1]["auth"] == "Bearer key-for-this-host"
 
 
 def test_server_models_says_why_it_cannot_list(api):

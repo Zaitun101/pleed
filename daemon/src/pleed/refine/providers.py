@@ -41,9 +41,12 @@ __all__ = [
     "OpenAICompatibleProvider",
     "Provider",
     "ProviderError",
+    "KEY_PREFIX",
     "api_key",
     "default_provider",
     "find_cli",
+    "host_of",
+    "key_name",
     "list_models",
     "make_provider",
     "model_fits",
@@ -114,11 +117,37 @@ class Provider(Protocol):
     def complete(self, prompt: str, timeout_s: float) -> str: ...
 
 
-def api_key() -> str | None:
-    """The server's key, or None: an unreadable keychain is "no key" (a local server needs none,
-    a remote one answers 401, which is the permanent ``auth``), never a crash of the stage."""
+KEY_PREFIX = "refine-api"
+
+
+def host_of(url: str) -> str | None:
+    """``hostname[:port]`` of an http(s) address, lower case, credentials left out; None for anything
+    else. The name a server's API key is kept under."""
     try:
-        return secrets.get("refine-api")
+        parts = urlsplit(url.strip())
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    return f"{host.lower()}:{port}" if port else host.lower()
+
+
+def key_name(url: str) -> str | None:
+    """The keychain entry of the key for the server at ``url`` (``refine-api:<host>``)."""
+    host = host_of(url)
+    return f"{KEY_PREFIX}:{host}" if host else None
+
+
+def api_key(host: str | None) -> str | None:
+    """The key stored for exactly ``host`` (``host_of`` of the address that is about to be called), or
+    None. A key is bound to the host it was stored for: it never goes to another address, whatever a
+    preset or a request names. An unreadable keychain is "no key" (a local server needs none, a remote
+    one answers 401, which is the permanent ``auth``), never a crash of the stage."""
+    if not host:
+        return None
+    try:
+        return secrets.get(f"{KEY_PREFIX}:{host}")
     except KeyringError:
         return None
 
@@ -417,7 +446,7 @@ def make_provider(refine: config.Refine) -> Provider:
                 raise ProviderError("not_found", "no server address is set (refine.base_url or a preset)")
             if not refine.model:
                 raise ProviderError("failed", "no model is chosen for the server")
-            return OpenAICompatibleProvider(url, refine.model, api_key())
+            return OpenAICompatibleProvider(url, refine.model, api_key(host_of(url)))
 
 
 def model_fits(provider: str, model: str) -> bool:
@@ -507,16 +536,18 @@ def list_models(refine: config.Refine) -> list[dict[str, str]]:
     if refine.provider == "command" or not (url := refine.endpoint()):
         return []
     try:
-        return server_models(url.rstrip("/"), api_key())
+        return server_models(url.rstrip("/"))
     except ProviderError:
         return []
 
 
-def server_models(base_url: str, key: str | None = None) -> list[dict[str, str]]:
-    """What an OpenAI-compatible server lists at ``GET /models``. Raises :class:`ProviderError` that says
-    why not (``auth``, ``network``, ``failed``, ``bad_output``), for the settings page to word."""
+def server_models(base_url: str) -> list[dict[str, str]]:
+    """What an OpenAI-compatible server lists at ``GET /models``, with the key stored for that host (if
+    any). Raises :class:`ProviderError` that says why not (``auth``, ``network``, ``failed``,
+    ``bad_output``), for the settings page to word."""
     import httpx
 
+    key = api_key(host_of(base_url))
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
         response = httpx.get(f"{base_url}/models", headers=headers, timeout=LIST_TIMEOUT_S)

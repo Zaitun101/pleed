@@ -1178,19 +1178,42 @@ def test_cli_refine_set_refuses_bad_input(tmp_path):
     assert config.load().refine.command is None and config.load().refine.base_url is None
 
 
-def test_cli_refine_key_stores_and_deletes_in_the_keychain():
-    result = invoke("refine", "key", input="sk-secret\n")
-    assert result.exit_code == 0 and secrets.get("refine-api") == "sk-secret"
-    assert "sk-secret" not in result.output and "pleed/refine-api" in result.output
-    assert invoke("refine", "key", input="  \n").exit_code == 1  # an empty key is not stored
-    assert secrets.get("refine-api") == "sk-secret"
-    assert invoke("refine", "key", "--delete").exit_code == 0
+def test_cli_refine_key_is_bound_to_a_host():
+    for_openai = invoke("refine", "key", "--for", "openai", input="sk-secret\n")
+    assert for_openai.exit_code == 0, for_openai.output
+    assert secrets.get("refine-api:api.openai.com") == "sk-secret"
+    assert "sk-secret" not in for_openai.output and "refine-api:api.openai.com" in for_openai.output
+    assert secrets.get("refine-api") is None  # the unbound name is never written
+    assert invoke("refine", "key", "--for", "openai", input="  \n").exit_code == 1  # empty: not stored
+    assert secrets.get("refine-api:api.openai.com") == "sk-secret"
+    other = invoke("refine", "key", "--for", "https://Llm.Example.com:8443/v1", input="k2\n")
+    assert other.exit_code == 0 and secrets.get("refine-api:llm.example.com:8443") == "k2"
+    assert invoke("refine", "key", "--for", "ollama", input="k3\n").exit_code == 0
+    assert secrets.get("refine-api:localhost:11434") == "k3"
+    assert invoke("refine", "key", "--for", "nonsense", input="k\n").exit_code == 1
+    # delete: that host's key only
+    assert invoke("refine", "key", "--for", "openai", "--delete").exit_code == 0
+    assert secrets.get("refine-api:api.openai.com") is None
+    assert secrets.get("refine-api:llm.example.com:8443") == "k2"
+    assert invoke("refine", "key", "--for", "openai", "--delete").exit_code == 0  # nothing to delete is fine
+
+
+def test_cli_refine_key_defaults_to_the_saved_endpoint():
+    refused = invoke("refine", "key", input="k\n")  # nothing saved: no host to bind to
+    assert refused.exit_code == 1 and "--for" in refused.output
     assert secrets.get("refine-api") is None
-    assert invoke("refine", "key", "--delete").exit_code == 0  # nothing to delete is fine
+    settings = config.load()
+    settings.refine = config.Refine(provider="openai-compatible", preset="openrouter", model="m")
+    config.save(settings)
+    assert invoke("refine", "key", input="sk-or\n").exit_code == 0
+    assert secrets.get("refine-api:openrouter.ai") == "sk-or"
+    assert invoke("refine", "key", "--delete").exit_code == 0
+    assert secrets.get("refine-api:openrouter.ai") is None
 
 
 def test_cli_refine_status_names_the_destination_and_never_the_key(no_ai_programs):
-    secrets.set("refine-api", "sk-secret")
+    secrets.set("refine-api:api.example.com", "sk-secret")
+    secrets.set("refine-api:api.openai.com", "sk-other")
     settings = config.load()
     settings.refine = config.Refine(
         enabled=True, provider="openai-compatible", model="m", base_url="https://user:pw@api.example.com/v1",
@@ -1200,9 +1223,12 @@ def test_cli_refine_status_names_the_destination_and_never_the_key(no_ai_program
     result = invoke("refine", "status")
     assert result.exit_code == 0, result.output
     assert "on" in result.output and "api.example.com" in result.output
-    assert "sk-secret" not in result.output and "pw" not in result.output
+    assert "sk-secret" not in result.output and "sk-other" not in result.output and "pw" not in result.output
+    assert "api.openai.com" in result.output  # the hosts that have a key are listed
     data = json.loads(invoke("refine", "status", "--json").output)
     assert data["enabled"] is True and data["key_set"] is True and data["provider"] == "openai-compatible"
+    assert data["key_host"] == "api.example.com"
+    assert data["key_hosts"] == ["api.openai.com", "api.example.com"]
     assert data["destination"] == {"label": "api.example.com", "local": False, "kind": "api"}
     assert data["base_url"] == "https://***@api.example.com/v1"
 

@@ -124,7 +124,7 @@ def _server_models(url: str | None, lang: str) -> dict[str, Any]:
     if not url:
         return _models_entry([], plain_reason("not_found", lang, "AI"))
     try:
-        return _models_entry(providers.server_models(url.rstrip("/"), providers.api_key()), None)
+        return _models_entry(providers.server_models(url.rstrip("/")), None)
     except ProviderError as exc:
         return _models_entry([], plain_reason(exc.code, lang, urlsplit(url).hostname or "AI"))
 
@@ -140,10 +140,12 @@ def info(settings: config.Settings, lang: str, preset: str | None = None) -> dic
         listed = providers.list_models(refine.model_copy(update={"provider": name}))
         error = None if found else plain_reason("not_found", lang, _PROVIDER_NAMES[name])
         models[name] = _models_entry(listed, error)
+    # The server being shown: the saved address, else the preset the page has picked, else the saved one.
+    url = refine.base_url or (config.REFINE_PRESETS[preset][1] if preset else refine.endpoint())
     if refine.provider == "openai-compatible" or preset:
-        url = refine.base_url or (config.REFINE_PRESETS[preset][1] if preset else refine.endpoint())
         models["openai-compatible"] = _server_models(url, lang)
 
+    key_entry = providers.key_name(url) if url else None
     provider, _ = problem_of(refine)
     second = engines.registry.get(refine.second_engine or "")
     cloud = second is not None and second.info.kind == "cloud"
@@ -152,7 +154,9 @@ def info(settings: config.Settings, lang: str, preset: str | None = None) -> dic
         "codex_path": str(codex) if codex else None,
         "default_provider": providers.default_provider(),
         "models": models,
-        "key_set": bool(secrets.stored("refine-api")),
+        # A key belongs to one host: whether there is one for the server shown, and which (never the key).
+        "key_set": bool(key_entry and secrets.stored(key_entry)),
+        "key_host": providers.host_of(url) if url else None,
         "presets": [
             {
                 "id": key,

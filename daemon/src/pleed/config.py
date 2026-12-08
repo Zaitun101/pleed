@@ -108,7 +108,7 @@ class Hooks(_Section):
 
 RefineProvider = Literal["claude-code", "codex", "openai-compatible", "command"]
 # Preset key -> (label, base URL) for the OpenAI-compatible provider; the key is kept in the OS
-# keychain as ``refine-api``, never here.
+# keychain as ``refine-api:<host>`` (bound to the host it was stored for), never here.
 REFINE_PRESETS: dict[str, tuple[str, str]] = {
     "openai": ("OpenAI", "https://api.openai.com/v1"),
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1"),
