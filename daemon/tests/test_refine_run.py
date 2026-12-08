@@ -656,7 +656,8 @@ def test_glossary_and_call_names_reach_the_prompt_and_the_guard(session, tmp_pat
 
 def test_codex_model_names_the_slug_and_the_effort(monkeypatch):
     monkeypatch.setattr(refine_run, "resolve_codex_model", lambda family, codex_path=None: "gpt-6-luna")
-    assert refine_run.model_of(CodexProvider(Path("/x/codex"), "luna", "low")) == "gpt-6-luna (low)"
+    # no nested brackets in the header line: «(gpt-6-luna, low через Codex)»
+    assert refine_run.model_of(CodexProvider(Path("/x/codex"), "luna", "low")) == "gpt-6-luna, low"
     assert refine_run.model_of(CodexProvider(Path("/x/codex"), "luna", None)) == "gpt-6-luna"
     assert refine_run.model_of(NoCalls()) == "haiku"
 
@@ -807,3 +808,35 @@ def test_refine_info_round_trips(session, tmp_path, calls):
         session, make_settings(tmp_path), "refine", provider=FakeProvider(ALL_FIXED), clock=Clock()
     )
     assert isinstance(stored(session).refine, RefineInfo)
+
+
+def test_a_chunk_request_is_given_up_after_three_minutes():
+    # Chunks answer in 30-75 s; a hung request costs 2 x 180 s instead of 2 x 300 s.
+    assert refine_run.CHUNK_TIMEOUT_S == 180
+
+
+@pytest.mark.parametrize("empty", ["[]", '[{"i": 9999, "t": "x"}]'])
+def test_an_answer_without_any_line_of_the_chunk_is_asked_again(tmp_path, calls, empty):
+    d = tmp_path / "s"
+    d.mkdir()
+    write_transcript(d, make_transcript(3))
+    provider = FakeProvider(ALL_FIXED, script=[empty])
+    transcript, _, _ = refine_session(d, make_settings(tmp_path), "refine", provider=provider, clock=Clock())
+    assert len(provider.prompts) == 2
+    assert transcript.refine.status == "refined"
+    assert [s.text for s in transcript.segments] == [fixed(i) for i in range(3)]
+
+
+def test_an_answer_without_any_line_twice_loses_the_chunk_and_is_not_cached(tmp_path, calls):
+    d = tmp_path / "s"
+    d.mkdir()
+    write_transcript(d, make_transcript(3))
+    provider = FakeProvider(ALL_FIXED, script=["[]", "[]"])
+    transcript, _, _ = refine_session(d, make_settings(tmp_path), "refine", provider=provider, clock=Clock())
+    info = transcript.refine
+    assert (info.status, info.chunks_done, info.reason) == ("fallback", 0, "непонятный ответ")
+    assert not (d / PARTIAL_FILE).exists() or (d / PARTIAL_FILE).read_text(encoding="utf-8") == ""
+    # «Улучшить» asks again instead of reusing an empty answer
+    again = FakeProvider(ALL_FIXED)
+    transcript, _, _ = refine_session(d, make_settings(tmp_path), "refine", provider=again, clock=Clock())
+    assert len(again.prompts) == 1 and transcript.refine.status == "refined"

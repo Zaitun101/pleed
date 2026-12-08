@@ -1179,7 +1179,7 @@ def test_a_pass_that_fell_back_keeps_why_in_the_refine_log(tmp_path):
 PROVIDER_SLEEPER = (
     "import os, sys\n"
     "from pleed.refine.providers import CommandProvider\n"
-    "sleeper = (\"import os, sys, time; \"\n"
+    'sleeper = ("import os, sys, time; "\n'
     "    \"open(os.path.join(sys.argv[1], 'provider.pid'), 'w').write(str(os.getpid())); time.sleep(60)\")\n"
     "CommandProvider([sys.executable, '-c', sleeper, sys.argv[1]]).complete('prompt', 60)\n"
 )

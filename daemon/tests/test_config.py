@@ -166,6 +166,14 @@ def test_refine_command_string_is_split():
     assert config.Refine(command="").command is None
 
 
+def test_refine_preset_must_be_a_known_one():
+    assert config.Refine(preset=None).preset is None
+    for name in config.REFINE_PRESETS:
+        assert config.Refine(preset=name).preset == name
+    with pytest.raises(ValidationError):
+        config.Refine(preset="evil")
+
+
 def test_refine_endpoint_preset_and_custom():
     assert config.Refine(preset="ollama").endpoint() == "http://localhost:11434/v1"
     assert config.Refine(preset="ollama", base_url="http://x:1/v1").endpoint() == "http://x:1/v1"

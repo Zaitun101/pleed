@@ -333,6 +333,29 @@ def test_resolve_codex_model_is_cached_for_a_day(codex, record, monkeypatch):
     assert providers.resolve_codex_model("luna", codex_path=codex) == "gpt-6.5-luna"
 
 
+def test_a_failed_model_list_is_not_asked_again_for_a_while(codex, record, monkeypatch):
+    # Every chunk and every page load would otherwise wait for `codex debug models` again (up to 20 s).
+    calls = lambda: len(Path(str(record) + ".models").read_text())  # noqa: E731
+    monkeypatch.setenv("FAKE_MODE", "models_fail")
+    assert providers.resolve_codex_model("luna", codex_path=codex) == "gpt-6-luna"
+    assert providers.resolve_codex_model("sol", codex_path=codex) == "gpt-6.2-sol"
+    assert calls() == 1
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    clock = time.monotonic() + providers.CODEX_MODELS_RETRY_S + 1
+    monkeypatch.setattr(providers.time, "monotonic", lambda: clock)
+    assert providers.resolve_codex_model("luna", codex_path=codex) == "gpt-6.5-luna"
+    assert calls() == 2
+
+
+@pytest.mark.parametrize(
+    "listing",
+    ['{"models": ["gpt-6-luna"]}', '{"models": [null]}', '{"models": 5}', "[]", '{"models": [{"slug": 1}]}'],
+)
+def test_a_model_list_in_an_unexpected_shape_is_unknown_not_a_crash(codex, monkeypatch, listing):
+    monkeypatch.setenv("FAKE_MODELS", listing)
+    assert providers.resolve_codex_model("luna", codex_path=codex) == "gpt-6-luna"
+
+
 def test_resolve_codex_model_without_codex_uses_the_pinned_slug(fake_home):
     assert providers.resolve_codex_model("luna") == "gpt-6-luna"
 
@@ -653,7 +676,9 @@ def test_list_models_openai_compatible_from_the_server(api):
         ("https://API.OpenAI.com:443/v1/", "api.openai.com:443"),
         ("http://localhost:11434/v1", "localhost:11434"),
         ("https://user:pw@Example.COM/v1?k=1", "example.com"),  # credentials never name a key
-        ("http://[::1]:1234/v1", "::1:1234"),
+        ("http://[::1]:1234/v1", "[::1]:1234"),  # bracketed: "::1:1234" could be another host
+        ("http://[::1]/v1", "[::1]"),
+        ("http://[fe80::1]:1/v1", "[fe80::1]:1"),
         ("not a url", None),
         ("", None),
     ],

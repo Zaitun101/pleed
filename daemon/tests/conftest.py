@@ -59,6 +59,16 @@ def english_locale(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def forget_codex_model_failures():
+    """A failed `codex debug models` is remembered per process; no test inherits another's."""
+    from pleed.refine import providers
+
+    providers._codex_failed_at.clear()
+    yield
+    providers._codex_failed_at.clear()
+
+
+@pytest.fixture(autouse=True)
 def pleed_home(tmp_path, monkeypatch):
     home = tmp_path / "ct-home"
     monkeypatch.setenv("PLEED_HOME", str(home))

@@ -74,7 +74,7 @@ Mode = Literal["refine", "plain", "revert"]
 
 PENDING_FILE = REFINE_PENDING  # the session waits for its refine pass (written by the pipeline or queue)
 PARTIAL_FILE = REFINE_PARTIAL  # answered chunks, for resuming
-CHUNK_TIMEOUT_S = 300.0  # one request; the bench answered a chunk in ~40 s
+CHUNK_TIMEOUT_S = 180.0  # one request; the bench answered a chunk in 30-75 s
 MAX_FAILED_CHUNKS_IN_A_ROW = 3  # past this the provider is down, not unlucky: stop asking
 # The provider's name before one exists (it could not be made, or was never needed).
 _PROVIDER_LABELS = {"claude-code": "Claude Code", "codex": "Codex"}
@@ -173,7 +173,7 @@ def model_of(provider: Provider) -> str:
     the server's model id; empty for a command (the model is part of it)."""
     if isinstance(provider, CodexProvider):
         slug = resolve_codex_model(provider.model, codex_path=provider.path)
-        return f"{slug} ({provider.effort})" if provider.effort else slug
+        return f"{slug}, {provider.effort}" if provider.effort else slug
     return str(getattr(provider, "model", "") or "")
 
 
@@ -221,6 +221,8 @@ class _Asker:
             try:
                 raw = self._provider.complete(prompt, min(CHUNK_TIMEOUT_S, remaining))
                 answer = parse_answer(raw, ids)
+                if not answer:  # no line of this chunk: nothing to use, and nothing worth caching
+                    raise ProviderError("bad_output", "the answer had no line of this chunk")
             except ProviderError as exc:
                 if self._clock() >= self.deadline:  # it ran out of time because the cap came
                     self.stop = "cap"

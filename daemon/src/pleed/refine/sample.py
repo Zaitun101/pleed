@@ -18,7 +18,7 @@ from pleed.refine.providers import Provider, ProviderError
 
 __all__ = ["GLOSSARY", "LINES", "TEST_TIMEOUT_S", "run"]
 
-TEST_TIMEOUT_S = 120.0  # a cold CLI start can take a while; a real chunk is given 300 s
+TEST_TIMEOUT_S = 120.0  # a cold CLI start can take a while; a real chunk is given 180 s
 LANGUAGE = "ru"
 # The engines as a real Russian call has them: GigaAM main, Whisper second. As in a real prompt the
 # Whisper text comes first (its rules expect a Whisper A and a literal B).

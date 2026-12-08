@@ -146,6 +146,13 @@ class Refine(_Section):
     def _argv(cls, value: Any) -> Any:
         return _split_argv(value, "refine.command")
 
+    @field_validator("preset")
+    @classmethod
+    def _known_preset(cls, value: str | None) -> str | None:
+        if value is not None and value not in REFINE_PRESETS:
+            raise ValueError(f"unknown preset {value!r}: one of {', '.join(REFINE_PRESETS)}")
+        return value
+
     def endpoint(self) -> str | None:
         """The OpenAI-compatible base URL: an explicit one wins over the preset's."""
         if self.base_url:

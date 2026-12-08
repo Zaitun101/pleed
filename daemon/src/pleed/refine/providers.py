@@ -70,6 +70,7 @@ CODEX_DEFAULT_FAMILY = "luna"
 CODEX_DEFAULT_EFFORT = "low"
 CODEX_MODELS_TTL_S = 24 * 3600
 CODEX_MODELS_TIMEOUT_S = 20.0
+CODEX_MODELS_RETRY_S = 300.0  # a failed `codex debug models` is not run again for this long
 CODEX_MODELS_CACHE = "codex-models.json"
 LIST_TIMEOUT_S = 10.0
 ERROR_CHARS = 300  # of a program's output kept in an error message
@@ -136,7 +137,10 @@ def host_of(url: str) -> str | None:
         return None
     if parts.scheme not in ("http", "https") or not host:
         return None
-    return f"{host.lower()}:{port}" if port else host.lower()
+    host = host.lower()
+    if ":" in host:  # IPv6: bracketed, so "::1" on port 1234 never reads as another address
+        host = f"[{host}]"
+    return f"{host}:{port}" if port else host
 
 
 def key_name(url: str) -> str | None:
@@ -514,20 +518,36 @@ def _write_cache(path: Path, slugs: list[str]) -> None:
         raise
 
 
+# When `codex debug models` last failed, by program path (this process only): every chunk and every
+# page load would otherwise wait for it again.
+_codex_failed_at: dict[str, float] = {}
+
+
 def _codex_slugs(codex_path: Path | None) -> list[str] | None:
-    """The visible model slugs ``codex debug models`` lists, cached a day; None when unknown."""
+    """The visible model slugs ``codex debug models`` lists, cached a day; None when unknown. A failure
+    is not retried for ``CODEX_MODELS_RETRY_S``."""
     cache = paths.data_dir() / CODEX_MODELS_CACHE
     cached = _read_cache(cache)
     if cached and time.time() - cached[0] < CODEX_MODELS_TTL_S:
         return cached[1]
     path = codex_path or find_cli("codex", None)
     slugs: list[str] | None = None
-    if path is not None:
-        with contextlib.suppress(ProviderError, ValueError, KeyError, TypeError), _Workdir() as work:
+    failed_at = _codex_failed_at.get(str(path))
+    recently_failed = failed_at is not None and time.monotonic() - failed_at < CODEX_MODELS_RETRY_S
+    if path is not None and not recently_failed:
+        # Any shape Codex may print one day is "unknown", never a crash of the page or the pass.
+        with (
+            contextlib.suppress(ProviderError, ValueError, KeyError, TypeError, AttributeError),
+            _Workdir() as work,
+        ):
             result = _run([str(path), "debug", "models"], "", CODEX_MODELS_TIMEOUT_S, work.cwd, "codex")
             if result.code == 0:
                 models = json.loads(result.out)["models"]
                 slugs = [str(m["slug"]) for m in models if m.get("visibility") == "list"]
+        if slugs:
+            _codex_failed_at.pop(str(path), None)
+        else:
+            _codex_failed_at[str(path)] = time.monotonic()
     if slugs:
         with contextlib.suppress(OSError):
             _write_cache(cache, slugs)
