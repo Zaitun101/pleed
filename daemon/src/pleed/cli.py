@@ -41,15 +41,27 @@ from pleed import (
     wizard,
 )
 from pleed.cli_calendar import calendar_app
-from pleed.cli_common import JsonOpt, YesOpt, _emit, _fail, _load_settings, _when
+from pleed.cli_common import JsonOpt, YesOpt, _emit, _fail, _load_settings, _prompt_key, _when
 from pleed.cli_extension import extension_app
 from pleed.cli_i18n import LANGUAGES, pick_language
+from pleed.cli_refine import glossary_app, refine_app
 from pleed.model import Transcript
-from pleed.queue import JobQueue, NotRetryable, has_audio, subprocess_runner
+from pleed.queue import (
+    REFINE_GRACE_S,
+    JobQueue,
+    NotRetryable,
+    RunResult,
+    finish_refine,
+    has_audio,
+    pending_mode,
+    refine_runner,
+    subprocess_runner,
+)
+from pleed.refine.providers import KEY_PREFIX, known_key_hosts
 from pleed.server import auth
 from pleed.server.app import create_app
 from pleed.service.windows import record_daemon, watch_stop_event
-from pleed.store import SessionStore, UnknownSession
+from pleed.store import REFINE_PARTIAL, REFINE_PENDING, SessionStore, UnknownSession
 from pleed.wizard_system import RealSystem
 from pleed.wizard_text import Texts
 from pleed.wizard_ui import RichUI
@@ -101,6 +113,8 @@ hooks_app = typer.Typer(
 )
 app.add_typer(hooks_app)
 app.add_typer(calendar_app)
+app.add_typer(refine_app)
+app.add_typer(glossary_app)
 app.add_typer(extension_app)
 
 
@@ -306,14 +320,6 @@ def serve(
 
 def _engine_rows() -> list[dict[str, Any]]:
     return engines.describe_all(_load_settings())
-
-
-def _prompt_key(env_name: str, engine_name: str) -> None:
-    value = typer.prompt(f"API key for {engine_name}", hide_input=True).strip()
-    if not value:
-        raise _fail("an empty key was not stored")
-    secrets.set(env_name, value)
-    typer.echo(f"Key stored in the system keychain as {secrets.SERVICE}/{env_name}.")
 
 
 def _wizard_system() -> wizard.System:
@@ -626,12 +632,31 @@ def retry(sid: str, as_json: JsonOpt = False) -> None:
         typer.echo(f"{sid}: {note}")
 
 
+def _refine_inline(store: SessionStore, sid: str) -> RunResult:
+    """The refine lane's work, here: the pass, or the recognised text when it fails (never ``failed``
+    for refine alone). The session shows its refine phase meanwhile."""
+    store.set_state(sid, "processing", expect="processing", phase="refine")
+    session_dir = store.session_dir(sid)
+    settings = config.load().refine
+    mode, reason = pending_mode(session_dir, settings.enabled)
+    return finish_refine(
+        session_dir,
+        mode,
+        reason,
+        runner=refine_runner,
+        pipeline=subprocess_runner,
+        timeout=settings.timeout_s + REFINE_GRACE_S,
+    )
+
+
 def _run_inline(store: SessionStore, sid: str, state: str) -> dict[str, Any]:
     """Process one session in this process, marking it like the queue does."""
     if not store.set_state(sid, "processing", expect=state):
         raise _fail(f"session {sid} changed state meanwhile")
     try:
         result = subprocess_runner(store.session_dir(sid))  # kills its pipeline when interrupted
+        if result.ok and result.refine_pending:
+            result = _refine_inline(store, sid)
     except BaseException as exc:
         # Never leave the session stuck in `processing`: it stays retryable.
         error = "interrupted" if isinstance(exc, KeyboardInterrupt) else f"{type(exc).__name__}: {exc}"
@@ -646,6 +671,7 @@ def _run_inline(store: SessionStore, sid: str, state: str) -> dict[str, Any]:
             outputs=result.outputs,
             hook_errors=result.hook_errors,  # [] clears the errors of an earlier run
             excluded=result.excluded,
+            refine=result.refine,
             done_at=int(time.time() * 1000),
         )
     else:
@@ -676,9 +702,10 @@ def process(sid: str, as_json: JsonOpt = False) -> None:
             f"session {sid} has no audio any more (retention removed it), so it cannot be transcribed "
             f"again. `pleed retry {sid}` only redoes the outputs of a run that failed writing them."
         )
-    # A stale marker would make the pipeline reuse the old transcript instead of transcribing.
-    (session_dir / "outputs.failed").unlink(missing_ok=True)
-    (session_dir / hooks.HOOKS_FAILED).unlink(missing_ok=True)
+    # A stale marker would make the pipeline reuse the old transcript instead of transcribing; the old
+    # transcript's refine progress does not belong to the new one.
+    for name in ("outputs.failed", hooks.HOOKS_FAILED, REFINE_PENDING, REFINE_PARTIAL):
+        (session_dir / name).unlink(missing_ok=True)
     if state in ("failed", "done"):
         where = _requeue(store, sid)
         state = "queued"
@@ -903,18 +930,17 @@ def uninstall(
     else:
         failures: list[str] = []
         try:
-            calendar_ids = [c.id for c in config.load().calendars]
-        except Exception:  # unreadable settings: the keychain entries cannot be named
-            calendar_ids = []
-        for cid in calendar_ids:
-            try:
-                secrets.delete(calendar.secret_name(cid))
-            except Exception as exc:
-                failures.append(f"keychain entry {calendar.secret_name(cid)}: {exc}")
-        for cls in engines.registry.values():
-            key_name = cls.info.needs_key
-            if key_name is None:
-                continue
+            stored = config.load()
+            calendar_ids = [c.id for c in stored.calendars]
+            refine = stored.refine
+        except Exception:  # unreadable settings: their keychain entries cannot be named
+            calendar_ids, refine = [], config.Refine()
+        key_names = [calendar.secret_name(cid) for cid in calendar_ids]
+        key_names += [cls.info.needs_key for cls in engines.registry.values() if cls.info.needs_key]
+        # Refine keys of the preset servers and the saved address (a key for any other host cannot be
+        # found: `pleed refine key --for <url> --delete` removes it).
+        key_names += [f"{KEY_PREFIX}:{host}" for host in known_key_hosts(refine)]
+        for key_name in key_names:
             try:
                 secrets.delete(key_name)
             except Exception as exc:  # a keychain that refuses is reported, not hidden

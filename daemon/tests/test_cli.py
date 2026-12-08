@@ -417,6 +417,40 @@ def test_process_done_session_is_a_full_reprocess(no_daemon, monkeypatch):
     assert not (store.session_dir(SID) / "outputs.failed").exists()
 
 
+def test_process_here_finishes_a_pending_refine_with_the_fallback(no_daemon, monkeypatch):
+    store = make_session(SID, "done", outputs=["old.md"])
+    add_audio(store, SID)
+    session_dir = store.session_dir(SID)
+    (session_dir / "refine.partial.jsonl").write_text("{}", encoding="utf-8")  # of the old transcript
+    config.save(config.Settings.model_validate({"refine": {"enabled": True, "timeout_s": 600}}))
+
+    def fake_pipeline(d):  # refine on: transcript.json and the marker, no outputs
+        (d / "transcript.json").write_text('{"language": "en"}', encoding="utf-8")
+        (d / "refine.pending").write_text("", encoding="utf-8")
+        return RunResult(ok=True, refine_pending=True)
+
+    monkeypatch.setattr(cli_module, "subprocess_runner", fake_pipeline)
+    calls = []
+
+    def fake_refine(d, mode, reason=None, *, timeout):
+        calls.append((mode, reason, store.get(SID).phase, timeout))
+        if mode == "refine":
+            return RunResult(ok=False, error="timeout")
+        return RunResult(
+            ok=True, outputs=["new.md"], refine={"status": "fallback", "edits": 0, "reason": reason}
+        )
+
+    monkeypatch.setattr(cli_module, "refine_runner", fake_refine)
+    result = invoke("process", SID, "--json")
+    assert result.exit_code == 0, result.output
+    assert calls == [("refine", None, "refine", 900), ("plain", "time limit", "refine", 900)]
+    assert not (session_dir / "refine.partial.jsonl").exists()  # a full re-transcription resets refine
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.phase) == ("done", ["new.md"], None)
+    assert info.refine["status"] == "fallback"
+    assert json.loads(result.stdout)["outputs"] == ["new.md"]
+
+
 @pytest.mark.parametrize("state", ["done", "failed", "ended"])
 def test_process_without_audio_is_refused_before_touching_anything(no_daemon, monkeypatch, state):
     store = make_session(SID, state, outputs=["old.md"])
@@ -717,6 +751,51 @@ def test_uninstall_reports_a_keychain_failure(manager, monkeypatch):
     result = invoke("uninstall", "--yes")
     assert result.exit_code == 1
     assert "keychain locked" in result.output
+
+
+def seed_refine_keys():
+    """Refine API keys as `pleed refine key` stores them: every preset host plus a custom server that
+    is the saved address, and one for a custom server the settings no longer name."""
+    settings = config.load()
+    settings.refine.base_url = "https://llm.example.com:8443/v1"
+    config.save(settings)
+    hosts = ("api.openai.com", "openrouter.ai", "localhost:11434", "localhost:1234")
+    names = [f"refine-api:{h}" for h in hosts]
+    names.append("refine-api:llm.example.com:8443")
+    for name in names:
+        secrets.set(name, "sk-refine")
+    secrets.set("refine-api:old.example.com", "sk-old")
+    return names
+
+
+def test_uninstall_removes_the_refine_keys_it_can_name(manager):
+    seed_install()
+    names = seed_refine_keys()
+    result = invoke("uninstall", "--yes")
+    assert result.exit_code == 0, result.output
+    assert all(secrets.get(name) is None for name in names)
+    # A host that is in neither the presets nor the settings cannot be found: the docs say how to
+    # remove its key by hand.
+    assert secrets.get("refine-api:old.example.com") == "sk-old"
+
+
+def test_uninstall_goes_on_when_the_keychain_refuses_a_refine_key(manager, monkeypatch):
+    seed_install()
+    names = seed_refine_keys()
+    real = cli_module.secrets.delete
+
+    def refusing(name):
+        if name == "refine-api:openrouter.ai":
+            raise RuntimeError("keychain locked")
+        real(name)
+
+    monkeypatch.setattr(cli_module.secrets, "delete", refusing)
+    result = invoke("uninstall", "--yes")
+    assert result.exit_code == 1
+    assert "refine-api:openrouter.ai: keychain locked" in result.output
+    assert all(secrets.get(n) is None for n in names if n != "refine-api:openrouter.ai")
+    assert secrets.get("openai") is None
+    assert not paths.config_dir().exists() and not paths.data_dir().exists()
 
 
 def test_uninstall_does_not_build_engines(manager, monkeypatch):
@@ -1033,3 +1112,206 @@ def test_output_to_a_pipe_is_utf8_on_windows():
     )
     assert b"Traceback" not in done.stderr, done.stderr.decode("utf-8", "replace")
     assert "служба".encode() in done.stdout or "демон".encode() in done.stdout, done.stdout[:300]
+
+
+# ---- refine and glossary commands ------------------------------------------------------------
+
+
+@pytest.fixture
+def no_ai_programs(monkeypatch):
+    from pleed.refine import providers
+
+    monkeypatch.setattr(providers, "find_cli", lambda name, configured=None: None)
+
+
+def test_cli_glossary_import_merges_case_insensitive(tmp_path):
+    settings = config.load()
+    settings.glossary = [config.GlossaryEntry(term="Fast Sell", variants=["фастсел"])]
+    config.save(settings)
+    source = tmp_path / "terms.txt"
+    source.write_text(
+        "# the team's words\n"
+        "fast sell: фаст сел, ФАСТСЕЛ\n"  # same term in another case: its new variants are merged
+        "Дозорный: дозорный, дазорный\n"
+        "\n"
+        "Grafana\n"  # no variants
+        "  Supreme Values :  суприм , \n"
+        "Fast Sell\n"  # nothing new
+        ": orphan\n" + "x" * 81 + "\n",  # no term  # a term the settings refuse
+        encoding="utf-8",
+    )
+    result = invoke("glossary", "import", str(source))
+    assert result.exit_code == 0, result.output
+    assert "added 3" in result.output and "updated 1" in result.output and "skipped 3" in result.output
+    glossary = {e.term: e.variants for e in config.load().glossary}
+    assert list(glossary) == [
+        "Fast Sell",
+        "Дозорный",
+        "Grafana",
+        "Supreme Values",
+    ]  # the stored spelling stays
+    assert glossary["Fast Sell"] == ["фастсел", "фаст сел"]  # a variant is new ignoring case too
+    assert glossary["Дозорный"] == ["дозорный", "дазорный"] and glossary["Grafana"] == []
+    assert glossary["Supreme Values"] == ["суприм"]
+    # Again: nothing new.
+    again = invoke("glossary", "import", str(source))
+    assert "added 0" in again.output and "updated 0" in again.output
+    assert [e.term for e in config.load().glossary] == list(glossary)
+
+
+def test_cli_glossary_import_missing_file_and_empty_one(tmp_path):
+    missing = invoke("glossary", "import", str(tmp_path / "nope.txt"))
+    assert missing.exit_code == 1
+    empty = tmp_path / "empty.txt"
+    empty.write_text("\n# nothing\n", encoding="utf-8")
+    result = invoke("glossary", "import", str(empty))
+    assert result.exit_code == 0 and "added 0" in result.output
+
+
+def test_cli_glossary_export_round_trips(tmp_path):
+    settings = config.load()
+    settings.glossary = [
+        config.GlossaryEntry(term="Fast Sell", variants=["фастсел", "фаст сел"]),
+        config.GlossaryEntry(term="Grafana"),
+    ]
+    config.save(settings)
+    result = invoke("glossary", "export")
+    assert result.exit_code == 0
+    assert result.output == "Fast Sell: фастсел, фаст сел\nGrafana\n"
+    target = tmp_path / "out.txt"
+    assert invoke("glossary", "export", str(target)).exit_code == 0
+    assert target.read_text(encoding="utf-8") == result.output
+    config.save(config.Settings())
+    assert invoke("glossary", "import", str(target)).exit_code == 0
+    assert [(e.term, e.variants) for e in config.load().glossary] == [
+        ("Fast Sell", ["фастсел", "фаст сел"]),
+        ("Grafana", []),
+    ]
+
+
+def test_cli_refine_set_command_saved_as_list():
+    result = invoke("refine", "set", "--command", "llm -m 'gpt 4' --flag")
+    assert result.exit_code == 0, result.output
+    assert config.load().refine.command == ["llm", "-m", "gpt 4", "--flag"]
+    assert "gpt" not in result.output  # arguments may hold a token: only the program is echoed
+    assert invoke("refine", "set", "--clear-command").exit_code == 0
+    assert config.load().refine.command is None
+
+
+def test_cli_refine_set_address_and_programs(tmp_path):
+    program = tmp_path / "claude"
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o755)
+    result = invoke(
+        "refine", "set", "--base-url", "http://localhost:11434/v1", "--claude-path", str(program),
+        "--codex-path", str(program),
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    refine = config.load().refine
+    assert refine.base_url == "http://localhost:11434/v1"
+    assert refine.claude_path == str(program) and refine.codex_path == str(program)
+    assert invoke("refine", "set", "--clear-base-url").exit_code == 0
+    assert config.load().refine.base_url is None
+    assert config.load().refine.claude_path == str(program)  # untouched
+
+
+def test_cli_refine_set_refuses_bad_input(tmp_path):
+    assert invoke("refine", "set", "--claude-path", str(tmp_path / "nope")).exit_code == 1
+    assert invoke("refine", "set", "--base-url", "not a url").exit_code == 1
+    assert invoke("refine", "set", "--command", "a", "--clear-command").exit_code == 1
+    assert invoke("refine", "set").exit_code == 1  # nothing to set
+    assert config.load().refine.command is None and config.load().refine.base_url is None
+
+
+def test_cli_refine_key_is_bound_to_a_host():
+    for_openai = invoke("refine", "key", "--for", "openai", input="sk-secret\n")
+    assert for_openai.exit_code == 0, for_openai.output
+    assert secrets.get("refine-api:api.openai.com") == "sk-secret"
+    assert "sk-secret" not in for_openai.output and "refine-api:api.openai.com" in for_openai.output
+    assert secrets.get("refine-api") is None  # the unbound name is never written
+    assert invoke("refine", "key", "--for", "openai", input="  \n").exit_code == 1  # empty: not stored
+    assert secrets.get("refine-api:api.openai.com") == "sk-secret"
+    other = invoke("refine", "key", "--for", "https://Llm.Example.com:8443/v1", input="k2\n")
+    assert other.exit_code == 0 and secrets.get("refine-api:llm.example.com:8443") == "k2"
+    assert invoke("refine", "key", "--for", "ollama", input="k3\n").exit_code == 0
+    assert secrets.get("refine-api:localhost:11434") == "k3"
+    assert invoke("refine", "key", "--for", "nonsense", input="k\n").exit_code == 1
+    # delete: that host's key only
+    assert invoke("refine", "key", "--for", "openai", "--delete").exit_code == 0
+    assert secrets.get("refine-api:api.openai.com") is None
+    assert secrets.get("refine-api:llm.example.com:8443") == "k2"
+    assert invoke("refine", "key", "--for", "openai", "--delete").exit_code == 0  # nothing to delete is fine
+
+
+def test_cli_refine_key_defaults_to_the_saved_endpoint():
+    refused = invoke("refine", "key", input="k\n")  # nothing saved: no host to bind to
+    assert refused.exit_code == 1 and "--for" in refused.output
+    assert secrets.get("refine-api") is None
+    settings = config.load()
+    settings.refine = config.Refine(provider="openai-compatible", preset="openrouter", model="m")
+    config.save(settings)
+    assert invoke("refine", "key", input="sk-or\n").exit_code == 0
+    assert secrets.get("refine-api:openrouter.ai") == "sk-or"
+    assert invoke("refine", "key", "--delete").exit_code == 0
+    assert secrets.get("refine-api:openrouter.ai") is None
+
+
+def test_cli_refine_status_names_the_destination_and_never_the_key(no_ai_programs):
+    secrets.set("refine-api:api.example.com", "sk-secret")
+    secrets.set("refine-api:api.openai.com", "sk-other")
+    settings = config.load()
+    settings.refine = config.Refine(
+        enabled=True, provider="openai-compatible", model="m", base_url="https://user:pw@api.example.com/v1",
+        second_engine="gigaam",
+    )  # fmt: skip
+    config.save(settings)
+    result = invoke("refine", "status")
+    assert result.exit_code == 0, result.output
+    assert "on" in result.output and "api.example.com" in result.output
+    assert "sk-secret" not in result.output and "sk-other" not in result.output and "pw" not in result.output
+    assert "api.openai.com" in result.output  # the hosts that have a key are listed
+    data = json.loads(invoke("refine", "status", "--json").output)
+    assert data["enabled"] is True and data["key_set"] is True and data["provider"] == "openai-compatible"
+    assert data["key_host"] == "api.example.com"
+    assert data["key_hosts"] == ["api.openai.com", "api.example.com"]
+    assert data["destination"] == {"label": "api.example.com", "local": False, "kind": "api"}
+    assert data["base_url"] == "https://***@api.example.com/v1"
+
+
+def test_cli_refine_status_when_it_cannot_run(no_ai_programs):
+    data = json.loads(invoke("refine", "status", "--json").output)
+    assert data["enabled"] is False and data["destination"] is None and data["problem"]
+
+
+def test_cli_refine_test_runs_the_sample(monkeypatch):
+    from pleed.refine import providers
+
+    class Fake:
+        label, local, model = "Fake", True, "m"
+
+        def complete(self, prompt, timeout_s):
+            return json.dumps(
+                [
+                    {"i": 0, "t": "Давайте посмотрим на Fast Sell в пятницу."},
+                    {"i": 1, "t": "Да."},
+                    {"i": 2, "t": "Угу."},
+                ],
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(providers, "make_provider", lambda refine: Fake())
+    result = invoke("refine", "test")
+    assert result.exit_code == 0, result.output
+    assert "Fast Sell" in result.output and "->" in result.output
+
+
+def test_cli_refine_test_failure_exits_1(monkeypatch):
+    from pleed.refine import providers
+    from pleed.refine.providers import ProviderError
+
+    def broken(refine):
+        raise ProviderError("not_logged_in", "Claude Code is not logged in")
+
+    monkeypatch.setattr(providers, "make_provider", broken)
+    result = invoke("refine", "test")
+    assert result.exit_code == 1 and "not logged in" in result.output

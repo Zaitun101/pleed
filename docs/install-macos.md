@@ -138,4 +138,4 @@ pleed uninstall
 uv tool uninstall pleed
 ```
 
-`pleed uninstall` removes the background service, the pairings, the settings, the recorded sessions and the keys pleed stored in the keychain. Transcripts already written to your output folders are never touched. `--keep-data` keeps settings, sessions and keys. Remove the extension in the browser yourself.
+`pleed uninstall` removes the background service, the pairings, the settings, the recorded sessions, and from the keychain the engine keys, the calendar addresses and the AI refine keys it can name; a refine key for an address your settings no longer name stays ([privacy](privacy.md#what-is-stored-where)). Transcripts already written to your output folders are never touched. `--keep-data` keeps settings, sessions and keys. Remove the extension in the browser yourself.

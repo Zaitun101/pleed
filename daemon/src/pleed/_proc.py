@@ -12,6 +12,7 @@ the daemon without one, and a console child would flash a window on the desktop.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import signal
 import subprocess
@@ -19,6 +20,8 @@ import sys
 import weakref
 from pathlib import Path
 from typing import Any
+
+from pleed import _fs
 
 __all__ = [
     "alive",
@@ -29,7 +32,10 @@ __all__ = [
     "python_child_env",
     "reap",
     "track",
+    "write_pid_file",
 ]
+
+log = logging.getLogger(__name__)
 
 _WINDOWS = sys.platform == "win32"
 
@@ -114,6 +120,20 @@ def kill_group_of_file(pid_file: Path) -> None:
     if os.name == "posix" and pid > 1:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pid, signal.SIGKILL)
+
+
+def write_pid_file(pid_file: Path, pid: int) -> None:
+    """Write ``pid`` for ``kill_group_of_file``, atomically (temp file + rename): a reader never sees
+    an empty or half-written pid. A failure is not fatal: only the kill-on-stop loses its target."""
+    tmp = pid_file.with_name(f".{pid_file.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(str(pid), encoding="utf-8")
+        _fs.replace(tmp, pid_file)
+    except OSError:
+        log.warning("could not write %s", pid_file)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
 
 
 def alive(pid: int) -> bool:

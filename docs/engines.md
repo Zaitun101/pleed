@@ -134,6 +134,8 @@ engines = ["auto", "openai"]       # local first, the cloud only when the local 
 
 `auto` is `mlx-whisper` on Apple silicon and `faster-whisper` elsewhere. An empty list means `["auto"]`.
 
+The chain is a fallback: one engine transcribes each utterance. To have a second engine transcribe every utterance too, so that an AI merges the two texts, use the second opinion of [Improve with AI](ai-refine.md#second-opinion-a-second-engine) (`refine.second_engine`).
+
 A platform can have its own chain, which replaces the main one for its calls:
 
 ```toml

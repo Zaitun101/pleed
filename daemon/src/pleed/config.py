@@ -55,6 +55,8 @@ class PlatformSettings(_Section):
 class Transcription(_Section):
     engines: list[str] = Field(default_factory=lambda: ["auto"])
     options: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Listener reactions ("угу", "yeah") said under someone else's speech are dropped by default.
+    keep_reactions: bool = False
 
 
 class OutputSettings(_Section):
@@ -76,6 +78,18 @@ class OutputSettings(_Section):
         return value
 
 
+def _split_argv(value: Any, name: str) -> Any:
+    """A command written as a string is split once like a shell would (no shell is ever run); an
+    argument list is kept, empty means unset."""
+    if isinstance(value, str):
+        try:
+            return shlex.split(value) or None
+        except ValueError as exc:  # an unbalanced quote: never a reason to fail the whole config
+            log.warning("%s does not split (%s): kept as one program name; fix it", name, exc)
+            return [value]
+    return value or None
+
+
 class Hooks(_Section):
     """Run after a transcript is written (see ``hooks.py``). Edited only in TOML or the CLI."""
 
@@ -88,14 +102,94 @@ class Hooks(_Section):
     @field_validator("run_command", mode="before")
     @classmethod
     def _argv(cls, value: Any) -> Any:
-        # Step 1 stored a string: split it once like a shell would (no shell is ever run).
-        if isinstance(value, str):
-            try:
-                return shlex.split(value) or None
-            except ValueError as exc:  # an unbalanced quote: never a reason to fail the whole config
-                log.warning("hooks.run_command does not split (%s): kept as one program name; fix it", exc)
-                return [value]
-        return value or None
+        # Step 1 stored a string: split it once.
+        return _split_argv(value, "hooks.run_command")
+
+
+RefineProvider = Literal["claude-code", "codex", "openai-compatible", "command"]
+# Preset key -> (label, base URL) for the OpenAI-compatible provider; the key is kept in the OS
+# keychain as ``refine-api:<host>`` (bound to the host it was stored for), never here.
+REFINE_PRESETS: dict[str, tuple[str, str]] = {
+    "openai": ("OpenAI", "https://api.openai.com/v1"),
+    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1"),
+    "ollama": ("Ollama", "http://localhost:11434/v1"),
+    "lmstudio": ("LM Studio", "http://localhost:1234/v1"),
+}
+# A model name is passed to a program or a URL body: only characters real model names use, and
+# never a leading "-" (it would read as an option of the program).
+REFINE_MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$"
+
+
+class Refine(_Section):
+    """Optional LLM pass that merges two recognition hypotheses and applies the glossary (see
+    ``refine``). Off by default. ``command``, ``base_url``, ``claude_path`` and ``codex_path`` make
+    the daemon run a program or call an address, so like ``hooks`` they are edited only in TOML or
+    the CLI, never over the API."""
+
+    enabled: bool = False
+    provider: RefineProvider = "claude-code"
+    # Claude Code: haiku / sonnet / opus; Codex: luna / terra / sol (families, resolved to the
+    # newest installed model); None = the provider's default.
+    model: str | None = Field(None, pattern=REFINE_MODEL_PATTERN)
+    preset: str | None = None  # a key of ``REFINE_PRESETS``
+    base_url: str | None = None
+    command: list[str] | None = None  # an argument list, never a shell string
+    claude_path: str | None = None
+    codex_path: str | None = None
+    effort: Literal["low", "medium"] | None = None  # Codex only
+    second_engine: str | None = None  # engine name whose text is the second hypothesis
+    # One cap for the whole pass: past it the refined chunks are kept and the rest stays as recognised.
+    timeout_s: int = Field(1800, ge=60)
+
+    @field_validator("command", mode="before")
+    @classmethod
+    def _argv(cls, value: Any) -> Any:
+        return _split_argv(value, "refine.command")
+
+    @field_validator("preset")
+    @classmethod
+    def _known_preset(cls, value: str | None) -> str | None:
+        if value is not None and value not in REFINE_PRESETS:
+            raise ValueError(f"unknown preset {value!r}: one of {', '.join(REFINE_PRESETS)}")
+        return value
+
+    def endpoint(self) -> str | None:
+        """The OpenAI-compatible base URL: an explicit one wins over the preset's."""
+        if self.base_url:
+            return self.base_url
+        preset = REFINE_PRESETS.get(self.preset or "")
+        return preset[1] if preset else None
+
+
+GLOSSARY_TERM_CHARS = 80  # a term and each of its variants
+GLOSSARY_MAX_VARIANTS = 20  # they all go into every refine prompt
+
+
+class GlossaryEntry(BaseModel):
+    """A term the recogniser tends to get wrong, and the spellings it produces instead."""
+
+    term: str = Field(min_length=1, max_length=GLOSSARY_TERM_CHARS)
+    variants: list[str] = Field(default_factory=list, max_length=GLOSSARY_MAX_VARIANTS)
+
+    @field_validator("term", mode="before")
+    @classmethod
+    def _strip_term(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("variants", mode="before")
+    @classmethod
+    def _clean_variants(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        cleaned = (v.strip() if isinstance(v, str) else v for v in value)
+        return list(dict.fromkeys(v for v in cleaned if v != ""))
+
+    @field_validator("variants")
+    @classmethod
+    def _variant_length(cls, value: list[str]) -> list[str]:
+        if any(len(v) > GLOSSARY_TERM_CHARS for v in value):
+            raise ValueError(f"a variant is at most {GLOSSARY_TERM_CHARS} characters")
+        return value
 
 
 class Server(_Section):
@@ -156,6 +250,21 @@ class Settings(_Section):
     hooks: Hooks = Field(default_factory=Hooks)
     server: Server = Field(default_factory=Server)
     calendars: list[CalendarSettings] = Field(default_factory=list)
+    refine: Refine = Field(default_factory=Refine)
+    glossary: list[GlossaryEntry] = Field(default_factory=list)
+    # Terms the owner turned down in the suggestions: never offered again.
+    glossary_dismissed: list[str] = Field(default_factory=list)
+
+    @field_validator("glossary")
+    @classmethod
+    def _unique_glossary_terms(cls, value: list[GlossaryEntry]) -> list[GlossaryEntry]:
+        seen: set[str] = set()
+        for entry in value:
+            key = entry.term.casefold()
+            if key in seen:
+                raise ValueError("glossary terms must be unique (ignoring case)")
+            seen.add(key)
+        return value
 
     @field_validator("calendars")
     @classmethod

@@ -3,9 +3,10 @@
 // testing a calendar happen at once through /v1/calendars.
 
 import { ApiError, api, describeError } from "./api.js";
+import { openEdits } from "./edits.js";
 import { has } from "./i18n.js";
-import { icon } from "./icons.js";
-import { coverageLevel, formatDuration } from "./logic.js";
+import { coverageLevel, formatDuration, refineChip, sessionTitle } from "./logic.js";
+import { icon } from "./page-icons.js";
 import { hooks, state, t } from "./state.js";
 import { btn, card, chip, command, copyText, empty, field, h, iconBtn, note, panelHead, richText, textInput, toggle } from "./ui.js";
 
@@ -64,6 +65,80 @@ export async function runEngineTest(name) {
   }
   state.engineTests[name] = { busy: false, result };
   hooks.toast(result.ok ? t("tr.test_done", { name }) : t("tr.test_failed", { name }), result.ok ? "good" : "bad");
+  hooks.rerender();
+}
+
+// ---- AI refine (Transcription panel) -------------------------------------------------------------------
+
+let refineRequest = 0; // the newest GET /v1/refine: an older answer arriving later is dropped
+
+// The refine card's data: paths of Claude Code and Codex, models, presets, key presence. The daemon may
+// take 10-30 s on a cold cache (Codex lists its models), so the card shows what it has meanwhile.
+// `preset`: the server picked in the card but not saved yet (its models and key are asked for).
+export async function loadRefineInfo({ force = false } = {}) {
+  if (!state.draft) return;
+  const refine = state.draft.settings.refine;
+  const preset = refine.provider === "openai-compatible" && refine.preset ? refine.preset : null;
+  const key = `${state.lang}|${preset || ""}`;
+  const current = state.refineInfo;
+  if (!force && current && current.key === key && (current.loading || current.data) && !current.error) return;
+  const request = ++refineRequest;
+  state.refineInfo = { key, loading: true, data: current?.data || null, error: null };
+  if (state.section === "transcription") hooks.rerender();
+  let data = null;
+  let error = null;
+  try {
+    const query = new URLSearchParams({ lang: state.lang, ...(preset ? { preset } : {}) });
+    data = await api(`/v1/refine?${query}`);
+  } catch (failure) {
+    error = errorText(failure);
+  }
+  if (request !== refineRequest) return;
+  state.refineInfo = { key, loading: false, data: data || current?.data || null, error };
+  if (data) preferFoundProvider();
+  if (state.section === "transcription") hooks.rerender();
+}
+
+// Refine never set up and Claude Code not found: start from the program that is (Codex), as the daemon's
+// `default_provider` says. Only the draft changes; nothing is saved without the user.
+export function preferFoundProvider() {
+  const refine = state.draft?.settings.refine;
+  const data = state.refineInfo?.data;
+  if (!refine || !data || state.baseline.settings.refine.enabled || !refine.enabled) return;
+  const untouched = refine.provider === state.baseline.settings.refine.provider && refine.provider === "claude-code";
+  if (untouched && !data.claude_path && data.default_provider !== refine.provider) setRefineProvider(data.default_provider);
+}
+
+// Switching the provider puts its model and reasoning level back to the provider's defaults: a model
+// of another provider would fail the first call.
+export function setRefineProvider(provider) {
+  const refine = state.draft.settings.refine;
+  if (refine.provider === provider) return;
+  refine.provider = provider;
+  refine.model = null;
+  refine.effort = null;
+  state.refineTest = null;
+  hooks.changed();
+}
+
+// «Check»: the built-in sample through what the card shows (provider, server, model, reasoning level);
+// the program and address come from the saved settings.
+export async function runRefineTest() {
+  if (state.refineTest?.busy) return;
+  const refine = state.draft.settings.refine;
+  state.refineTest = { busy: true };
+  hooks.rerender();
+  let result;
+  try {
+    result = await api(`/v1/refine/test?lang=${state.lang}`, {
+      method: "POST",
+      body: { provider: refine.provider, preset: refine.preset ?? null, model: refine.model ?? null, effort: refine.effort ?? null },
+    });
+  } catch (error) {
+    const busy = error instanceof ApiError && error.code === "busy";
+    result = { ok: false, error: busy ? t("tr.refine_test_busy") : errorText(error), fix: null };
+  }
+  state.refineTest = { busy: false, result };
   hooks.rerender();
 }
 
@@ -257,6 +332,33 @@ async function retrySession(s) {
   await refreshSessions();
 }
 
+// «Improve», «Improve again» (mode "refine") and «Undo AI» (mode "revert"): the daemon rewrites the
+// outputs and runs the hooks again.
+// Whether refine is on in the saved settings (what the daemon runs with), not in the unsaved draft.
+export function savedRefineOn() {
+  return Boolean(state.baseline?.settings?.refine?.enabled);
+}
+
+export async function refineSession(s, mode) {
+  const id = `refine:${s.id}`;
+  if (state.busy.has(id)) return false;
+  state.busy.add(id);
+  hooks.rerender();
+  let ok = false;
+  try {
+    await api(`/v1/sessions/${encodeURIComponent(s.id)}/refine`, { method: "POST", body: { mode } });
+    hooks.toast(mode === "revert" ? t("ses.reverting") : t("ses.refining"), "good");
+    ok = true;
+  } catch (error) {
+    const detail = error instanceof ApiError && error.code === "not_refinable" ? error.body?.detail || errorText(error) : errorText(error);
+    hooks.toast(t("ses.refine_failed", { error: detail }), "bad");
+  } finally {
+    state.busy.delete(id);
+  }
+  await refreshSessions();
+  return ok;
+}
+
 async function revealSession(s) {
   try {
     await api(`/v1/sessions/${encodeURIComponent(s.id)}/reveal`, { method: "POST", body: { path: s.outputs[0] } });
@@ -292,10 +394,19 @@ function sessionRow(s) {
   // The daemon says whether «Process again» would be accepted (a done call whose audio is gone cannot).
   const retryable = s.retryable ?? (!s.excluded && (s.state === "failed" || s.state === "done"));
   const hasOutput = !s.excluded && s.outputs && s.outputs.length > 0;
-  const title = s.excluded ? t("ses.excluded_call") : s.title || t("ses.untitled");
+  const title = s.excluded ? t("ses.excluded_call") : sessionTitle(s) || t("ses.untitled");
   const platform = has(state.lang, `platform.${s.platform}`) ? t(`platform.${s.platform}`) : s.platform;
   const duration = typeof s.ended_at === "number" ? formatDuration(s.ended_at - s.created_at) : "";
-  const stateChip = s.excluded ? chip(t("ses.excluded"), "outline", "lock") : chip(has(state.lang, `state.${s.state}`) ? t(`state.${s.state}`) : s.state, STATE_KIND[s.state] || "", STATE_ICON[s.state]);
+  const refine = refineChip(s, savedRefineOn());
+  const running = refine?.key === "ses.refine_running";
+  // A call in its refine pass shows «Improving…» instead of «Processing»: the transcript is not out yet.
+  const stateChip = s.excluded
+    ? chip(t("ses.excluded"), "outline", "lock")
+    : running
+      ? chip(t(refine.key), "accent", "spinner")
+      : chip(has(state.lang, `state.${s.state}`) ? t(`state.${s.state}`) : s.state, STATE_KIND[s.state] || "", STATE_ICON[s.state]);
+  const refineTag = refine && !running ? chip(t(refine.key, refine.args), refine.kind, refine.key === "ses.refine_done" ? "sparkle" : null) : null;
+  if (refineTag && refine.title) refineTag.title = refine.title;
   const tr = h(
     "tr",
     {},
@@ -307,7 +418,12 @@ function sessionRow(s) {
       s.error ? h("div", { class: "session-error" }, s.error) : null,
       ...(s.hook_errors || []).map((e) => h("div", { class: "session-error" }, t("ses.hook_failed", { hook: e.hook, error: e.error }))),
     ),
-    h("td", { class: "c-state" }, h("div", { class: "chips" }, stateChip, s.incomplete ? chip(t("ses.incomplete"), "warn") : null, s.lost_audio ? chip(t("ses.lost_audio"), "warn") : null)),
+    h(
+      "td",
+      { class: "c-state" },
+      h("div", { class: "chips" }, stateChip, refineTag, s.incomplete ? chip(t("ses.incomplete"), "warn") : null, s.lost_audio ? chip(t("ses.lost_audio"), "warn") : null),
+      refine && refine.actions.length ? refineButtons(s, refine.actions) : null,
+    ),
     h("td", { class: "num", dataset: { label: t("ses.duration") } }, duration || "—"),
     h("td", { class: "num", dataset: { label: t("ses.speakers") } }, typeof s.speakers === "number" ? String(s.speakers) : "—"),
     h("td", { dataset: { label: t("ses.coverage") } }, coverageCell(s)),
@@ -327,6 +443,18 @@ function sessionRow(s) {
   const bar = tr.querySelector(".meter > i");
   if (bar) bar.style.width = `${Math.round(Math.max(0, Math.min(1, s.coverage)) * 100)}%`;
   return tr;
+}
+
+function refineButtons(s, actions) {
+  const busy = state.busy.has(`refine:${s.id}`);
+  const small = (label, onclick, iconName) => btn(label, onclick, { kind: "ghost", iconName, busy: busy && iconName !== "sparkle", disabled: busy });
+  return h(
+    "div",
+    { class: "refine-actions" },
+    actions.includes("edits") ? small(t("ses.edits"), () => openEdits(s, refineSession, savedRefineOn()), "sparkle") : null,
+    actions.includes("refine") ? small(t("ses.refine"), () => refineSession(s, "refine"), "refresh") : null,
+    actions.includes("refine_again") ? small(t("ses.refine_again"), () => refineSession(s, "refine"), "refresh") : null,
+  );
 }
 
 export function renderSessions() {

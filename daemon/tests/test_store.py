@@ -602,6 +602,27 @@ def test_list_on_a_fresh_root_is_empty(tmp_path):
     assert SessionStore(tmp_path / "nothing").list(5) == []
 
 
+def test_phase_belongs_to_a_processing_session_only(started):
+    started.set_state(SID, "processing", phase="refine", refine={"status": "refined", "edits": 1})
+    info = started.get(SID)
+    assert (info.phase, info.refine) == ("refine", {"status": "refined", "edits": 1})
+    started.set_state(SID, "processing", expect="processing")  # no phase given: it stays
+    assert started.get(SID).phase == "refine"
+    started.set_state(SID, "done", expect="processing")
+    info = started.get(SID)
+    assert (info.phase, info.refine["edits"]) == (None, 1)  # the summary outlives the job
+    with pytest.raises(ValueError):
+        started.set_state(SID, "processing", phase="thinking")
+    with pytest.raises(ValueError):
+        started.set_state(SID, "done", refine="refined")
+
+
+def test_a_session_without_refine_never_gets_a_phase_key(started):
+    started.set_state(SID, "processing")
+    started.set_state(SID, "done", expect="processing")
+    assert "phase" not in json.loads((started.root / SID / "session.json").read_text())
+
+
 def test_set_state_expect_is_a_compare_and_set(started):
     append(started, SID, [end_event(T0)])
     assert started.set_state(SID, "queued", expect="recording") is False

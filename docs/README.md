@@ -8,6 +8,7 @@ New here? Start with the [README](../README.md) ([на русском](../README
 | Windows | [install-windows.md](install-windows.md) | [install-windows.ru.md](install-windows.ru.md) |
 | every setting with its default and an example | [settings.md](settings.md) | [settings.ru.md](settings.ru.md) |
 | speech-to-text engines, models, API keys, what leaves the machine | [engines.md](engines.md) | [engines.ru.md](engines.ru.md) |
+| improve transcripts with AI: providers, second engine, glossary, what leaves the machine | [ai-refine.md](ai-refine.md) | [ai-refine.ru.md](ai-refine.ru.md) |
 | calendar titles for calls; where each provider keeps the secret address | [calendar.md](calendar.md) | [calendar.ru.md](calendar.ru.md) |
 | what is stored where, retention, network, consent modes | [privacy.md](privacy.md) | [privacy.ru.md](privacy.ru.md) |
 | every `pleed doctor` check, its cause and its fix | [troubleshooting.md](troubleshooting.md) | [troubleshooting.ru.md](troubleshooting.ru.md) |

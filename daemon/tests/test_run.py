@@ -15,7 +15,7 @@ from pleed import config, engines
 from pleed.config import Settings
 from pleed.engines import AllEnginesFailed, NoEngineAvailable
 from pleed.engines.fake import FakeEngine
-from pleed.model import Transcript
+from pleed.model import RefineInfo, Transcript
 from pleed.outputs import OutputError
 from pleed.pipeline import decode
 from pleed.pipeline import run as run_module
@@ -307,6 +307,93 @@ def stub_engine(monkeypatch, name, base=FakeEngine):
     cls = type(name, (base,), {"info": FakeEngine.info.model_copy(update={"name": name})})
     monkeypatch.setitem(engines.registry, name, cls)
     return cls
+
+
+def second_settings(second: str | None, *, keep_reactions: bool = False, **options) -> Settings:
+    return Settings.model_validate(
+        {
+            "general": {"language": "en"},
+            "transcription": {"engines": ["fake"], "options": options, "keep_reactions": keep_reactions},
+            "refine": {"second_engine": second},
+        }
+    )
+
+
+def test_second_engine_text_becomes_the_second_hypothesis(session, monkeypatch):
+    stub_engine(monkeypatch, "other")
+    t = process(
+        session, second_settings("other", fake={"script": ["a", "b", "c"]}, other={"script": ["x", "y", "z"]})
+    )
+    assert t.second_engine == "other" and t.engine == "fake"
+    assert [seg.text for seg in t.segments] == ["a", "b", "c"]
+    assert [seg.hypotheses for seg in t.segments] == [
+        {"fake": s, "other": o} for s, o in zip("abc", "xyz", strict=True)
+    ]
+    assert "second_errors" not in t.stats and "second_engine_unusable" not in t.stats
+
+
+def test_the_utterance_audio_is_read_once_for_both_engines(session, monkeypatch):
+    stub_engine(monkeypatch, "other")
+    reads = []
+    original = run_module.Utterance.read
+    monkeypatch.setattr(run_module.Utterance, "read", lambda self: reads.append(1) or original(self))
+    t = process(session, second_settings("other"))
+    assert len(reads) == t.stats["utterances"] == 3
+
+
+def test_no_second_engine_leaves_the_transcript_as_before(session):
+    t = process(session, second_settings(None))
+    assert t.second_engine == "" and all(seg.hypotheses is None for seg in t.segments)
+
+
+def test_the_main_engine_as_second_engine_is_ignored(session):
+    t = process(session, second_settings("fake"))
+    assert t.second_engine == "" and all(seg.hypotheses is None for seg in t.segments)
+
+
+def test_an_unknown_second_engine_is_a_warning_not_a_failure(session, caplog):
+    t = process(session, second_settings("nope"))
+    assert t.second_engine == "" and all(seg.hypotheses is None for seg in t.segments)
+    assert "nope" in caplog.text
+
+
+def test_process_second_engine_failure_does_not_fail_session(session, monkeypatch):
+    stub_engine(monkeypatch, "other")
+    t = process(session, second_settings("other", other={"script": [{"error": "boom"}] * 3}))
+    assert not t.incomplete and t.stats["second_errors"] == 3 and t.stats["utterances"] == 3
+    assert [seg.hypotheses["other"] for seg in t.segments] == ["", "", ""]
+    assert t.second_engine == ""  # it produced nothing
+
+
+def test_a_second_engine_that_fails_only_some_utterances(session, monkeypatch):
+    stub_engine(monkeypatch, "other")
+    t = process(session, second_settings("other", other={"script": ["x", {"error": "boom"}, "z"]}))
+    assert t.stats["second_errors"] == 1 and t.second_engine == "other"
+    assert [seg.hypotheses["other"] for seg in t.segments] == ["x", "", "z"]
+
+
+def test_an_unusable_second_engine_is_reported_once_and_the_session_goes_on(session, monkeypatch, caplog):
+    cls = stub_engine(monkeypatch, "other")
+    monkeypatch.setattr(cls, "available", lambda self: (False, "no model"))
+    t = process(session, second_settings("other"))
+    assert "no model" in t.stats["second_engine_unusable"] and "second_errors" not in t.stats
+    assert [seg.hypotheses["other"] for seg in t.segments] == ["", "", ""]
+    assert caplog.text.count("is not usable") == 1
+    assert not t.incomplete
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_keep_reactions_reaches_the_pipeline(session, monkeypatch, keep):
+    seen = {}
+    original = run_module.segments_of
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(run_module, "segments_of", spy)
+    process(session, second_settings(None, keep_reactions=keep))
+    assert seen["keep_reactions"] is keep
 
 
 def chain_settings(**options) -> Settings:
@@ -786,3 +873,112 @@ def test_silence_on_a_mixed_lane_is_never_transcribed_as_unattributed(tmp_path):
 def test_a_call_without_a_mixed_lane_has_no_overlap_stats(session):
     t = process(session, settings())
     assert "overlap_s" not in t.stats and "unattributed_s" not in t.stats
+
+
+# ---- refine hand-off ---------------------------------------------------------------------------
+
+
+def refine_settings(out_dir: Path, *, enabled=True) -> Settings:
+    return Settings.model_validate(
+        {
+            "general": {"language": "en"},
+            "transcription": {"engines": ["fake"]},
+            "outputs": [{"type": "markdown", "dir": str(out_dir)}],
+            "refine": {"enabled": enabled},
+        }
+    )
+
+
+def spy_hooks(monkeypatch) -> list:
+    calls: list = []
+
+    def fake_run_all(transcript, written, settings, **kw):
+        calls.append(written)
+        return []
+
+    monkeypatch.setattr(run_module.hooks, "run_all", fake_run_all)
+    return calls
+
+
+def test_pipeline_with_refine_on_writes_no_outputs(session, tmp_path, monkeypatch):
+    hook_calls = spy_hooks(monkeypatch)
+    out = tmp_path / "out"
+    with pytest.raises(run_module.RefinePending):
+        run_module.run_session_with_hooks(session, refine_settings(out))
+    assert (session / "refine.pending").exists()
+    assert (session / "transcript.json").exists()  # every hypothesis is kept for the refine lane
+    assert not out.exists() or not list(out.iterdir())
+    assert not (session / "outputs.json").exists()
+    assert hook_calls == []
+
+
+def test_pipeline_result_line_says_refine_pending(session, tmp_path):
+    config.save(refine_settings(tmp_path / "out"))
+    done = run_cli(session)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == {
+        "outputs": [],
+        "error": None,
+        "refine": "pending",
+    }
+
+
+def test_refine_off_writes_outputs_as_today_and_no_marker(session, tmp_path):
+    config.save(refine_settings(tmp_path / "out", enabled=False))
+    result = json.loads(run_cli(session).stdout.strip().splitlines()[-1])
+    assert result["error"] is None and len(result["outputs"]) == 1
+    assert "refine" not in result
+    assert not (session / "refine.pending").exists()
+
+
+def _store_refined(session: Path, status="refined") -> None:
+    t = Transcript.model_validate_json((session / "transcript.json").read_text(encoding="utf-8"))
+    info = RefineInfo(status=status, provider="Claude Code", model="haiku", edits=2, chunks=1, chunks_done=1)
+    run_module.write_transcript(session, t.model_copy(update={"refine": info}))
+
+
+def test_an_outputs_failed_retry_of_a_refined_transcript_writes_it_without_a_new_pass(
+    session, tmp_path, monkeypatch
+):
+    calls = counting_process(monkeypatch)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    with pytest.raises(OutputError):  # refine off for the first run: it fails at the outputs
+        run_module.run_session(session, settings_with_dir(blocker))
+    _store_refined(session)
+    (session / "refine.pending").write_text("", encoding="utf-8")  # left by the refine lane's failure
+    hook_calls = spy_hooks(monkeypatch)
+    transcript, written, _ = run_module._run_with_hooks(session, refine_settings(tmp_path / "out"))
+    assert len(calls) == 1  # reused, not transcribed again
+    assert len(written) == 1 and transcript.refine is not None and transcript.refine.status == "refined"
+    assert len(hook_calls) == 1
+    assert not (session / "refine.pending").exists()
+
+
+def test_a_reused_transcript_without_refine_goes_to_the_refine_lane(session, tmp_path, monkeypatch):
+    calls = counting_process(monkeypatch)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    with pytest.raises(OutputError):
+        run_module.run_session(session, settings_with_dir(blocker))
+    with pytest.raises(run_module.RefinePending):
+        run_module.run_session_with_hooks(session, refine_settings(tmp_path / "out"))
+    assert len(calls) == 1 and (session / "refine.pending").exists()
+
+
+def test_result_line_carries_the_refine_summary_of_a_reused_refined_transcript(session, tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    with pytest.raises(OutputError):
+        run_module.run_session(session, settings_with_dir(blocker))
+    _store_refined(session, status="partial")
+    config.save(refine_settings(tmp_path / "out"))
+    result = json.loads(run_cli(session).stdout.strip().splitlines()[-1])
+    assert result["error"] is None and len(result["outputs"]) == 1
+    assert result["refine"] == {
+        "status": "partial",
+        "edits": 2,
+        "reason": None,
+        "chunks": 1,
+        "chunks_done": 1,
+    }

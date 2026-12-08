@@ -144,8 +144,11 @@ def write_all(
 
     ``manifest_path`` (``<session_dir>/outputs.json``) remembers which file each output wrote, so a
     second run over the same session overwrites those files. A name that collides with any other
-    file gets `` (2)``, `` (3)`` ...
+    file gets `` (2)``, `` (3)`` ... Segments with empty ``text`` are left out of every output.
     """
+    # A segment without text (only the second engine heard words, the refine pass did not fill it
+    # in) has nothing to show: no empty speaker blocks, no empty cues.
+    transcript = transcript.model_copy(update={"segments": [seg for seg in transcript.segments if seg.text]})
     previous = _load_manifest(manifest_path)
     entries: dict[str, dict[str, Any]] = {}
     written: list[Path] = []

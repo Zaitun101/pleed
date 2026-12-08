@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from pleed.pipeline.cleanup import HALLUCINATIONS, clean, clean_counted, collapse_repeats
+from pleed.pipeline.cleanup import HALLUCINATIONS, clean, clean_counted, collapse_repeats, is_reaction
 
 
 def test_cleanup_drops_hallucination_ru_en():
@@ -80,3 +80,19 @@ def test_collapse_repeats_max_rep(max_rep):
 
 def test_clean_collapses_loops():
     assert clean("да да да да да да", "ru") == "да да да"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Угу.", "Ага, понял.", "Да-да-да.", "М-м-м.", "Mm-hmm.", "Okay.", "Спасибо.", "Ну да.", "Ммм, хорошо."],
+)
+def test_reactions(text):
+    assert is_reaction(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "Нет.", "Прикольно.", "Да, давай завтра.", "Спасибо за отчёт.", "Угу, ага, да, понял, ок."],
+)
+def test_not_reactions(text):
+    assert not is_reaction(text)

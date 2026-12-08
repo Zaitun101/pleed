@@ -12,7 +12,12 @@ Run as ``python -m pleed.pipeline.run <session_dir>``: writes ``transcript.json`
 into the session directory, then every configured output (Markdown, JSON, SRT, VTT, TXT;
 ``outputs.json`` there remembers which files, so a re-run overwrites them) and prints one last stdout line,
 ``{"outputs": [...user-written files...], "error": null, "hook_errors": [...]}`` (failed hooks never fail
-the run; or ``{"outputs": [], "error": "..."}`` and exit status 1). Logging goes to stderr.
+the run; or ``{"outputs": [], "error": "..."}`` and exit status 1). Logging goes to stderr. A transcript
+that has been through the refine pass adds ``"refine": {status, edits, reason, chunks, chunks_done}``.
+
+With ``refine.enabled`` the run stops after ``transcript.json``: it writes the ``refine.pending`` marker,
+no output and no hook, and prints ``{"outputs": [], "error": null, "refine": "pending"}``; the queue's
+refine lane (``pleed.refine.run``) writes the outputs and runs the hooks once, from the final text.
 
 A call whose title or meeting code matches ``recording.exclude`` (the extension's rule, see
 ``pleed.exclude``) is dropped before anything is decoded: an ``excluded`` marker file is written
@@ -46,7 +51,7 @@ from pleed.engines.base import (
     Progress,
 )
 from pleed.exclude import is_excluded
-from pleed.model import Transcript
+from pleed.model import RefineInfo, Transcript
 from pleed.pipeline import meeting_info, timeline, vad
 from pleed.pipeline.assemble import (
     SR,
@@ -60,15 +65,19 @@ from pleed.pipeline.assemble import (
 )
 from pleed.pipeline.decode import DecodeError, StreamAudio, open_stream
 from pleed.pipeline.echo import is_bleed
-from pleed.store import EXCLUDED_MARKER, purge_session_files
+from pleed.store import EXCLUDED_MARKER, REFINE_PENDING, purge_session_files
 
 __all__ = [
+    "RefinePending",
     "SessionExcluded",
     "main",
     "mark_incomplete",
     "process",
+    "record_hook_results",
+    "refine_summary",
     "run_session",
     "run_session_with_hooks",
+    "write_outputs",
     "write_transcript",
 ]
 
@@ -84,6 +93,12 @@ _NOBODY = timeline.Participant("", None, False, "unresolved")
 
 class SessionExcluded(Exception):
     """The call is on the exclude list: its audio was deleted and nothing is written."""
+
+
+class RefinePending(Exception):
+    """Refine is on and the transcript has not been through it: ``transcript.json`` and the
+    ``refine.pending`` marker are written, no output and no hook (they are written once, from the
+    final text, by the queue's refine lane)."""
 
 
 def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] | None = None) -> Transcript:
@@ -120,7 +135,8 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
 
     language = settings.general.language.strip() or "auto"
     stt_language = None if language.lower() == "auto" else language
-    stt_errors = _transcribe(chain, utts, stt_language)
+    second = _second_run(settings, chain)
+    stt_errors = _transcribe(chain, utts, stt_language, second)
     if utts and stt_errors == len(utts):  # nothing was transcribed: a failed job, not an empty transcript
         raise AllEnginesFailed(chain.failure_summary())
 
@@ -128,7 +144,16 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
     starts = [s.recorder_start for s in tl.streams.values() if s.recorder_start > 0]
     origin = min([meta["started_at"], *starts])
     origin = 0.0 if origin == float("inf") else origin  # no start event and no stream
-    pairs, hallucinations = segments_of(utts, origin, stt_language)
+    main_name = (chain.used or chain.chain[0]).info.name
+    # A main chain that fell back onto the second engine's own name has no second opinion left.
+    engines_pair = (main_name, second.name) if second and second.name != main_name else None
+    pairs, dropped = segments_of(
+        utts,
+        origin,
+        stt_language,
+        keep_reactions=settings.transcription.keep_reactions,
+        engines=engines_pair,
+    )
     segments = [seg for seg, _ in pairs]
     own_name = settings.general.own_name.strip()
     speakers = build_speakers(segments, tl.participants, own_name=own_name, language=language)
@@ -143,7 +168,8 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         "speech_s": {pid: round(s, 1) for pid, s in speech.items()},
         "echo_dropped_s": round(echo_dropped, 1),
         "utterances": len(utts),
-        "hallucinations_dropped": hallucinations,
+        "hallucinations_dropped": dropped["hallucinations"],
+        "reactions_dropped": dropped["reactions"],
     }
     # Mixed-lane speech the signal named several people (or nobody) for: reported apart, and it
     # counts as unresolved in the coverage above.
@@ -168,6 +194,10 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         stats["stt_error_samples"] = chain.error_samples
     if chain.fallbacks:
         stats["engine_fallbacks"] = chain.fallbacks
+    if second and second.errors:
+        stats["second_errors"] = second.errors
+    if second and second.unusable:
+        stats["second_engine_unusable"] = second.unusable
 
     ended_at = int(tl.end_ms) if tl.end_ms > 0 else None
     # The calendar names the call when one of its events matches (cache only, never the network).
@@ -191,6 +221,7 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         language=stt_language,
         engine=used.info.name if used else "",
         model=str(getattr(used, "model", "") or ""),
+        second_engine=second.name if second and engines_pair and second.chain.done else "",
         speakers=speakers,
         segments=segments,
         coverage=round(resolved / total, 4) if total else 0.0,
@@ -339,17 +370,62 @@ class _Chain:
         raise last or RuntimeError("every engine of the chain has failed")
 
 
-def _transcribe(chain: _Chain, utts: list[Utterance], language: str | None) -> int:
-    """Fill in ``text`` of every utterance; returns how many could not be transcribed. Each
-    utterance's audio is read just before the engine gets it and dropped right after."""
+class _Second:
+    """The second recognition engine of a run (``refine.second_engine``): its own one-engine
+    chain, whose failures are counted and never raised, a session does not fail on a spare opinion."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.name = engine.info.name
+        self.chain = _Chain([engine])
+        self.errors = 0  # utterances it failed on
+        self.unusable = ""  # why it could not be used at all (reported once, then it is not asked again)
+
+    def transcribe(self, audio: np.ndarray, language: str | None) -> str:
+        if self.unusable:
+            return ""
+        try:
+            return self.chain.transcribe(audio, language).strip()
+        except NoEngineAvailable as exc:
+            self.unusable = str(exc)
+        except Exception:
+            self.errors += 1
+        return ""
+
+
+def _second_run(settings: Settings, chain: _Chain) -> _Second | None:
+    """The second engine, when ``refine.second_engine`` names one that is not the engine the main
+    chain starts with. It runs whether or not the refine pass is on: the pass can be turned on
+    later for a transcript that already holds both hypotheses."""
+    configured = (settings.refine.second_engine or "").strip()
+    if not configured:
+        return None
+    name = engines.auto_engine() if configured == "auto" else configured
+    if name == chain.chain[0].info.name:
+        return None
+    cls = engines.registry.get(name)
+    if cls is None:
+        log.warning("skipping second engine %s: not installed (no engine of that name is registered)", name)
+        return None
+    return _Second(cls(settings.transcription.options.get(name, {})))
+
+
+def _transcribe(
+    chain: _Chain, utts: list[Utterance], language: str | None, second: _Second | None = None
+) -> int:
+    """Fill in ``text`` (and ``second``) of every utterance; returns how many the main chain could
+    not transcribe. Each utterance's audio is read once, just before the engines get it, and
+    dropped right after."""
     errors = 0
     for u in utts:
+        audio = u.read()
         try:
-            u.text = chain.transcribe(u.read(), language).strip()
+            u.text = chain.transcribe(audio, language).strip()
         except NoEngineAvailable:
             raise
         except Exception:
             errors += 1
+        if second:
+            u.second = second.transcribe(audio, language)
     return errors
 
 
@@ -438,9 +514,16 @@ def run_session_with_hooks(
 
     Hooks never raise and never fail the run: their failures come back as results, and a
     ``hooks.failed`` marker in the session directory makes a retry run only the hooks again.
-    Raises :class:`SessionExcluded` (no output, no hook) for a call on the exclude list.
+    Raises :class:`SessionExcluded` (no output, no hook) for a call on the exclude list, and
+    :class:`RefinePending` (no output, no hook) when the refine pass has to finish the session.
     """
-    session_dir = Path(session_dir)
+    _, written, results = _run_with_hooks(Path(session_dir), settings)
+    return written, results
+
+
+def _run_with_hooks(
+    session_dir: Path, settings: Settings
+) -> tuple[Transcript, list[Path], list[hooks.HookResult]]:
     marker = session_dir / hooks.HOOKS_FAILED
     failed_before = hooks.failed_hooks(marker)
     transcript, written, reused = _transcribe_and_write(session_dir, settings)
@@ -450,13 +533,20 @@ def run_session_with_hooks(
     results = hooks.run_all(
         transcript, written, settings, pid_file=session_dir / hooks.COMMAND_PID_FILE, only=only
     )
+    record_hook_results(session_dir, results)
+    return transcript, written, results
+
+
+def record_hook_results(session_dir: Path, results: list[hooks.HookResult]) -> None:
+    """Keep the ``hooks.failed`` marker naming the hooks that failed (a retry runs only those), or
+    remove it when none did."""
+    marker = Path(session_dir) / hooks.HOOKS_FAILED
     failed = [r.hook for r in results if not r.ok]
     if failed:
         with contextlib.suppress(OSError):
             marker.write_text(json.dumps(failed), encoding="utf-8")
     else:
         marker.unlink(missing_ok=True)
-    return written, results
 
 
 def _exclude_if_listed(session_dir: Path, settings: Settings) -> list[dict[str, Any]] | None:
@@ -505,7 +595,12 @@ def _exclude(session_dir: Path) -> None:
 
 
 def _transcribe_and_write(session_dir: Path, settings: Settings) -> tuple[Transcript, list[Path], bool]:
-    """``(transcript, written files, whether the stored transcript was reused)``."""
+    """``(transcript, written files, whether the stored transcript was reused)``.
+
+    With refine on, a transcript that has not been through the pass (a fresh one, or one reused from
+    before refine was turned on) stops here: :class:`RefinePending`. A reused transcript that already
+    has its ``refine`` (a retry after the refine lane failed at the outputs or hooks) is written as is.
+    """
     session_dir = Path(session_dir)
     events = _exclude_if_listed(session_dir, settings)
     transcript = _reusable_transcript(session_dir)
@@ -513,14 +608,41 @@ def _transcribe_and_write(session_dir: Path, settings: Settings) -> tuple[Transc
     if transcript is None:
         transcript = process(session_dir, settings, events)
         write_transcript(session_dir, transcript)  # internal artifact, not reported
+    pending = session_dir / REFINE_PENDING
+    if settings.refine.enabled and transcript.refine is None:
+        pending.write_text("", encoding="utf-8")  # empty: the automatic pass (see the store)
+        raise RefinePending(session_dir.name)
+    written = write_outputs(session_dir, transcript, settings)
+    pending.unlink(missing_ok=True)  # the session has its final outputs: nothing waits any more
+    return transcript, written, reused
+
+
+def refine_summary(info: RefineInfo | None) -> dict[str, Any] | None:
+    """What the result line (and the session's ``refine``) says about the refine pass."""
+    if info is None:
+        return None
+    return {
+        "status": info.status,
+        "edits": info.edits,
+        "reason": info.reason,
+        "chunks": info.chunks,
+        "chunks_done": info.chunks_done,
+    }
+
+
+def write_outputs(session_dir: Path, transcript: Transcript, settings: Settings) -> list[Path]:
+    """Every configured output of the session (``outputs.json`` remembers them). On a failure the
+    ``outputs.failed`` marker is left, so a retry redoes only the outputs from ``transcript.json``,
+    not decode/VAD/STT (nor the refine pass); the error is raised."""
+    session_dir = Path(session_dir)
     marker = session_dir / OUTPUTS_FAILED
     try:
         written = outputs.write_all(transcript, settings, session_dir / OUTPUTS_MANIFEST)
     except Exception:
-        marker.touch()  # a retry redoes only the outputs, not decode/VAD/STT
+        marker.touch()
         raise
     marker.unlink(missing_ok=True)
-    return transcript, written, reused
+    return written
 
 
 def mark_incomplete(session_dir: Path, settings: Settings) -> list[Path]:
@@ -573,12 +695,17 @@ def main(argv: list[str] | None = None) -> int:
         session_dir = Path(args[0]).absolute()
         try:
             with _stdout_to_stderr():
-                written, hook_results = run_session_with_hooks(session_dir, config.load())
+                transcript, written, hook_results = _run_with_hooks(session_dir, config.load())
             result = {
                 "outputs": [str(p) for p in written],
                 "error": None,
                 "hook_errors": hooks.errors_of(hook_results),
             }
+            if transcript.refine is not None:  # refine off and never run: the line stays as it was
+                result["refine"] = refine_summary(transcript.refine)
+        except RefinePending:
+            log.info("session %s waits for its refine pass: no outputs yet", session_dir.name)
+            result = {"outputs": [], "error": None, "refine": "pending"}
         except SessionExcluded:
             log.info("session %s is on the exclude list: audio deleted, nothing written", session_dir.name)
             result = {"outputs": [], "error": None, "hook_errors": [], "excluded": True}

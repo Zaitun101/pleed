@@ -32,8 +32,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pleed import _fs, secrets
-from pleed._proc import child_options, kill_tree, reap, track
+from pleed import secrets
+from pleed._proc import child_options, kill_tree, reap, track, write_pid_file
 from pleed.config import Settings
 from pleed.model import Transcript
 
@@ -198,6 +198,9 @@ def _payload(transcript: Transcript, written: Sequence[Path], settings: Settings
         "started_at": _iso(transcript.started_at),
         "duration_s": _duration_s(transcript),
         "outputs": [str(p) for p in written],
+        # Whether the text is the refine pass's (fully or in part): a hook that keeps a copy knows
+        # which version it got, and a «Вернуть без ИИ» sends it again with false.
+        "refined": transcript.refine is not None and transcript.refine.status in ("refined", "partial"),
         "transcript": json.loads(shown),
     }
 
@@ -310,18 +313,6 @@ def _first_transcript(written: Sequence[Path]) -> str:
     return ""
 
 
-def _write_pid_file(pid_file: Path, pid: int) -> None:
-    """Atomically (temp file + rename): a reader never sees an empty or half-written pid."""
-    tmp = pid_file.with_name(f".{pid_file.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(str(pid), encoding="utf-8")
-        _fs.replace(tmp, pid_file)
-    except OSError:
-        log.warning("could not write %s", pid_file)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
 def _run_command(
     transcript: Transcript, written: Sequence[Path], settings: Settings, pid_file: Path | None = None
 ) -> HookResult:
@@ -351,7 +342,7 @@ def _run_command(
         return HookResult("run_command", False, f"cannot start {argv[0]!r}: {exc.strerror or exc}")
     track(proc)
     if pid_file is not None:  # right after the start: the shortest window a kill can fall into
-        _write_pid_file(pid_file, proc.pid)
+        write_pid_file(pid_file, proc.pid)
     try:
         _, stderr = proc.communicate(timeout=cfg.run_timeout_s)
     except subprocess.TimeoutExpired:

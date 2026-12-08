@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["HALLUCINATIONS", "clean", "clean_counted", "collapse_repeats"]
+__all__ = ["HALLUCINATIONS", "REACTIONS", "clean", "clean_counted", "collapse_repeats", "is_reaction"]
 
 
 def _compile(*patterns: str) -> tuple[re.Pattern[str], ...]:
@@ -41,6 +41,71 @@ HALLUCINATIONS: dict[str, tuple[re.Pattern[str], ...]] = {
 
 # Dropped only when this is all there is in the sentence.
 STANDALONE = _compile(r"^\W*(?:субтитры|подписывайтесь)\W*$", r"^\W*subscribe\W*$")
+
+# A listener's short reaction while someone else talks («угу», «ага», «да-да»), as engines write it:
+# Whisper hears a quiet Russian «угу» as «Спасибо.» or «Пожалуйста.», GigaAM v4 writes it in English
+# («Mm-hmm.», «Okay.»). Only acknowledgements: «нет», «прикольно» say something and are kept.
+REACTIONS: dict[str, frozenset[str]] = {
+    "ru": frozenset(
+        [
+            "угу",
+            "ага",
+            "да",
+            "ок",
+            "окей",
+            "хорошо",
+            "понял",
+            "понятно",
+            "ясно",
+            "вот",
+            "так",
+            "ну",
+            "спасибо",
+            "пожалуйста",
+            "а",
+            "э",
+            "о",
+            "и",
+        ]
+    ),
+    "en": frozenset(
+        [
+            "yeah",
+            "yes",
+            "yep",
+            "ok",
+            "okay",
+            "right",
+            "sure",
+            "so",
+            "well",
+            "and",
+            "oh",
+            "uh",
+            "huh",
+            "uh-huh",
+            "mhm",
+            "hmm",
+            "mm-hmm",
+        ]
+    ),
+}
+_REACTION_SOUND = re.compile(r"^(?:[мm]+(?:-[мm]+)*|[эаa]+|h?m+)$")  # «мм», «м-м-м», «эээ», «hmm»
+_WORDS = re.compile(r"[\w'-]+")
+MAX_REACTION_WORDS = 4
+
+
+def is_reaction(text: str) -> bool:
+    """Whether ``text`` is only a listener's reaction (at most four words of the reaction lists:
+    «Угу.», «Да-да.», «Ага, понял.»). Every list counts whatever the call's language: engines write
+    a Russian «угу» in English. The caller decides when a reaction may go (``assemble.segments_of``)."""
+    words = [w.strip("-'") for w in _WORDS.findall(text.lower().replace("ё", "е"))]
+    words = [w for w in words if w]
+    if not words or len(words) > MAX_REACTION_WORDS:
+        return False
+    known = REACTIONS["ru"] | REACTIONS["en"]
+    return all(w in known or _REACTION_SOUND.match(w) or all(p in known for p in w.split("-")) for w in words)
+
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 

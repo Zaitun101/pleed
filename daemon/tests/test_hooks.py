@@ -871,3 +871,13 @@ def test_the_command_pid_file_holds_the_commands_pid_while_it_runs(tmp_path):
     (result,) = hooks.run_all(transcript(), [], settings, pid_file=pid_file)
     assert result.ok, result
     assert not pid_file.exists() and list(tmp_path.iterdir()) == []  # removed, no temp file left behind
+
+
+def test_payload_says_whether_the_text_was_refined():
+    from pleed.model import RefineInfo
+
+    settings = Settings()
+    assert hooks._payload(transcript(), [], settings)["refined"] is False
+    for status, refined in (("refined", True), ("partial", True), ("fallback", False), ("reverted", False)):
+        t = transcript().model_copy(update={"refine": RefineInfo(status=status, provider="Codex", model="m")})
+        assert hooks._payload(t, [], settings)["refined"] is refined

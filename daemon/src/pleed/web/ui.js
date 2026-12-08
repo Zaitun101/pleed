@@ -2,7 +2,7 @@
 // participant names, calendar events, error texts) reaches the page through text nodes only: nothing
 // here builds HTML from strings.
 
-import { icon } from "./icons.js";
+import { icon } from "./page-icons.js";
 
 // Properties that are read-only on the element and can only be set as attributes.
 const ATTRIBUTE_ONLY = new Set(["list", "form"]);
@@ -156,6 +156,21 @@ export async function copyText(text) {
   } catch {
     return false;
   }
+}
+
+// One side of a word diff (logic.js `wordDiff`): the words both texts share and this side's own ones,
+// a run of changed words marked as one <del> ("before") or <ins> ("after").
+export function diffSide(parts, side) {
+  const own = side === "before" ? "del" : "ins";
+  const runs = [];
+  for (const p of parts) {
+    if (p.kind !== "same" && p.kind !== own) continue;
+    const last = runs[runs.length - 1];
+    const gap = runs.length && p.space ? " " : "";
+    if (last && last.kind === p.kind) last.text += gap + p.text;
+    else runs.push({ kind: p.kind, gap, text: p.text });
+  }
+  return runs.map((r) => [r.gap || null, r.kind === "same" ? r.text : h(own, { class: `mark-${own}` }, r.text)]);
 }
 
 // Inline-code segments in a translated string: "Run `pleed pair`" -> text + <code>.

@@ -1,12 +1,15 @@
 // pleed settings page: start-up, navigation, the save bar, the live status chip, theme and
-// language. Plain ES modules, no build step, no dependencies. Panels live in forms.js and panels.js.
+// language. Plain ES modules, no build step, no dependencies. Panels live in forms.js, panels.js and
+// glossary.js; the «What was corrected» dialog in edits.js.
 
 import { ApiError, api, describeError, readToken } from "./api.js";
+import { installEditsDialog } from "./edits.js";
 import { renderHooks, renderNames, renderOutputs, renderRecording, renderTranscription, aliasProblemLines, outputProblems } from "./forms.js";
+import { glossaryProblemLines, loadGlossarySuggestions, renderGlossary } from "./glossary.js";
 import { LANGUAGES, pickLanguage } from "./i18n.js";
-import { icon } from "./icons.js";
+import { icon } from "./page-icons.js";
 import { TOKEN_KEY, accessState, aliasRowsFrom, aliasesFromRows, groupOutputs, isDirty, keepKnownCalendars, outputsFromGroups, resolveTheme, revisionFromEtag, tokenFromFragment } from "./logic.js";
-import { loadDoctor, loadSessions, refreshSessions, renderAbout, renderCalendar, renderSessions } from "./panels.js";
+import { loadDoctor, loadRefineInfo, loadSessions, refreshSessions, renderAbout, renderCalendar, renderSessions } from "./panels.js";
 import { hooks, state, t } from "./state.js";
 import { command, h, note, panelHead, segmented } from "./ui.js";
 
@@ -19,6 +22,7 @@ const SECTIONS = [
   { id: "outputs", key: "out", icon: "outputs", render: renderOutputs },
   { id: "calendar", key: "cal", icon: "calendar", render: renderCalendar },
   { id: "names", key: "names", icon: "names", render: renderNames },
+  { id: "glossary", key: "gl", icon: "glossary", render: renderGlossary },
   { id: "hooks", key: "hooks", icon: "hooks", render: renderHooks },
   { id: "sessions", key: "ses", icon: "sessions", render: renderSessions, separated: true },
   { id: "about", key: "about", icon: "about", render: renderAbout },
@@ -45,7 +49,7 @@ function setSettings(settings) {
 
 function problems() {
   if (!state.draft) return [];
-  const found = [...aliasProblemLines(), ...outputProblems()];
+  const found = [...aliasProblemLines(), ...outputProblems(), ...glossaryProblemLines()];
   if (state.invalid.retention) found.push(t("rec.retention_invalid"));
   return found;
 }
@@ -99,6 +103,8 @@ async function save(overwrite = false) {
   }
   applyLanguage();
   render();
+  loadGlossarySuggestions(); // accepted and deleted ones are gone from the daemon's list now
+  if (state.draft.settings.refine.enabled) loadRefineInfo({ force: true }); // who receives the text, as saved
   try {
     state.engines = await api("/v1/engines"); // availability depends on the saved chain and options
     if (state.section === "transcription") render();
@@ -143,7 +149,9 @@ async function discard() {
   if (!ok) return;
   state.draft = structuredClone(state.baseline);
   state.invalid = {};
+  state.refineTest = null;
   render();
+  if (state.section === "transcription") loadRefineInfo(); // the server picked may be another again
   refreshSavebar();
 }
 
@@ -208,6 +216,9 @@ function go(section, { focus = false } = {}) {
   }
   if (section === "sessions" && changed) refreshSessions();
   if (section === "about" && (!state.doctor || state.doctor.lang !== state.lang)) loadDoctor();
+  // Asked for when shown, not at start-up: finding Claude Code and Codex can take seconds.
+  if (section === "transcription") loadRefineInfo();
+  if (section === "glossary" && !state.glossarySuggestions) loadGlossarySuggestions();
   if (focus) $("main").focus({ preventScroll: true });
   if (changed) window.scrollTo({ top: 0 });
 }
@@ -428,6 +439,7 @@ function handleLoadError(error) {
 // Every listener, before anything can return early: navigation, language, theme and the save bar work
 // with or without access.
 function installListeners() {
+  installEditsDialog();
   window.addEventListener("hashchange", () => {
     if (tokenFromFragment(location.hash).token) location.reload(); // a fresh link pasted into this tab
     else go(sectionFromHash(), { focus: true });
@@ -440,6 +452,7 @@ function installListeners() {
     applyLanguage();
     render();
     if (state.draft && state.section === "about") loadDoctor();
+    if (state.draft && state.section === "transcription") loadRefineInfo(); // its reasons are worded in the page language
   });
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {

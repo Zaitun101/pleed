@@ -207,6 +207,10 @@ Zoom decides, per meeting and per person, how the audio reaches the browser, and
 
 GigaAM transcribes Russian only and needs the spoken language set to Russian (`general.language = "ru"`). With `auto` it is skipped and the next engine of the chain is used. It also needs `ffmpeg` on `PATH`. See [engines.md](engines.md#gigaam).
 
+### The transcript says «Without AI: …»
+
+[Improve with AI](ai-refine.md) is on, but the model could not be used for this call, so the transcript has the recognised text. The words after the colon say why: not logged in (run `claude` or `codex` once in a terminal and sign in), program or address not found, key rejected, usage limit reached, no connection, time limit. What to do for each: [ai-refine.md](ai-refine.md#when-it-cannot-run). Then press **Improve** next to the call in **Recent calls**: only the AI pass runs again, not the recognition. `pleed refine status` shows what is set and what stops it.
+
 ### Windows: uv says "Access is denied" and pleed no longer starts
 
 `uv tool install --force` (or a reinstall of the whole tool) ran while the background service was running: Windows refuses to delete the service's Python, uv stops half way, and `pleed` then says `uv trampoline failed` or is not found. The old daemon may still be running from memory and holds port 47811. End it, then install again and run the setup:

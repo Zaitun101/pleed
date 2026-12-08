@@ -15,10 +15,21 @@ calendar:
   invitees: {{ meta.calendar.invitees | yaml }}
   agenda: {{ meta.calendar.agenda | yaml }}
 {% endif %}
+{% if meta.refine %}
+refine:
+  status: {{ meta.refine.status | yaml }}
+  provider: {{ meta.refine.provider | yaml }}
+  model: {{ meta.refine.model | yaml }}
+  edits: {{ meta.refine.edits | yaml }}
+{% endif %}
 ---
 
 # {{ meta.title | md_escape }}
 
+{% if meta.refine_line %}
+{{ meta.refine_line | md_escape }}
+
+{% endif %}
 {% for block in blocks %}
 **{{ block.name | md_escape }}**
 {{ block.text }}
