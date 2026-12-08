@@ -57,6 +57,7 @@ from pleed.queue import (
     refine_runner,
     subprocess_runner,
 )
+from pleed.refine.providers import KEY_PREFIX, known_key_hosts
 from pleed.server import auth
 from pleed.server.app import create_app
 from pleed.service.windows import record_daemon, watch_stop_event
@@ -929,18 +930,17 @@ def uninstall(
     else:
         failures: list[str] = []
         try:
-            calendar_ids = [c.id for c in config.load().calendars]
-        except Exception:  # unreadable settings: the keychain entries cannot be named
-            calendar_ids = []
-        for cid in calendar_ids:
-            try:
-                secrets.delete(calendar.secret_name(cid))
-            except Exception as exc:
-                failures.append(f"keychain entry {calendar.secret_name(cid)}: {exc}")
-        for cls in engines.registry.values():
-            key_name = cls.info.needs_key
-            if key_name is None:
-                continue
+            stored = config.load()
+            calendar_ids = [c.id for c in stored.calendars]
+            refine = stored.refine
+        except Exception:  # unreadable settings: their keychain entries cannot be named
+            calendar_ids, refine = [], config.Refine()
+        key_names = [calendar.secret_name(cid) for cid in calendar_ids]
+        key_names += [cls.info.needs_key for cls in engines.registry.values() if cls.info.needs_key]
+        # Refine keys of the preset servers and the saved address (a key for any other host cannot be
+        # found: `pleed refine key --for <url> --delete` removes it).
+        key_names += [f"{KEY_PREFIX}:{host}" for host in known_key_hosts(refine)]
+        for key_name in key_names:
             try:
                 secrets.delete(key_name)
             except Exception as exc:  # a keychain that refuses is reported, not hidden

@@ -47,6 +47,7 @@ __all__ = [
     "find_cli",
     "host_of",
     "key_name",
+    "known_key_hosts",
     "list_models",
     "make_provider",
     "model_fits",
@@ -137,6 +138,15 @@ def key_name(url: str) -> str | None:
     """The keychain entry of the key for the server at ``url`` (``refine-api:<host>``)."""
     host = host_of(url)
     return f"{KEY_PREFIX}:{host}" if host else None
+
+
+def known_key_hosts(refine: config.Refine) -> list[str]:
+    """The hosts a stored key can be found for: every preset's and the saved endpoint's. The keychain
+    cannot list entries, so a key for a server the settings no longer name stays out of reach."""
+    urls = [url for _, url in config.REFINE_PRESETS.values()]
+    if endpoint := refine.endpoint():
+        urls.append(endpoint)
+    return list(dict.fromkeys(h for url in urls if (h := host_of(url))))
 
 
 def api_key(host: str | None) -> str | None:

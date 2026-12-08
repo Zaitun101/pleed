@@ -54,10 +54,9 @@ def refine_status(as_json: JsonOpt = False) -> None:
     pending = suggestions.pending(settings)
     shown = refine.endpoint()  # the server a key is looked for first: the saved one
     key_host = providers.host_of(shown) if shown else None
-    candidates = [h for _, url in config.REFINE_PRESETS.values() if (h := providers.host_of(url))]
-    if key_host:
-        candidates.append(key_host)
-    key_hosts = [h for h in dict.fromkeys(candidates) if secrets.stored(f"{providers.KEY_PREFIX}:{h}")]
+    key_hosts = [
+        h for h in providers.known_key_hosts(refine) if secrets.stored(f"{providers.KEY_PREFIX}:{h}")
+    ]
     data = {
         "enabled": refine.enabled,
         "provider": refine.provider,

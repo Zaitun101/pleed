@@ -39,7 +39,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
 | Bundled extension | `extension/` in the data folder (with `pleed-signed.xpi`, the Mozilla-signed Firefox build, when one was downloaded) | replaced on each update |
 | Log | `daemon.log` in the data folder (written by the background service on macOS and Windows) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
-| API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
+| API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys, the calendar addresses and the [AI refine](ai-refine.md) keys of the preset services (OpenAI, OpenRouter, Ollama, LM Studio) and of the address in your settings. A webhook secret you stored yourself stays, and so does an AI refine key for an address your settings no longer name: remove it with `pleed refine key --for <address> --delete` before uninstalling |
 | Recordings waiting to be sent | the browser's extension storage (IndexedDB), up to 500 MB, when the pleed program is not running | sent and removed when it is back |
 
 Folders, per OS:
@@ -50,7 +50,7 @@ Folders, per OS:
 | Windows | `%LOCALAPPDATA%\pleed\config` | `%LOCALAPPDATA%\pleed\data` |
 | any, with `PLEED_HOME` set | `$PLEED_HOME/config` | `$PLEED_HOME/data` |
 
-To delete one call completely, remove its folder `sessions/<id>/` from the data folder and its files from your output folders. `pleed uninstall` removes the service, pairings, settings, all sessions, the engine keys and the calendar addresses in one go; your transcripts stay. Models stay in their caches (`~/.cache/huggingface`, `~/.cache/gigaam`).
+To delete one call completely, remove its folder `sessions/<id>/` from the data folder and its files from your output folders. `pleed uninstall` removes the service, pairings, settings, all sessions, the engine keys, the calendar addresses and the AI refine keys it can name (above) in one go; your transcripts stay. Models stay in their caches (`~/.cache/huggingface`, `~/.cache/gigaam`).
 
 ## Consent and start modes
 

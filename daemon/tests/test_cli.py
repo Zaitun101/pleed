@@ -753,6 +753,51 @@ def test_uninstall_reports_a_keychain_failure(manager, monkeypatch):
     assert "keychain locked" in result.output
 
 
+def seed_refine_keys():
+    """Refine API keys as `pleed refine key` stores them: every preset host plus a custom server that
+    is the saved address, and one for a custom server the settings no longer name."""
+    settings = config.load()
+    settings.refine.base_url = "https://llm.example.com:8443/v1"
+    config.save(settings)
+    hosts = ("api.openai.com", "openrouter.ai", "localhost:11434", "localhost:1234")
+    names = [f"refine-api:{h}" for h in hosts]
+    names.append("refine-api:llm.example.com:8443")
+    for name in names:
+        secrets.set(name, "sk-refine")
+    secrets.set("refine-api:old.example.com", "sk-old")
+    return names
+
+
+def test_uninstall_removes_the_refine_keys_it_can_name(manager):
+    seed_install()
+    names = seed_refine_keys()
+    result = invoke("uninstall", "--yes")
+    assert result.exit_code == 0, result.output
+    assert all(secrets.get(name) is None for name in names)
+    # A host that is in neither the presets nor the settings cannot be found: the docs say how to
+    # remove its key by hand.
+    assert secrets.get("refine-api:old.example.com") == "sk-old"
+
+
+def test_uninstall_goes_on_when_the_keychain_refuses_a_refine_key(manager, monkeypatch):
+    seed_install()
+    names = seed_refine_keys()
+    real = cli_module.secrets.delete
+
+    def refusing(name):
+        if name == "refine-api:openrouter.ai":
+            raise RuntimeError("keychain locked")
+        real(name)
+
+    monkeypatch.setattr(cli_module.secrets, "delete", refusing)
+    result = invoke("uninstall", "--yes")
+    assert result.exit_code == 1
+    assert "refine-api:openrouter.ai: keychain locked" in result.output
+    assert all(secrets.get(n) is None for n in names if n != "refine-api:openrouter.ai")
+    assert secrets.get("openai") is None
+    assert not paths.config_dir().exists() and not paths.data_dir().exists()
+
+
 def test_uninstall_does_not_build_engines(manager, monkeypatch):
     seed_install()
 
