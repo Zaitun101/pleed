@@ -894,16 +894,77 @@ def test_a_kill_during_the_hooks_after_the_pass_keeps_the_refined_outputs(store)
     assert json.loads((store.root / SID / "hooks.failed").read_text()) == ["run_command"]
 
 
-def test_a_missing_marker_after_a_fallback_reruns_it_with_a_reason(store):
+@pytest.mark.parametrize("status", ["refined", "partial", "fallback", "reverted"])
+def test_a_missing_marker_after_a_finished_pass_writes_the_stored_transcript(store, status):
+    """refine.run removes the marker right after the outputs: the pass is done, only the outputs and
+    hooks are redone, from the stored transcript, without asking the model again."""
     make_session(store, SID)
-    session_dir = store.root / SID
-    (session_dir / "transcript.json").write_text(
-        json.dumps({"language": "ru", "refine": {"status": "fallback", "reason": None}}), encoding="utf-8"
-    )
+    refined_transcript(store.root / SID, status=status)
     store.set_state(SID, "processing", phase="refine")
+    seen = []
+    summary = {"status": status, "edits": 2, "reason": None, "chunks": 1, "chunks_done": 1}
+
+    def pipeline(session_dir):
+        seen.append((session_dir / "outputs.failed").exists())
+        return RunResult(ok=True, outputs=["x.md"], refine=summary)
+
     refine = RefineRunner()
-    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on()).tick(NOW)
-    assert [c[1:3] for c in refine.calls] == [("plain", "ошибка ИИ")]
+    JobQueue(store, pipeline, refine_runner=refine, refine_settings=refine_on()).tick(NOW)
+    assert refine.calls == [] and seen == [True]
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.refine) == ("done", ["x.md"], summary)
+
+
+AFTER_THE_PASS = (
+    "import json, os, pathlib, sys, time\n"
+    "d = pathlib.Path(sys.argv[1])\n"
+    "r = {'status': 'refined', 'provider': 'x', 'model': 'y', 'edits': 2, 'chunks': 1, 'chunks_done': 1}\n"
+    "(d / 'transcript.json').write_text(json.dumps({'language': 'en', 'refine': r}))\n"
+    "(d / 'outputs.json').write_text(json.dumps({'0:markdown': {'path': '/out/a.md'}}))\n"
+    "(d / 'refine.pending').unlink()\n"
+    "(d / 'child.pid').write_text(str(os.getpid()))\n"
+    "time.sleep(60)  # in the hooks\n"
+)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_a_shutdown_kill_in_the_hooks_stays_in_the_refine_lane_and_finishes_without_the_model(store):
+    make_session(store, SID)
+    pid_file = store.root / SID / "child.pid"
+    llm_calls = []
+
+    def refine_in_hooks(session_dir, mode, reason=None, *, timeout):
+        llm_calls.append(mode)
+        return refine_runner(
+            session_dir, mode, reason, timeout=timeout, argv=[sys.executable, "-c", AFTER_THE_PASS]
+        )
+
+    queue = JobQueue(
+        store, PendingRunner(store), refine_runner=refine_in_hooks, refine_settings=refine_on(),
+        clock=lambda: LATER, interval_s=0.01,
+    )  # fmt: skip
+    queue.start()
+    pid = None
+    try:
+        wait_for(lambda: pid_file.exists() and pid_file.read_text())
+        pid = int(pid_file.read_text())
+        queue.stop(grace_s=0.2)
+    finally:
+        if pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+    info = store.get(SID)
+    assert (info.state, info.phase, info.hook_errors) == ("processing", "refine", [])  # binding item 7
+    assert not (store.root / SID / "hooks.failed").exists()
+
+    finished = RunResult(ok=True, outputs=["/out/a.md"], refine={"status": "refined", "edits": 2})
+    pipeline = Runner(finished)
+    refine = RefineRunner()
+    JobQueue(store, pipeline, refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert refine.calls == [] and llm_calls == ["refine"]  # no second pass
+    assert len(pipeline.calls) == 1
+    info = store.get(SID)
+    assert (info.state, info.phase, info.outputs) == ("done", None, ["/out/a.md"])
 
 
 def test_late_data_during_stt_skips_the_refine_and_runs_again(store):

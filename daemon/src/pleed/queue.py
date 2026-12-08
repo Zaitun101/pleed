@@ -82,8 +82,9 @@ _REFINE_ARGV = (sys.executable, "-m", "pleed.refine.run")
 # What the owner can ask for (``plain`` is the lane's own fallback, always with a reason).
 RefineMode = Literal["refine", "revert"]
 REFINE_MODES: tuple[str, ...] = get_args(RefineMode)
-# What the refine lane runs: ``off`` writes the outputs as the pipeline does with refine off.
-LaneMode = Literal["refine", "plain", "revert", "off"]
+# What the refine lane runs: ``write`` has the pipeline write the outputs (and run the hooks) from the
+# stored transcript as it is, without the model.
+LaneMode = Literal["refine", "plain", "revert", "write"]
 _OUTPUTS_FAILED = REUSE_MARKERS[0]  # the pipeline's ``outputs.failed``: reuse transcript.json
 _REFINE_INTS = ("edits", "chunks", "chunks_done")
 
@@ -343,11 +344,12 @@ def pending_mode(session_dir: Path, enabled: bool) -> tuple[LaneMode, str | None
     """``(mode, reason)`` of the run a ``phase == "refine"`` session waits for.
 
     The marker names the mode the owner asked for (``refine``, ``revert``); an empty one is the
-    automatic pass, which is ``off`` when refine was turned off since the call was transcribed: the
+    automatic pass, which is ``write`` when refine was turned off since the call was transcribed: the
     outputs are then written as the pipeline writes them with refine off (no «without AI» line).
-    Without the marker, ``pleed.refine.run`` had already written the outputs when the daemon stopped
-    (it removes the marker then): the same mode runs again, so a stop during the hooks never turns an
-    undo back into a refine (answered chunks are cached: a refine costs nothing twice).
+    Without the marker, ``pleed.refine.run`` had finished its pass and written the outputs when the
+    daemon stopped (it removes the marker then, before the hooks): ``write`` redoes only the outputs
+    and the hooks from that transcript, without asking the model again and without turning an undo
+    back into a refine.
     """
     try:
         asked: str | None = (Path(session_dir) / REFINE_PENDING).read_text(encoding="utf-8").strip()
@@ -358,19 +360,10 @@ def pending_mode(session_dir: Path, enabled: bool) -> tuple[LaneMode, str | None
     if asked == "refine" or asked == "revert":
         return asked, None
     if asked is None:
-        stored = _stored_transcript(session_dir)
-        done = stored.get("refine")
-        done = done if isinstance(done, dict) else {}
-        reason = done.get("reason") if isinstance(done.get("reason"), str) else None
-        if done.get("status") == "reverted":
-            return "revert", reason
-        if done.get("status") == "fallback":
-            language = stored.get("language")
-            language = language if isinstance(language, str) else None
-            return "plain", reason or lost_pass_reason(language, timed_out=False)
-        if done.get("status") in ("refined", "partial"):
-            return "refine", None
-    return ("refine", None) if enabled else ("off", None)
+        done = _stored_transcript(session_dir).get("refine")
+        if isinstance(done, dict) and done.get("status"):
+            return "write", None
+    return ("refine", None) if enabled else ("write", None)
 
 
 def _call(runner: Callable[..., RunResult], session_dir: Path, *args: Any, **kwargs: Any) -> RunResult:
@@ -455,11 +448,16 @@ def _attempt(
     reason: str | None,
     timeout: float,
     hook_names: Callable[[], list[str]],
+    abandoned: Callable[[], bool],
 ) -> tuple[RunResult, bool]:
-    """One ``pleed.refine.run``: ``(result, whether it got past writing the transcript)``."""
+    """One ``pleed.refine.run``: ``(result, whether it got past writing the transcript)``. A run killed
+    by shutdown comes back as it is: the session stays in the refine lane and resumes at the next start
+    (``pending_mode`` then finishes a pass that got that far without the model)."""
     before = _transcript_stamp(session_dir)
     result = _call(runner, session_dir, mode, reason, timeout=timeout)
     if result.ok:
+        return result, True
+    if abandoned():
         return result, True
     stored = _stored_transcript(session_dir).get("refine")
     if _transcript_stamp(session_dir) != before and isinstance(stored, dict) and stored.get("status"):
@@ -480,22 +478,23 @@ def finish_refine(
 ) -> RunResult:
     """Finish a session in the refine lane (``mode`` from ``pending_mode``).
 
-    ``off``: refine was turned off while the session waited; the pipeline writes the outputs from the
-    stored transcript as it would with refine off (``outputs.failed`` makes it reuse the transcript).
+    ``write``: the pipeline writes the outputs and runs the hooks from the stored transcript as it is
+    (``outputs.failed`` makes it reuse the transcript): refine was turned off while the session waited
+    (no «without AI» line), or the pass was already done when the daemon stopped.
     ``refine``: the pass; when it fails or overruns before writing its transcript, the recognised text
     is written instead (``plain`` with a plain-word reason in the call's language: the process's own
     error goes only to its log). A run that failed after its transcript keeps what it refined (see
     ``_after_the_pass``). A failed result means the outputs could not be written. ``abandoned`` is
     checked before the fallback: a pass killed by shutdown resumes later instead."""
     session_dir = Path(session_dir)
-    if mode == "off":
+    if mode == "write":
         (session_dir / _OUTPUTS_FAILED).touch()
         result = _call(pipeline, session_dir)
         if not (result.ok and result.refine_pending):
             return result
         mode, reason = "refine", None  # refine was turned on again meanwhile
-    result, past_the_pass = _attempt(runner, session_dir, mode, reason, timeout, hook_names)
-    if result.ok or past_the_pass or mode != "refine" or abandoned():
+    result, past_the_pass = _attempt(runner, session_dir, mode, reason, timeout, hook_names, abandoned)
+    if result.ok or past_the_pass or mode != "refine":
         return result
     log.warning(
         "refine pass of %s failed (%s); writing the recognised text instead", session_dir.name, result.error
@@ -504,7 +503,7 @@ def finish_refine(
     fallback = lost_pass_reason(
         language if isinstance(language, str) else None, timed_out=result.error == "timeout"
     )
-    return _attempt(runner, session_dir, "plain", fallback, timeout, hook_names)[0]
+    return _attempt(runner, session_dir, "plain", fallback, timeout, hook_names, abandoned)[0]
 
 
 def retry_problem(info: SessionInfo, session_dir: Path) -> str | None:
