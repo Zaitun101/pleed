@@ -105,6 +105,7 @@ class Utterance:
     parts: list[tuple[int, Span]]  # (samples of silence before it, the span)
     speech_s: float = 0.0  # seconds of actual speech (the audio also holds the gaps between pieces)
     text: str = ""
+    second: str | None = None  # the second engine's text; None = no second engine ran
 
     @property
     def n_samples(self) -> int:
@@ -190,35 +191,47 @@ def _covered_by_others(u: Utterance, spoken: list[Utterance], starts: list[float
 
 
 def segments_of(
-    utts: Iterable[Utterance], origin_ms: float, language: str | None
+    utts: Iterable[Utterance],
+    origin_ms: float,
+    language: str | None,
+    *,
+    keep_reactions: bool = False,
+    engines: tuple[str, str] | None = None,
 ) -> tuple[list[tuple[Segment, float]], dict[str, int]]:
     """Cleaned segments (ordered by time) with the speech seconds behind each, and what was dropped
-    (``hallucinations``: sentences, ``reactions``: utterances); text that is empty after clean-up
-    is dropped.
+    (``hallucinations``: sentences of the main text, ``reactions``: utterances); an utterance whose
+    text is empty after clean-up is dropped.
 
     A reaction (``cleanup.is_reaction``: «Угу.», «Да-да.») shorter than ``MAX_REACTION_S`` that
     another speaker's speech covers for at least half its length is dropped: it would cut that
     speaker's sentence in two, and Whisper writes such an «угу» as «Спасибо.». A reaction on its own
-    («Да.» as an answer) stays.
+    («Да.» as an answer) stays. ``keep_reactions`` keeps them all.
+
+    ``engines`` = (main engine, second engine) turns on hypotheses: both texts are cleaned, a
+    segment keeps ``{main: text, second: text}`` and survives while either is non-empty. Its ``text``
+    is the main one, empty when only the second engine heard words (the refine pass fills it in;
+    the outputs skip it). The reaction test reads the main text, else the second.
 
     Times are milliseconds since ``origin_ms``.
     """
     hallucinations = 0
-    cleaned: list[tuple[Utterance, str]] = []
+    cleaned: list[tuple[Utterance, str, str]] = []
     for u in sorted(utts, key=lambda u: (u.w0, u.w1)):
-        text, dropped = clean_counted(u.text, language)
+        main, dropped = clean_counted(u.text, language)
         hallucinations += dropped
-        if text:
-            cleaned.append((u, text))
-    spoken = [u for u, _ in cleaned]  # a reaction must lie under real speech, not under a dropped line
+        second = clean_counted(u.second or "", language)[0] if engines else ""
+        if main or second:
+            cleaned.append((u, main, second))
+    spoken = [u for u, _, _ in cleaned]  # a reaction must lie under real speech, not under a dropped line
     starts = [u.w0 for u in spoken]
     out = []
     reactions = 0
-    for u, text in cleaned:
+    for u, main, second in cleaned:
         length = u.w1 - u.w0
         if (
-            length < MAX_REACTION_S * 1000
-            and is_reaction(text)
+            not keep_reactions
+            and length < MAX_REACTION_S * 1000
+            and is_reaction(main or second)
             and _covered_by_others(u, spoken, starts) >= MIN_REACTION_COVER * length
         ):
             reactions += 1
@@ -227,7 +240,8 @@ def segments_of(
             speaker_id=u.speaker_id,
             start_ms=round(u.w0 - origin_ms),
             end_ms=round(u.w1 - origin_ms),
-            text=text,
+            text=main,
+            hypotheses={engines[0]: main, engines[1]: second} if engines else None,
         )
         out.append((segment, u.speech_s))
     return out, {"hallucinations": hallucinations, "reactions": reactions}

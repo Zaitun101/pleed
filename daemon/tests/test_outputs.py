@@ -65,6 +65,25 @@ def test_markdown_default_matches_golden(tmp_path):
     assert path.read_text(encoding="utf-8") == GOLDEN.read_text(encoding="utf-8")
 
 
+def test_write_all_skips_empty_text_segments(tmp_path):
+    # a segment the main engine left empty (only a second hypothesis heard it) has nothing to show:
+    # the built-in writers skip it already, the JSON output and a custom template would not
+    t = make_transcript()
+    empty = Segment(speaker_id="x", start_ms=6500, end_ms=6900, text="", hypotheses={"a": "", "b": "Uh"})
+    t.segments.insert(2, empty)
+    tpl = tmp_path / "t.md.j2"
+    tpl.write_text(
+        "{% for s in transcript.segments %}[{{ s.speaker_id }}:{{ s.text }}]{% endfor %}", encoding="utf-8"
+    )
+    md, js, srt = write_all(
+        t, settings(tmp_path, {"type": "markdown", "template": str(tpl)}, {"type": "json"}, {"type": "srt"})
+    )
+    assert md.read_text(encoding="utf-8").count("[") == 5
+    assert len(json.loads(js.read_text(encoding="utf-8"))["segments"]) == 5
+    assert srt.read_text(encoding="utf-8").count("-->") == 5
+    assert len(t.segments) == 6  # the caller's transcript is not changed
+
+
 def test_json_output_is_the_full_transcript(tmp_path):
     t = make_transcript()
     [path] = write_all(t, settings(tmp_path, {"type": "json"}))

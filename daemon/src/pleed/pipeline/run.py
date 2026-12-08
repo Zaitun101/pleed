@@ -120,7 +120,8 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
 
     language = settings.general.language.strip() or "auto"
     stt_language = None if language.lower() == "auto" else language
-    stt_errors = _transcribe(chain, utts, stt_language)
+    second = _second_run(settings, chain)
+    stt_errors = _transcribe(chain, utts, stt_language, second)
     if utts and stt_errors == len(utts):  # nothing was transcribed: a failed job, not an empty transcript
         raise AllEnginesFailed(chain.failure_summary())
 
@@ -128,7 +129,16 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
     starts = [s.recorder_start for s in tl.streams.values() if s.recorder_start > 0]
     origin = min([meta["started_at"], *starts])
     origin = 0.0 if origin == float("inf") else origin  # no start event and no stream
-    pairs, dropped = segments_of(utts, origin, stt_language)
+    main_name = (chain.used or chain.chain[0]).info.name
+    # A main chain that fell back onto the second engine's own name has no second opinion left.
+    engines_pair = (main_name, second.name) if second and second.name != main_name else None
+    pairs, dropped = segments_of(
+        utts,
+        origin,
+        stt_language,
+        keep_reactions=settings.transcription.keep_reactions,
+        engines=engines_pair,
+    )
     segments = [seg for seg, _ in pairs]
     own_name = settings.general.own_name.strip()
     speakers = build_speakers(segments, tl.participants, own_name=own_name, language=language)
@@ -169,6 +179,10 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         stats["stt_error_samples"] = chain.error_samples
     if chain.fallbacks:
         stats["engine_fallbacks"] = chain.fallbacks
+    if second and second.errors:
+        stats["second_errors"] = second.errors
+    if second and second.unusable:
+        stats["second_engine_unusable"] = second.unusable
 
     ended_at = int(tl.end_ms) if tl.end_ms > 0 else None
     # The calendar names the call when one of its events matches (cache only, never the network).
@@ -192,6 +206,7 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         language=stt_language,
         engine=used.info.name if used else "",
         model=str(getattr(used, "model", "") or ""),
+        second_engine=second.name if second and engines_pair and second.chain.done else "",
         speakers=speakers,
         segments=segments,
         coverage=round(resolved / total, 4) if total else 0.0,
@@ -340,17 +355,62 @@ class _Chain:
         raise last or RuntimeError("every engine of the chain has failed")
 
 
-def _transcribe(chain: _Chain, utts: list[Utterance], language: str | None) -> int:
-    """Fill in ``text`` of every utterance; returns how many could not be transcribed. Each
-    utterance's audio is read just before the engine gets it and dropped right after."""
+class _Second:
+    """The second recognition engine of a run (``refine.second_engine``): its own one-engine
+    chain, whose failures are counted and never raised, a session does not fail on a spare opinion."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.name = engine.info.name
+        self.chain = _Chain([engine])
+        self.errors = 0  # utterances it failed on
+        self.unusable = ""  # why it could not be used at all (reported once, then it is not asked again)
+
+    def transcribe(self, audio: np.ndarray, language: str | None) -> str:
+        if self.unusable:
+            return ""
+        try:
+            return self.chain.transcribe(audio, language).strip()
+        except NoEngineAvailable as exc:
+            self.unusable = str(exc)
+        except Exception:
+            self.errors += 1
+        return ""
+
+
+def _second_run(settings: Settings, chain: _Chain) -> _Second | None:
+    """The second engine, when ``refine.second_engine`` names one that is not the engine the main
+    chain starts with. It runs whether or not the refine pass is on: the pass can be turned on
+    later for a transcript that already holds both hypotheses."""
+    configured = (settings.refine.second_engine or "").strip()
+    if not configured:
+        return None
+    name = engines.auto_engine() if configured == "auto" else configured
+    if name == chain.chain[0].info.name:
+        return None
+    cls = engines.registry.get(name)
+    if cls is None:
+        log.warning("skipping second engine %s: not installed (no engine of that name is registered)", name)
+        return None
+    return _Second(cls(settings.transcription.options.get(name, {})))
+
+
+def _transcribe(
+    chain: _Chain, utts: list[Utterance], language: str | None, second: _Second | None = None
+) -> int:
+    """Fill in ``text`` (and ``second``) of every utterance; returns how many the main chain could
+    not transcribe. Each utterance's audio is read once, just before the engines get it, and
+    dropped right after."""
     errors = 0
     for u in utts:
+        audio = u.read()
         try:
-            u.text = chain.transcribe(u.read(), language).strip()
+            u.text = chain.transcribe(audio, language).strip()
         except NoEngineAvailable:
             raise
         except Exception:
             errors += 1
+        if second:
+            u.second = second.transcribe(audio, language)
     return errors
 
 
