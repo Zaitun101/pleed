@@ -387,3 +387,20 @@ def test_gigaam_transcribes_the_fixture():
     engine.prepare(lambda *a: None)
     text = engine.transcribe(audio, "ru").lower()
     assert any(word in text for word in ("встреч", "план", "недел", "начн")), text
+
+
+@pytest.mark.parametrize(
+    ("heard", "written"),
+    [
+        ("Mm-hmm.", "Угу."),
+        ("Okay.", "Окей."),
+        ("Yeah, yeah.", "Ага. Ага."),
+        ("Okay, давай.", "Okay, давай."),
+        ("Look.", "Look."),
+        ("Pull request смёржил.", "Pull request смёржил."),
+        ("Привет.", "Привет."),
+    ],
+)
+def test_an_english_reaction_alone_is_written_in_russian(gigaam, heard, written):
+    gigaam.model = FakeModel([heard])
+    assert GigaAMEngine().transcribe(TONE, "ru") == written

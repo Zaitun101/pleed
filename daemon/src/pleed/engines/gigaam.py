@@ -29,7 +29,15 @@ from pleed.engines import _whisper
 from pleed.engines._cloud import wav_bytes
 from pleed.engines.base import EngineInfo, PermanentEngineError, Progress
 
-__all__ = ["CACHE_DIR", "MAX_WINDOW_S", "GigaAMEngine", "is_russian", "module_available", "pack_regions"]
+__all__ = [
+    "CACHE_DIR",
+    "MAX_WINDOW_S",
+    "GigaAMEngine",
+    "is_russian",
+    "module_available",
+    "pack_regions",
+    "russian_reaction",
+]
 
 DEFAULT_MODEL = "v4_rnnt"  # ~490 MB; two heads: punctuated text ("e2e") and raw words
 CACHE_DIR = Path.home() / ".cache" / "gigaam"  # where gigaam.load_model keeps checkpoints
@@ -42,6 +50,32 @@ NO_FFMPEG = (
 )
 
 module_available = _whisper.module_available
+
+
+# GigaAM v4 knows English, and a Russian «угу» sounds like «mm-hmm» to it. An utterance made only of
+# these is a Russian reaction, written in Russian; inside a sentence they are left alone.
+ENGLISH_REACTIONS = {
+    "mm-hmm": "Угу",
+    "mhm": "Угу",
+    "uh-huh": "Угу",
+    "hmm": "Хм",
+    "okay": "Окей",
+    "ok": "Окей",
+    "yeah": "Ага",
+    "yes": "Да",
+    "no": "Нет",
+}
+_WORD = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
+
+
+def russian_reaction(text: str) -> str:
+    """«Mm-hmm.» -> «Угу.», «Okay. Okay.» -> «Окей. Окей.»: only when every word is such a reaction."""
+    words = _WORD.findall(text)
+    if not words or re.sub(r"[A-Za-z]+(?:-[A-Za-z]+)*|[\s.,!?…]", "", text):
+        return text
+    if not all(w.lower() in ENGLISH_REACTIONS for w in words):
+        return text
+    return " ".join(ENGLISH_REACTIONS[w.lower()] + "." for w in words)
 
 
 class _NotAsked:
@@ -186,7 +220,7 @@ class GigaAMEngine:
                 path = Path(tmp) / f"{i}.wav"
                 path.write_bytes(wav_bytes(audio[start:end]))
                 texts.append(self._text(model.transcribe(str(path))))
-        return _whisper.join(texts)
+        return russian_reaction(_whisper.join(texts))
 
     @staticmethod
     def _text(result: Any) -> str:
