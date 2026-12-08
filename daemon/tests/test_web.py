@@ -1060,6 +1060,83 @@ def test_the_settings_api_masks_the_webhook_address_and_an_echo_changes_nothing(
     assert client.put("/v1/settings", json=body["settings"], headers=auth).status_code == 400
 
 
+REFINE_EXEC_FIELDS = [
+    ("command", ["evil"]),
+    ("base_url", "https://evil.example/v1"),
+    ("claude_path", "/tmp/x"),
+    ("codex_path", "/tmp/x"),
+]
+
+
+@pytest.mark.parametrize("field, value", REFINE_EXEC_FIELDS)
+def test_put_settings_refuses_refine_exec_fields(client, auth, field, value):
+    stored = config.load()
+    stored.refine.command = ["llm", "-m", "gpt"]
+    stored.refine.base_url = "http://localhost:11434/v1"
+    stored.refine.claude_path = "/opt/claude"
+    stored.refine.codex_path = "/opt/codex"
+    config.save(stored)
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    # Echoing what was read back changes nothing.
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine == stored.refine
+    body["refine"][field] = value
+    r = client.put("/v1/settings", json=body, headers=auth)
+    assert r.status_code == 400 and r.json()["error"] == "refine_read_only"
+    assert config.load().refine == stored.refine
+
+
+def test_put_settings_refuses_refine_exec_fields_even_when_unset_before(client, auth):
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    body["refine"]["command"] = "evil --flag"
+    r = client.put("/v1/settings", json=body, headers=auth)
+    assert r.status_code == 400 and r.json()["error"] == "refine_read_only"
+    assert config.load().refine.command is None
+
+
+def test_put_settings_without_refine_keeps_the_stored_one(client, auth):
+    stored = config.load()
+    stored.refine.command = ["llm"]
+    stored.refine.enabled = True
+    config.save(stored)
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    del body["refine"]
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine == stored.refine
+
+
+def test_put_settings_accepts_refine_page_fields(client, auth):
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    body["refine"].update(
+        enabled=True,
+        provider="openai-compatible",
+        model="gpt-4.1-mini",
+        preset="openai",
+        second_engine="gigaam",
+        timeout_s=600,
+        effort="low",
+    )
+    body["glossary"] = [{"term": "Fast Sell", "variants": ["фастсел"]}]
+    body["glossary_dismissed"] = ["noise"]
+    body["transcription"]["keep_reactions"] = True
+    r = client.put("/v1/settings", json=body, headers=auth)
+    assert r.status_code == 200
+    saved = config.load()
+    assert saved.refine.enabled and saved.refine.provider == "openai-compatible"
+    assert saved.refine.model == "gpt-4.1-mini" and saved.refine.preset == "openai"
+    assert saved.refine.second_engine == "gigaam" and saved.refine.timeout_s == 600
+    assert saved.refine.effort == "low" and saved.refine.command is None
+    assert saved.glossary[0].term == "Fast Sell" and saved.glossary_dismissed == ["noise"]
+    assert saved.transcription.keep_reactions is True
+    assert r.json()["refine"]["preset"] == "openai"
+
+
+def test_put_settings_rejects_a_bad_refine_model(client, auth):
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    body["refine"]["model"] = "haiku; rm -rf /"
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 400
+
+
 def test_a_missing_local_engine_names_its_exact_install_command(client, auth, monkeypatch):
     from pleed import install_method
 

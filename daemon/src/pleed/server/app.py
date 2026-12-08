@@ -282,9 +282,35 @@ def _settings_update(current: config.Settings, body: dict[str, Any]) -> config.S
     body = {
         **body,
         "hooks": current.hooks.model_dump(mode="json"),
+        "refine": _refine_edits(current, body.get("refine")),
         "calendars": _calendar_edits(current, body.get("calendars")),
     }
     return config.Settings.model_validate(body)  # ValidationError -> 400
+
+
+# Refine fields that make the daemon run a program or call an address: like ``hooks``, never set here.
+REFINE_EXEC_FIELDS = ("command", "base_url", "claude_path", "codex_path")
+
+
+def _refine_edits(current: config.Settings, proposed: Any) -> dict[str, Any]:
+    """``refine`` for a settings save: the page's fields on top of the stored ones, the program and
+    address fields always the stored ones. A client may echo them back unchanged (or leave them out);
+    a different value is refused, and the error never repeats it."""
+    kept = current.refine.model_dump(mode="json")
+    if proposed is None:
+        return kept
+    if not isinstance(proposed, dict):
+        raise ApiError(400, "bad_request", "refine must be an object")
+    for name in REFINE_EXEC_FIELDS:
+        if name not in proposed:
+            continue
+        try:
+            value = config.Refine.model_validate({name: proposed[name]}).model_dump(mode="json")[name]
+        except ValidationError:
+            value = object()  # not even a valid value: certainly not the stored one
+        if value != kept[name]:
+            raise ApiError(400, "refine_read_only", f"refine.{name} cannot be changed over the API")
+    return {**proposed, **{name: kept[name] for name in REFINE_EXEC_FIELDS}}
 
 
 CALENDAR_EDITABLE = ("label", "self_emails", "enabled")

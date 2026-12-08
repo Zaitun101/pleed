@@ -148,3 +148,69 @@ def test_a_step1_run_command_that_does_not_split_keeps_the_config_loadable(caplo
     hooks_cfg = config.Hooks.model_validate({"run_command": "notify 'unbalanced"})
     assert hooks_cfg.run_command == ["notify 'unbalanced"]  # runs (and fails) visibly, as one program name
     assert "run_command" in caplog.text
+
+
+# ---- AI refine and glossary ------------------------------------------------------------
+
+
+def test_refine_defaults_off():
+    s = config.Settings()
+    assert s.refine.enabled is False and s.refine.provider == "claude-code" and s.refine.model is None
+    assert s.refine.timeout_s == 1800 and s.glossary == [] and s.transcription.keep_reactions is False
+    assert s.glossary_dismissed == []
+
+
+def test_refine_command_string_is_split():
+    assert config.Refine(command="llm -m gpt").command == ["llm", "-m", "gpt"]
+    assert config.Refine(command=["llm", "-m", "gpt"]).command == ["llm", "-m", "gpt"]
+    assert config.Refine(command="").command is None
+
+
+def test_refine_endpoint_preset_and_custom():
+    assert config.Refine(preset="ollama").endpoint() == "http://localhost:11434/v1"
+    assert config.Refine(preset="ollama", base_url="http://x:1/v1").endpoint() == "http://x:1/v1"
+    assert config.Refine().endpoint() is None
+
+
+def test_glossary_terms_unique_case_insensitive():
+    with pytest.raises(ValidationError):
+        config.Settings(glossary=[{"term": "Fast Sell"}, {"term": "fast sell "}])
+
+
+def test_glossary_entry_is_cleaned():
+    entry = config.GlossaryEntry(term="  Fast Sell ", variants=[" фастсел", "", "фастсел", "  ", "fast cell"])
+    assert entry.term == "Fast Sell" and entry.variants == ["фастсел", "fast cell"]
+    for bad in ("", "   ", "x" * 81):
+        with pytest.raises(ValidationError):
+            config.GlossaryEntry(term=bad)
+
+
+@pytest.mark.parametrize("model", ["haiku; rm -rf /", "", "a b", "x" * 101])
+def test_bad_refine_model_rejected(model):
+    with pytest.raises(ValidationError):
+        config.Refine(model=model)
+
+
+@pytest.mark.parametrize("model", ["haiku", "luna", "gpt-4.1-mini", "anthropic/claude-3.5:free", "opus[1m]"])
+def test_refine_model_pattern_accepts_real_names(model):
+    assert config.Refine(model=model).model == model
+
+
+def test_refine_effort_and_timeout_bounds():
+    assert config.Refine(effort="low").effort == "low"
+    for bad in ({"effort": "high"}, {"timeout_s": 59}, {"provider": "other"}):
+        with pytest.raises(ValidationError):
+            config.Refine(**bad)
+
+
+def test_refine_and_glossary_survive_save_and_load():
+    s = config.Settings(
+        refine={"enabled": True, "provider": "codex", "model": "luna", "effort": "low", "command": "a b"},
+        glossary=[{"term": "Fast Sell", "variants": ["фастсел"]}],
+        glossary_dismissed=["noise"],
+        transcription={"keep_reactions": True},
+    )
+    config.save(s)
+    again = config.load()
+    assert again.refine == s.refine and again.glossary == s.glossary
+    assert again.glossary_dismissed == ["noise"] and again.transcription.keep_reactions is True
