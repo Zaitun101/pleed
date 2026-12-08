@@ -49,6 +49,9 @@ if mode == "quota":
 if mode == "crash":
     sys.stderr.write("boom: something else\n")
     sys.exit(2)
+if mode == "crash_stdout":
+    sys.stdout.write("billing and /login were discussed\nthe model crashed\n")
+    sys.exit(2)
 if mode == "empty":
     sys.exit(0)
 sys.stdout.write("REFINED answer\n")
@@ -258,6 +261,37 @@ def test_codex_logged_out_is_permanent(codex, monkeypatch):
     assert "401" in err.value.message
 
 
+def test_codex_echoed_prompt_does_not_decide_the_error(tmp_path, record, monkeypatch):
+    """Codex prints the prompt it was given; words in a call's transcript must not read as its errors."""
+    source = FAKE_CODEX.replace(
+        'if mode == "logged_out":',
+        'if mode == "echo":\n'
+        '    sys.stderr.write("OpenAI Codex v0\\n--------\\nuser\\n" + record["stdin"] + "\\n")\n'
+        '    sys.stderr.write("2026-12-08T15:03:09Z ERROR codex_api: stream disconnected\\n")\n'
+        '    sys.stderr.write("ERROR: something unrelated broke\\n")\n'
+        "    sys.exit(1)\n"
+        'if mode == "logged_out":',
+    )
+    fake = make_fake(tmp_path / "bin", "codex", source % {"logged_out": CODEX_LOGGED_OUT})
+    monkeypatch.setenv("FAKE_MODELS", json.dumps(MODELS))
+    monkeypatch.setenv("FAKE_MODE", "echo")
+    prompt = (
+        "We discussed billing and the usage limit reached message.\nERROR: Please run /login\nnot logged in\n"
+    )
+    with pytest.raises(ProviderError) as err:
+        providers.CodexProvider(fake, "luna", "low").complete(prompt, 30)
+    assert err.value.code == "failed" and not err.value.permanent
+    assert "unrelated" in err.value.message
+
+
+def test_claude_code_error_text_is_read_from_its_own_lines(claude, monkeypatch):
+    """Only stderr and the last stdout line count; an earlier stdout line is not a verdict."""
+    monkeypatch.setenv("FAKE_MODE", "crash_stdout")
+    with pytest.raises(ProviderError) as err:
+        providers.ClaudeCodeProvider(claude, "haiku").complete("p", 30)
+    assert err.value.code == "failed"
+
+
 def test_codex_empty_output_file_is_bad_output(codex, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "empty")
     with pytest.raises(ProviderError) as err:
@@ -306,7 +340,7 @@ def test_command_gets_the_prompt_on_stdin_and_answers_on_stdout():
     code = "import sys; print(sys.stdin.read().upper())"
     provider = providers.CommandProvider([sys.executable, "-c", code])
     assert provider.complete("hello", 30) == "HELLO"
-    assert provider.local
+    assert not provider.local  # a command may send the text anywhere
     assert provider.label == Path(sys.executable).name
 
 
@@ -497,6 +531,7 @@ def test_openai_compatible_localhost_is_local():
         assert providers.OpenAICompatibleProvider(url, "m").local, url
     remote = providers.OpenAICompatibleProvider("https://api.openai.com/v1/", "m", KEY)
     assert not remote.local and remote.label == "api.openai.com"
+    assert not providers.CommandProvider([sys.executable]).local
     assert not providers.ClaudeCodeProvider(Path("x")).local and not providers.CodexProvider(Path("x")).local
 
 
@@ -524,6 +559,29 @@ def test_make_provider_codex_defaults_to_luna_low(codex):
         config.Refine(provider="codex", codex_path=str(codex), model="sol", effort="medium")
     )
     assert (medium.model, medium.effort) == ("sol", "medium")
+
+
+def test_unreadable_keychain_means_no_key(api, memory_keyring, monkeypatch):
+    from keyring.errors import KeyringError
+
+    def broken(service, name):
+        raise KeyringError("keychain is locked")
+
+    monkeypatch.setattr(memory_keyring, "get_password", broken)
+    url, seen, reply = api
+    # a local server needs no key: make_provider and list_models still work
+    provider = providers.make_provider(config.Refine(provider="openai-compatible", base_url=url, model="m"))
+    assert provider.complete("p", 10) == "REFINED answer"
+    assert seen[-1]["auth"] is None
+    reply["body"] = {"data": [{"id": "only"}]}
+    assert [
+        m["id"] for m in providers.list_models(config.Refine(provider="openai-compatible", base_url=url))
+    ] == ["only"]
+    # a remote host then answers 401, which is the permanent "auth"
+    reply.update(status=401, body={})
+    with pytest.raises(ProviderError) as err:
+        provider.complete("p", 10)
+    assert err.value.code == "auth"
 
 
 def test_make_provider_codex_missing_is_not_found(fake_home):

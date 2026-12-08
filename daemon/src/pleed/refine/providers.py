@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 from urllib.parse import urlsplit
 
+from keyring.errors import KeyringError
+
 from pleed import _fs, config, paths, secrets
 from pleed._proc import child_options, kill_tree, reap, track
 
@@ -109,6 +111,15 @@ class Provider(Protocol):
     def complete(self, prompt: str, timeout_s: float) -> str: ...
 
 
+def _api_key() -> str | None:
+    """The server's key, or None: an unreadable keychain is "no key" (a local server needs none,
+    a remote one answers 401, which is the permanent ``auth``), never a crash of the stage."""
+    try:
+        return secrets.get("refine-api")
+    except KeyringError:
+        return None
+
+
 def _extra_dirs() -> list[str]:
     dirs = list(_SYSTEM_DIRS) + [str(Path.home() / d) for d in _HOME_DIRS]
     if sys.platform == "win32" and (appdata := os.environ.get("APPDATA")):
@@ -186,12 +197,42 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
     return _Result(proc.returncode, out or "", err or "")
 
 
-def _failure_of(result: _Result, name: str) -> ProviderError:
-    """A non-zero exit of a CLI, told apart by what it printed (stdout too: Claude Code says
-    "Not logged in" there)."""
-    both = f"{result.out}\n{result.err}"
-    lowered = both.lower()
-    tail = _tail(result.err.strip() or result.out)
+# A line of the CLI's own log: a timestamp, "ERROR ...", "warning: ...", a reconnect notice.
+_CLI_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT|error\b|warning\b|reconnecting)", re.IGNORECASE)
+_OWN_ERROR = re.compile(r"(^|\s)error\b", re.IGNORECASE)
+_LAST_LINES = 5
+
+
+def _own_lines(result: _Result, prompt: str, *, echoes_prompt: bool) -> list[str]:
+    """What the CLI itself said, not what it was fed. Codex prints the prompt it received (the
+    words of a call: "billing", "/login"), so that block is removed and only its error and warning
+    lines plus the last few remain. Claude Code echoes nothing: its stderr and last stdout line."""
+    if not echoes_prompt:
+        out = [ln for ln in result.out.splitlines() if ln.strip()]
+        return [ln for ln in result.err.splitlines() if ln.strip()] + out[-1:]
+    text = f"{result.out}\n{result.err}"
+    if prompt.strip():
+        text = text.replace(prompt.strip(), "")
+    kept: list[str] = []
+    in_prompt = False
+    for line in text.splitlines():
+        if line.strip() == "user":  # the banner's "user" marker; a prompt we could not cut verbatim follows
+            in_prompt = True
+        elif in_prompt and _CLI_LINE.match(line.strip()):
+            in_prompt = False
+        if not in_prompt and line.strip():
+            kept.append(line.strip())
+    return [ln for ln in kept if _OWN_ERROR.search(ln) or ln.lower().startswith("warning")] + kept[
+        -_LAST_LINES:
+    ]
+
+
+def _failure_of(result: _Result, name: str, prompt: str, *, echoes_prompt: bool = False) -> ProviderError:
+    """A non-zero exit of a CLI, told apart by what the CLI said (Claude Code says "Not logged in"
+    on stdout)."""
+    lines = _own_lines(result, prompt, echoes_prompt=echoes_prompt)
+    lowered = "\n".join(lines).lower()
+    tail = _tail("\n".join(dict.fromkeys(lines[-_LAST_LINES:])))
     if any(hint in lowered for hint in _LOGIN_HINTS):
         return ProviderError("not_logged_in", f"{name} is not logged in: {tail}")
     if any(hint in lowered for hint in _QUOTA_HINTS):
@@ -233,7 +274,7 @@ class ClaudeCodeProvider:
         with _Workdir() as work:
             result = _run(argv, prompt, timeout_s, work.cwd, self.label)
         if result.code != 0:
-            raise _failure_of(result, self.label)
+            raise _failure_of(result, self.label, prompt)
         answer = result.out.strip()
         if not answer:
             raise ProviderError("bad_output", f"{self.label} answered with nothing")
@@ -262,7 +303,7 @@ class CodexProvider:
             argv.append("-")
             result = _run(argv, prompt, timeout_s, work.cwd, self.label)
             if result.code != 0:
-                raise _failure_of(result, self.label)
+                raise _failure_of(result, self.label, prompt, echoes_prompt=True)
             try:
                 answer = work.answer.read_text(encoding="utf-8", errors="replace").strip()
             except OSError:
@@ -275,7 +316,9 @@ class CodexProvider:
 class CommandProvider:
     """The user's own program: prompt on stdin, answer on stdout."""
 
-    local = True  # what it does with the prompt is its own business; nothing is sent by pleed
+    # Never "stays on this machine": the command may send the text anywhere. The UI says
+    # "command <label>" and leaves it at that.
+    local = False
 
     def __init__(self, argv: list[str]) -> None:
         self.argv = argv
@@ -371,7 +414,7 @@ def make_provider(refine: config.Refine) -> Provider:
                 raise ProviderError("not_found", "no server address is set (refine.base_url or a preset)")
             if not refine.model:
                 raise ProviderError("failed", "no model is chosen for the server")
-            return OpenAICompatibleProvider(url, refine.model, secrets.get("refine-api"))
+            return OpenAICompatibleProvider(url, refine.model, _api_key())
 
 
 # --- models ------------------------------------------------------------------------------------
@@ -446,7 +489,7 @@ def list_models(refine: config.Refine) -> list[dict[str, str]]:
         ]
     if refine.provider == "command" or not (url := refine.endpoint()):
         return []
-    return _server_models(url.rstrip("/"), secrets.get("refine-api"))
+    return _server_models(url.rstrip("/"), _api_key())
 
 
 def _server_models(base_url: str, key: str | None) -> list[dict[str, str]]:
