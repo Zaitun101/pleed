@@ -30,9 +30,9 @@ pleed turns your browser calls into transcripts where every line is under the ri
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
 
-| [Improve with AI](docs/ai-refine.md) | Status |
+| Improve with AI | Status |
 |---|---|
-| Through Claude Code or Codex | Works: tested live on macOS on 2026-12-09, on a recorded one-hour Russian Meet call with GigaAM v4 as the main engine and `mlx-whisper` as the second, Claude Code Haiku and Codex Luna (low): one improved file per format with its header line, «What was corrected», «Undo AI» and «Improve again», the hooks run once per action, and Claude Code logged out gives the transcript without AI and the reason. Not yet tested on Windows |
+| Through Claude Code or Codex | Works: tested live on macOS on 2026-12-09, on a recorded one-hour Russian Meet call with GigaAM v4 as the main engine and `mlx-whisper` as the second, Claude Code Haiku and Codex Luna (low): one improved file per format with its header line, «What was corrected», «Undo AI» and «Improve again», the hooks run once per action, and Claude Code logged out gives the transcript without AI and the reason. **Check** on the settings page was clicked live with Claude Code on 2026-12-09 (not clicked with Codex). Not yet tested on Windows |
 | Through an OpenAI-compatible API (OpenAI, OpenRouter, Ollama, LM Studio) or your own command | Built; passes its automated tests, not yet tested live with a real service |
 | Accuracy | Measured only on Russian work calls with local engines ([numbers](docs/ai-refine.md#how-well-it-works)) |
 

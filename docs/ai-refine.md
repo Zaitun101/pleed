@@ -36,7 +36,7 @@ With the switch on, the transcript is written once, already improved: there is n
 
 On the settings page (`pleed settings`): **Transcription → Improve with AI**. That one switch is all; the provider, the model and the second engine are options inside it, the glossary is what it uses. **Check** runs a short built-in sample (not one of your calls) through what you picked and shows what it changed and how long it took.
 
-The switch applies from the next call. To improve a call recorded before, press **Improve** next to it in **Recent calls**.
+The switch applies from the next call. To improve a call recorded before, press **Improve** next to it in **Recent calls**: once the switch is on and saved, every call done without AI has that button. While the switch is off, the page offers no **Improve** or **Improve again** (they would send the call's text to a provider the folded card does not show); **What was corrected** and **Undo AI** stay.
 
 ## Providers and models
 
@@ -53,7 +53,7 @@ The switch applies from the next call. To improve a call recorded before, press 
 - **API keys are bound to a service.** `pleed refine key --for openai` (or `openrouter`, `ollama`, `lmstudio`, or an address) asks for the key with hidden input and keeps it in the system keychain for that one host; pleed sends it to that host only, never to another service you pick later. Without `--for`, the key is for the service in your saved settings. `pleed refine key --for <service> --delete` removes it. `pleed uninstall` removes the keys of the preset services and of the address in your settings; the keychain cannot list the others, so remove a key for an address you no longer use with `pleed refine key --for <address> --delete`.
 - A service not in the list, and your own command, are set only in a terminal: `pleed refine set --base-url https://host/v1`, `pleed refine set --command "llm -m my-model"`. The settings page shows them but cannot change them, for the same reason as the hooks: no web page may make pleed run a program or send your calls to an address it chose.
 
-Which model: the cheap ones are enough to correct a transcript. On five Russian work calls, Claude Code Haiku and Codex Luna were about as accurate as the larger models ([How well it works](#how-well-it-works)); Luna was a little more accurate on every call, Haiku a little faster and steadier ([How long it takes](#how-long-it-takes)).
+Which model: the cheap ones are enough to correct a transcript. On five Russian work calls, Claude Code Haiku and Codex Luna found as many work terms as a larger model did; a larger model removed more invented lines, measured only on the benchmark script, not through pleed itself ([How well it works](#how-well-it-works)). Luna was a little more accurate on every call, Haiku a little faster and steadier ([How long it takes](#how-long-it-takes)).
 
 ## Second opinion: a second engine
 
@@ -62,6 +62,8 @@ Which model: the cheap ones are enough to correct a transcript. On five Russian 
 For Russian calls pleed suggests the pair Whisper (`mlx-whisper` or `faster-whisper`) + GigaAM v4, whichever of the two is not your main engine, when the other one is installed. Any engine can be the second one, local or cloud; a cloud second engine sends the audio of each line to its provider, like a cloud main engine ([engines.md](engines.md#cloud-engines)), and uses the key already stored for it.
 
 Without a second engine, the model corrects the one text it has, with the glossary.
+
+Turning the switch off on the settings page also clears the second engine, so calls are recognised once again; turning it back on suggests one again. The second engine runs whenever `refine.second_engine` is set, and only an edit of the settings file sets it with the switch off ([settings.md](settings.md#refine)).
 
 ## Glossary
 
@@ -100,9 +102,10 @@ The settings page says where the text goes (and the audio, for a cloud second en
 |---|---|
 | Improving… | recognised, the model is working on it; no file yet |
 | AI: 14 corrections | improved; **What was corrected** lists the changed lines |
-| AI in part: 3 of 9 parts without AI | the time limit or an error stopped it part-way; the improved parts are kept, **Improve** finishes the rest |
+| Partly by AI: 3 of 9 parts without AI (time limit) | the time limit or an error stopped it part-way; the improved parts are kept, **Improve** finishes the rest |
 | Without AI: \<reason\> | the model could not be used; the transcript has the recognised text; **Improve** tries again |
 | Without AI (taken back) | you pressed **Undo AI** |
+| Without AI | done before the switch was on (or while it was off); **Improve** runs the AI pass on it |
 
 **What was corrected** lists every changed line: speaker, time, the engine's text struck out and the corrected one highlighted, glossary terms marked, added and removed lines included. **Undo AI** rewrites the files from the recognised text; **Improve again** brings the improvement back (the model's earlier answers are reused, nothing is sent again). Both rewrite the output files and run the hooks again, so a hook that copied the text never keeps a stale version.
 
@@ -113,7 +116,7 @@ In the files:
 - **SRT, WebVTT, plain text**: the final text.
 - **Webhook**: the payload has `refined: true` when the text is (wholly or partly) improved, `false` otherwise ([settings.md](settings.md#hooks)).
 
-With the switch off nothing changes: no header line, no `refine` block, the files as before.
+With the switch off the transcript text is as before: no header line in Markdown. The JSON and the webhook carry the new fields empty (`refine: null`, `hypotheses: null`, `refined: false`, `second_engine: ""`).
 
 ## How long it takes
 
@@ -122,7 +125,7 @@ The model reads the call in parts of 45 lines, one after another. Measured on fi
 | | Time per hour of call |
 |---|---|
 | The AI pass, Claude Code Haiku | 5½–8 minutes, about 7 on average |
-| The AI pass, Codex Luna (low) | 5½–10 minutes, about 8 on average (a request Codex leaves hanging is given up after 5 minutes and asked again) |
+| The AI pass, Codex Luna (low) | 5½–10 minutes, about 8 on average (a request Codex leaves hanging is given up after 3 minutes and asked again) |
 | A second engine (local) | about as long again as the main engine's recognition (GigaAM v4 + Whisper turbo: about 8 minutes for both on a one-hour call) |
 
 The transcript appears when both are done: for a one-hour call with GigaAM v4, Whisper turbo as the second engine and Haiku, about 14 minutes of processing, which starts 2 minutes after the call ends.
@@ -140,7 +143,7 @@ Measured on five Russian work calls (6.8 hours of speech, M2 Pro), with GigaAM v
 | Improve with AI, Claude Code Haiku | 19.0% | 98% | 313 |
 | Improve with AI, Codex Luna (low) | 18.6% | 98% | 293 |
 
-So the gain is mostly in terms and names, not in the overall error rate: the AI pass fixes them («мангла» → «MM2», «строккоинов» → «старкоинов», «Suprem Values» → «Supreme Values»), keeps GigaAM's literal wording where Whisper smooths it, and removes words the engines invented over silence or reactions. A larger model does somewhat better (Claude Sonnet: 18.5%, 98%, 248). It is not measured yet on other languages or with cloud engines.
+So the gain is mostly in terms and names, not in the overall error rate: the AI pass fixes them («мангла» → «MM2», «строккоинов» → «старкоинов», «Suprem Values» → «Supreme Values»), keeps GigaAM's literal wording where Whisper smooths it, and removes words the engines invented over silence or reactions. A larger model did somewhat better in the benchmark script, which sends the same prompt but not through pleed itself (Claude Sonnet: 18.5%, 98%, 248); the rows above went through pleed. It is not measured yet on other languages or with cloud engines.
 
 ## When it cannot run
 

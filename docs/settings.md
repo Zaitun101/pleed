@@ -277,7 +277,7 @@ pleed hooks test --session <id>     # or a given one
 | `base_url` | not set | `https://…` or `http://…` | Another OpenAI-compatible address; wins over `preset`. `pleed refine set --base-url …` | read-only |
 | `command` | not set | list of strings | Your own program for `command`: the prompt on its standard input, the answer on its standard output. Never run through a shell. `pleed refine set --command "…"` | read-only |
 | `claude_path`, `codex_path` | not set (found automatically) | a path to the program | Where `claude` / `codex` is, when pleed does not find it. `pleed refine set --claude-path …` | read-only |
-| `second_engine` | not set | an engine name, not the main one | The second opinion: every line is also recognised by this engine and the model gets both texts. A cloud engine sends the audio of each line to its provider. | Second opinion |
+| `second_engine` | not set | an engine name, not the main one | The second opinion: every line is also recognised by this engine and the model gets both texts. A cloud engine sends the audio of each line to its provider. It runs whenever it is set, even with `enabled = false`; turning refine off on the settings page clears it. | Second opinion |
 | `timeout_s` | `1800` | whole number, 60 or more | One limit for the whole AI pass of a call, in seconds. Past it the improved parts are kept and the rest stays as recognised. | not on the page |
 
 API keys are never in this file: `pleed refine key --for <service>` keeps each in the system keychain for that one host.
