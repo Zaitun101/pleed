@@ -1130,3 +1130,18 @@ def test_a_failed_refine_keeps_its_own_log_after_the_fallback(tmp_path):
     ok = 'print(\'{"outputs": [], "error": null}\')'
     assert refine_runner(tmp_path, "plain", "AI error", timeout=30, argv=[sys.executable, "-c", ok]).ok
     assert "provider said no" in (tmp_path / "refine.log").read_text()
+
+
+def test_a_pass_that_fell_back_keeps_why_in_the_refine_log(tmp_path):
+    # The pass itself succeeds (outputs written, status fallback or partial): the provider's own words
+    # for what went wrong exist only on its stderr, and «подробности в журнале» must find them.
+    for status in ("fallback", "partial"):
+        result_line = json.dumps({"outputs": [], "error": None, "refine": {"status": status, "reason": "x"}})
+        code = f"import sys; sys.stderr.write('Claude Code is not logged in'); print({result_line!r})"
+        result = refine_runner(tmp_path, "refine", timeout=30, argv=[sys.executable, "-c", code])
+        assert result.ok and result.refine["status"] == status
+        assert "not logged in" in (tmp_path / "refine.log").read_text()
+    refined = json.dumps({"outputs": [], "error": None, "refine": {"status": "refined"}})
+    code = f"import sys; sys.stderr.write('chatter'); print({refined!r})"
+    assert refine_runner(tmp_path, "refine", timeout=30, argv=[sys.executable, "-c", code]).ok
+    assert not (tmp_path / "refine.log").exists()  # a full pass has nothing to explain: the old log goes

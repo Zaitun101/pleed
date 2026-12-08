@@ -70,7 +70,7 @@ KILL_WAIT_S = 5.0  # how long stop() waits for the killed jobs to return
 DEFAULT_TIMEOUT_S = 4 * 3600
 ERROR_BYTES = 2048
 LOG_FILENAME = "pipeline.log"  # the stderr of a failed pipeline run, in the session directory
-REFINE_LOG = "refine.log"  # the stderr of a failed refine pass: kept after the fallback succeeds
+REFINE_LOG = "refine.log"  # the stderr of a refine pass that failed or fell back (kept after the fallback)
 LOG_BYTES = 256 * 1024
 # The refine process gets the pass's own cap plus this, for the outputs and the hooks after it; past
 # that it is hung and is killed (then the fallback runs).
@@ -214,14 +214,19 @@ def subprocess_runner(
     if proc.returncode == 0 and reported is not None and printed_error is None:
         outputs = reported.get("outputs", [])
         if isinstance(outputs, list) and all(isinstance(o, str) for o in outputs):
-            _write_log(session_dir, "", log_name)
+            refine = _refine_summary(reported)
+            # A pass that fell back (or stopped part-way) still succeeds; the provider's own words for
+            # why exist only on its stderr, so they stay in the refine log the reason points to.
+            fell_back = refine is not None and refine["status"] in ("fallback", "partial")
+            explains = log_name == REFINE_LOG and fell_back
+            _write_log(session_dir, stderr if explains else "", log_name)
             return RunResult(
                 ok=True,
                 outputs=outputs,
                 hook_errors=_hook_errors(reported),
                 excluded=reported.get("excluded") is True,
                 refine_pending=reported.get("refine") == "pending",
-                refine=_refine_summary(reported),
+                refine=refine,
             )
         _write_log(session_dir, stderr, log_name)
         return RunResult(ok=False, error="pipeline returned invalid outputs")
