@@ -18,13 +18,16 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from pleed import install_method
+from pleed._proc import no_window
 from pleed.engines import _whisper
 from pleed.engines._cloud import wav_bytes
 from pleed.engines.base import EngineInfo, PermanentEngineError, Progress
@@ -42,6 +45,36 @@ NO_FFMPEG = (
 )
 
 module_available = _whisper.module_available
+_FFMPEG_LOCK = threading.Lock()
+
+
+@contextmanager
+def _quiet_ffmpeg() -> Iterator[None]:
+    """Keep GigaAM's decoder and hide only its FFmpeg child on Windows.
+
+    The pinned package imports `subprocess.run` directly into its preprocessing module.
+    Scope the override to that binding and to this inference, leaving the rest of the
+    process and the public GigaAM transcription API alone.
+    """
+    flags = no_window()
+    if not flags:
+        yield
+        return
+
+    import gigaam
+
+    with _FFMPEG_LOCK:
+        preprocess = getattr(gigaam, "preprocess", None)
+        original = getattr(preprocess, "run", None)
+        if not callable(original):
+            # A different GigaAM release may read audio without this runner.
+            yield
+            return
+        preprocess.run = partial(original, **flags)
+        try:
+            yield
+        finally:
+            preprocess.run = original
 
 
 class _NotAsked:
@@ -181,7 +214,7 @@ class GigaAMEngine:
         else:
             windows = pack_regions(_speech_regions(audio), len(audio), limit)
         texts = []
-        with tempfile.TemporaryDirectory(prefix="pleed-gigaam-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="pleed-gigaam-") as tmp, _quiet_ffmpeg():
             for i, (start, end) in enumerate(windows):
                 path = Path(tmp) / f"{i}.wav"
                 path.write_bytes(wav_bytes(audio[start:end]))

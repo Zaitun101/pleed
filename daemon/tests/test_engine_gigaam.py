@@ -52,6 +52,7 @@ def gigaam(monkeypatch):
     module = types.ModuleType("gigaam")
     module.model = FakeModel()
     module.loads = []
+    module.preprocess = types.SimpleNamespace(run=subprocess.run)
 
     def load_model(name, **kwargs):
         module.loads.append((name, kwargs))
@@ -258,6 +259,54 @@ def test_gigaam_installed_without_pytorch_is_permanent(monkeypatch):
 
 
 # ---------------------------------------------------------------- transcribing
+
+
+def test_gigaam_ffmpeg_uses_windows_no_window_during_inference(gigaam, monkeypatch):
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+
+    def transcribe(path):
+        gigaam.preprocess.run(["ffmpeg", "-i", path], capture_output=True, check=True)
+        return FakeResult("тихо")
+
+    flags = 0x08000000
+    gigaam.preprocess.run = run
+    gigaam.model.transcribe = transcribe
+    monkeypatch.setattr(gigaam_engine, "no_window", lambda: {"creationflags": flags})
+    assert GigaAMEngine().transcribe(TONE, "ru") == "тихо"
+    assert seen[0][0][:2] == ["ffmpeg", "-i"]
+    assert seen[0][1] == {"capture_output": True, "check": True, "creationflags": flags}
+    assert gigaam.preprocess.run is run
+
+
+def test_gigaam_restores_its_runner_after_inference_fails(gigaam, monkeypatch):
+    def fail(_path):
+        assert gigaam.preprocess.run is not subprocess.run
+        raise RuntimeError("decoder failed")
+
+    gigaam.model.transcribe = fail
+    monkeypatch.setattr(gigaam_engine, "no_window", lambda: {"creationflags": 0x08000000})
+    with pytest.raises(RuntimeError, match="decoder failed"):
+        GigaAMEngine().transcribe(TONE, "ru")
+    assert gigaam.preprocess.run is subprocess.run
+
+
+def test_gigaam_keeps_its_original_runner_off_windows(gigaam, monkeypatch):
+    def transcribe(_path):
+        assert gigaam.preprocess.run is subprocess.run
+        return FakeResult("тихо")
+
+    gigaam.model.transcribe = transcribe
+    monkeypatch.setattr(gigaam_engine, "no_window", dict)
+    assert GigaAMEngine().transcribe(TONE, "ru") == "тихо"
+
+
+def test_gigaam_with_another_audio_loader_can_still_transcribe(gigaam, monkeypatch):
+    monkeypatch.delattr(gigaam, "preprocess")
+    monkeypatch.setattr(gigaam_engine, "no_window", lambda: {"creationflags": 0x08000000})
+    assert GigaAMEngine().transcribe(TONE, "ru") == "part1"
 
 
 def test_empty_audio_loads_nothing(gigaam):
