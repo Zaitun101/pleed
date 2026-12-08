@@ -37,7 +37,7 @@ CODEX_LOGGED_OUT = (
 FAKE_CLAUDE = r"""
 import json, os, sys
 mode = os.environ.get("FAKE_MODE", "ok")
-record = {"argv": sys.argv[1:], "cwd": os.getcwd(), "cwd_files": os.listdir("."), "stdin": sys.stdin.read()}
+record = {"argv": sys.argv[1:], "cwd": os.getcwd(), "cwd_files": os.listdir("."), "stdin": sys.stdin.buffer.read().decode("utf-8")}
 with open(os.environ["FAKE_RECORD"], "w", encoding="utf-8") as f:
     json.dump(record, f)
 if mode == "logged_out":
@@ -68,7 +68,7 @@ if argv[:2] == ["debug", "models"]:
         sys.exit(1)
     sys.stdout.write(os.environ["FAKE_MODELS"])
     sys.exit(0)
-record = {"argv": argv, "cwd": os.getcwd(), "cwd_files": os.listdir("."), "stdin": sys.stdin.read()}
+record = {"argv": argv, "cwd": os.getcwd(), "cwd_files": os.listdir("."), "stdin": sys.stdin.buffer.read().decode("utf-8")}
 with open(os.environ["FAKE_RECORD"], "w", encoding="utf-8") as f:
     json.dump(record, f)
 if mode == "logged_out":
