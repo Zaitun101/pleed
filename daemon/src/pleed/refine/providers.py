@@ -333,9 +333,10 @@ class ClaudeCodeProvider:
         # No tools: the text comes from a call, and must not be able to make the agent act.
         # ``--tools ""`` turns off the built-in tools only; ``--strict-mcp-config`` with no
         # ``--mcp-config`` loads none of the user's MCP servers, and any MCP tool is denied by name.
+        # ``--no-session-persistence``: the call's text is not saved into the user's Claude history.
         argv = [
             str(self.path), "-p", "--model", self.model, "--tools", "",
-            "--strict-mcp-config", "--disallowedTools", "mcp__*",
+            "--strict-mcp-config", "--disallowedTools", "mcp__*", "--no-session-persistence",
         ]  # fmt: skip
         with _Workdir() as work:
             result = _run(argv, prompt, timeout_s, work.cwd, self.label)
