@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from keyring.errors import KeyringError
 
 from pleed import _fs, config, paths, secrets
-from pleed._proc import child_options, kill_tree, reap, track
+from pleed._proc import child_options, kill_tree, reap, track, write_pid_file
 
 if TYPE_CHECKING:
     import httpx
@@ -40,6 +40,7 @@ __all__ = [
     "CodexProvider",
     "CommandProvider",
     "OpenAICompatibleProvider",
+    "PID_FILE_ENV",
     "Provider",
     "ProviderError",
     "KEY_PREFIX",
@@ -120,6 +121,9 @@ class Provider(Protocol):
 
 
 KEY_PREFIX = "refine-api"
+# Where ``_run`` keeps the pid of the program it waits on, set by the queue for the refine process: the
+# program leads a process group of its own (POSIX), out of reach of the kill of the refine process.
+PID_FILE_ENV = "PLEED_PROVIDER_PID_FILE"
 
 
 def host_of(url: str) -> str | None:
@@ -209,7 +213,8 @@ def _tail(text: str, secret: str | None = None) -> str:
 
 
 def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) -> _Result:
-    """Run ``argv`` with ``stdin``; past the timeout the whole process tree is killed."""
+    """Run ``argv`` with ``stdin``; past the timeout the whole process tree is killed. While it runs,
+    its pid is in the file ``PID_FILE_ENV`` names (if set), for a kill from outside."""
     try:
         proc = subprocess.Popen(  # noqa: S603 - an argument list, shell never involved
             argv,
@@ -228,6 +233,9 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
     except OSError as exc:
         raise ProviderError("failed", f"cannot start {name}: {exc.strerror or exc}") from None
     track(proc)
+    pid_file = Path(raw) if (raw := os.environ.get(PID_FILE_ENV)) else None
+    if pid_file is not None:  # right after the start: the shortest window a kill can fall into
+        write_pid_file(pid_file, proc.pid)
     try:
         out, err = proc.communicate(stdin, timeout=timeout_s)
     except subprocess.TimeoutExpired:
@@ -237,6 +245,9 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
     except BaseException:
         kill_tree(proc)
         raise
+    finally:
+        if pid_file is not None:
+            pid_file.unlink(missing_ok=True)
     return _Result(proc.returncode, out or "", err or "")
 
 

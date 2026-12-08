@@ -19,7 +19,8 @@ the quiet time; when its audio is already gone (retention) that is impossible, s
 is marked ``incomplete`` and its outputs are rewritten to say so (``on_unprocessable``).
 
 ``stop()`` is bounded: running jobs get ``STOP_GRACE_S`` to finish, then their pipeline processes
-are killed and their sessions are left ``processing``, which the next queue (or the next
+are killed (with the hook run-command or the AI program they wait on, see ``_GROUP_PID_FILES``) and
+their sessions are left ``processing``, which the next queue (or the next
 ``start()``) puts back to ``queued``. A job never outlives the daemon as an orphan.
 
 Refine lane: with refine on, the pipeline stops after ``transcript.json`` (``refine_pending``). The
@@ -48,11 +49,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from pleed._proc import child_options, kill_group_of_file, kill_tree, python_child_env, reap, track
-from pleed.hooks import COMMAND_PID_FILE, HOOKS_FAILED
+from pleed.hooks import COMMAND_PID_FILE, HOOKS_FAILED, WEBHOOK_ATTEMPTS, WEBHOOK_BACKOFF_S, WEBHOOK_TIMEOUT_S
 from pleed.refine.reasons import lost_pass_reason
 from pleed.store import (
     REFINE_PARTIAL,
     REFINE_PENDING,
+    REFINE_PROVIDER_PID,
     REUSE_MARKERS,
     SessionInfo,
     SessionStore,
@@ -60,7 +62,7 @@ from pleed.store import (
 )
 
 if TYPE_CHECKING:
-    from pleed.config import Refine
+    from pleed.config import Hooks, Refine
 
 log = logging.getLogger(__name__)
 
@@ -72,11 +74,16 @@ ERROR_BYTES = 2048
 LOG_FILENAME = "pipeline.log"  # the stderr of a failed pipeline run, in the session directory
 REFINE_LOG = "refine.log"  # the stderr of a refine pass that failed or fell back (kept after the fallback)
 LOG_BYTES = 256 * 1024
-# The refine process gets the pass's own cap plus this, for the outputs and the hooks after it; past
-# that it is hung and is killed (then the fallback runs).
+# The refine process gets the pass's own cap plus this for the outputs, plus what the configured hooks
+# may take (``hook_budget_s``); past that it is hung and is killed (then the fallback runs).
 REFINE_GRACE_S = 300
 _ALL = sys.maxsize
 _PIPELINE_ARGV = (sys.executable, "-m", "pleed.pipeline.run")
+# Same value as ``pleed.refine.providers.PID_FILE_ENV`` (not imported: the queue stays light).
+_PROVIDER_PID_ENV = "PLEED_PROVIDER_PID_FILE"
+# Children that lead a process group of their own, out of reach of the kill of the job's process:
+# the hooks' run-command and the refine pass's AI program. Whoever kills a job kills these too.
+_GROUP_PID_FILES = (COMMAND_PID_FILE, REFINE_PROVIDER_PID)
 _REFINE_ARGV = (sys.executable, "-m", "pleed.refine.run")
 
 # What the owner can ask for (``plain`` is the lane's own fallback, always with a reason).
@@ -152,10 +159,11 @@ def kill_running_pipelines() -> int:
 
 
 def _stop_pipeline(proc: subprocess.Popen, session_dir: Path) -> None:
-    """Kill a pipeline process, its group and the hook run-command it may be waiting on (that one
-    leads a group of its own, so the pipeline's kill does not reach it)."""
+    """Kill a pipeline process, its group, and the hook run-command or AI program it may be waiting
+    on (each leads a group of its own, so the pipeline's kill does not reach it)."""
     kill_tree(proc)
-    kill_group_of_file(Path(session_dir) / COMMAND_PID_FILE)
+    for name in _GROUP_PID_FILES:
+        kill_group_of_file(Path(session_dir) / name)
 
 
 def subprocess_runner(
@@ -165,6 +173,7 @@ def subprocess_runner(
     argv: Sequence[str] | None = None,
     extra: Sequence[str] = (),
     log_name: str = LOG_FILENAME,
+    env: dict[str, str] | None = None,
 ) -> RunResult:
     """Run the pipeline for one session in a child process.
 
@@ -175,10 +184,11 @@ def subprocess_runner(
     ``<session_dir>/pipeline.log``; a successful run removes an old one. A job
     that outlives ``timeout`` seconds is killed with its whole process group and fails with the
     error ``"timeout"``. ``argv`` replaces the command (the session directory is appended, then
-    ``extra``); ``log_name`` replaces ``pipeline.log``. The result line's ``refine`` is ``"pending"``
-    (``refine_pending``) or the refine pass's summary.
+    ``extra``); ``log_name`` replaces ``pipeline.log``; ``env`` is added to the child's environment.
+    The result line's ``refine`` is ``"pending"`` (``refine_pending``) or the refine pass's summary.
     """
-    (Path(session_dir) / COMMAND_PID_FILE).unlink(missing_ok=True)  # a crashed run's: never trust it
+    for name in _GROUP_PID_FILES:  # a crashed run's: never trust them
+        (Path(session_dir) / name).unlink(missing_ok=True)
     try:
         proc = subprocess.Popen(
             _command(session_dir, argv, extra),
@@ -187,7 +197,7 @@ def subprocess_runner(
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=python_child_env(),
+            env={**python_child_env(), **(env or {})},
             **child_options(),
         )
     except OSError as exc:
@@ -291,6 +301,7 @@ def refine_runner(
         argv=argv if argv is not None else _REFINE_ARGV,
         extra=extra,
         log_name=REFINE_LOG if mode == "refine" else LOG_FILENAME,
+        env={_PROVIDER_PID_ENV: str(Path(session_dir) / REFINE_PROVIDER_PID)},
     )
 
 
@@ -334,6 +345,23 @@ def _saved_refine_settings() -> Refine:
     from pleed import config
 
     return config.load().refine
+
+
+def hook_budget_s(hooks_cfg: Hooks) -> float:
+    """The longest the configured hooks may take after the outputs: the run-command's own timeout and
+    every webhook attempt with the waits between them."""
+    budget = 0.0
+    if hooks_cfg.run_command:
+        budget += hooks_cfg.run_timeout_s
+    if hooks_cfg.webhook_url:
+        budget += WEBHOOK_ATTEMPTS * WEBHOOK_TIMEOUT_S + sum(WEBHOOK_BACKOFF_S)
+    return budget
+
+
+def _saved_hook_budget_s() -> float:
+    from pleed import config
+
+    return hook_budget_s(config.load().hooks)
 
 
 def _stored_transcript(session_dir: Path) -> dict[str, Any]:
@@ -532,6 +560,8 @@ def refine_problem(info: SessionInfo, session_dir: Path) -> str | None:
         return f"it is {info.state}: only a done session can be refined again"
     if info.excluded:
         return "it was excluded: nothing of it is kept"
+    if info.stale:
+        return "new data arrived: it is transcribed again first"
     if not (Path(session_dir) / "transcript.json").is_file():
         return "it has no stored transcript"
     return None
@@ -549,6 +579,7 @@ class JobQueue:
         on_unprocessable: Callable[[Path], None] = mark_outputs_incomplete,
         refine_runner: RefineRunner = refine_runner,
         refine_settings: Callable[[], Refine] = _saved_refine_settings,
+        hook_budget: Callable[[], float] = _saved_hook_budget_s,
     ) -> None:
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
@@ -560,11 +591,16 @@ class JobQueue:
         self._interval_s = interval_s
         self._on_unprocessable = on_unprocessable
         self._refine_settings = refine_settings
+        self._hook_budget = hook_budget
         self._tick_lock = threading.Lock()  # one dispatcher at a time
         self._guard = threading.Lock()  # protects _inflight and _refining
         self._idle = threading.Condition(self._guard)  # notified when a job leaves _inflight or _refining
         self._inflight: set[str] = set()  # STT jobs
         self._refining: set[str] = set()  # refine jobs (one at a time when threaded)
+        # Refines that finished but could not be recorded (the store failed): not run again until the
+        # next start, or the outputs and hooks would be redone every tick.
+        self._unrecorded: set[str] = set()
+        self._refine_again_lock = threading.Lock()
         self._abandon = False  # set by stop() when it kills running jobs: their results are dropped
         self._executor: ThreadPoolExecutor | None = None
         self._refine_executor: ThreadPoolExecutor | None = None
@@ -616,22 +652,25 @@ class JobQueue:
         ``NotRetryable`` with the reason when the session cannot (see ``refine_problem``)."""
         if mode not in REFINE_MODES:
             raise ValueError(f"unknown refine mode {mode!r}")
-        info = self.store.get(sid)  # UnknownSession for a missing id
-        session_dir = self.store.session_dir(sid)
-        problem = refine_problem(info, session_dir)
-        if problem is None:
-            with self._guard:
-                if info.id in self._inflight or info.id in self._refining:
-                    problem = "its last job is still being recorded"
-        if problem is not None:
-            raise NotRetryable(f"session {sid}: {problem}")
-        marker = session_dir / REFINE_PENDING
-        marker.write_text(mode, encoding="utf-8")  # first: a restart must find what was asked
-        if not self.store.set_state(
-            info.id, "processing", expect="done", phase="refine", error=None, done_at=None
-        ):
-            marker.unlink(missing_ok=True)
-            raise NotRetryable(f"session {sid} changed state meanwhile")
+        # One request at a time: another one's marker must not be overwritten, then removed when its
+        # move loses (the lane would then run without the mode that was asked). All of it is quick.
+        with self._refine_again_lock:
+            info = self.store.get(sid)  # UnknownSession for a missing id
+            session_dir = self.store.session_dir(sid)
+            problem = refine_problem(info, session_dir)
+            if problem is None:
+                with self._guard:
+                    if info.id in self._inflight or info.id in self._refining:
+                        problem = "its last job is still being recorded"
+            if problem is not None:
+                raise NotRetryable(f"session {sid}: {problem}")
+            marker = session_dir / REFINE_PENDING
+            marker.write_text(mode, encoding="utf-8")  # first: a restart must find what was asked
+            if not self.store.set_state(
+                info.id, "processing", expect="done", phase="refine", error=None, done_at=None
+            ):
+                marker.unlink(missing_ok=True)
+                raise NotRetryable(f"session {sid} changed state meanwhile")
         self._wake.set()
 
     def start(self) -> None:
@@ -758,7 +797,7 @@ class JobQueue:
         with self._guard:
             if executor is not None and self._refining:
                 return
-            busy = set(self._refining)
+            busy = self._refining | self._unrecorded
         waiting = (
             i for i in self.store.list(_ALL)
             if i.state == "processing" and i.phase == "refine" and i.id not in busy
@@ -821,7 +860,8 @@ class JobQueue:
             session_dir = self.store.session_dir(sid)
             try:
                 settings = self._refine_settings()
-                enabled, timeout = settings.enabled, settings.timeout_s + REFINE_GRACE_S
+                enabled = settings.enabled
+                timeout = settings.timeout_s + REFINE_GRACE_S + self._hook_budget()
             except Exception:  # unreadable settings: the pass itself will say so, then the fallback runs
                 log.exception("cannot read the refine settings")
                 enabled, timeout = True, DEFAULT_TIMEOUT_S
@@ -838,7 +878,16 @@ class JobQueue:
             if self._abandon and not result.ok:
                 log.warning("the refine of session %s was interrupted by shutdown; it resumes later", sid)
                 return
-            self._record(sid, result)
+            try:
+                self._record(sid, result)
+            except UnknownSession:
+                raise
+            except Exception:
+                with self._guard:
+                    self._unrecorded.add(sid)
+                log.exception(
+                    "could not record the refine of session %s; it is not run again until pleed restarts", sid
+                )
         except UnknownSession:
             log.warning("session %s disappeared while its refine ran", sid)
         except Exception:

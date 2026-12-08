@@ -72,6 +72,7 @@ __all__ = [
     "LOST_AUDIO_KIND",
     "REFINE_PARTIAL",
     "REFINE_PENDING",
+    "REFINE_PROVIDER_PID",
     "REUSE_MARKERS",
     "QUIET_AFTER_END_S",
     "QUIET_NO_END_S",
@@ -106,12 +107,15 @@ REUSE_MARKERS = ("outputs.failed", "hooks.failed")
 # ``session.json``, which belongs to the store's locks.)
 EXCLUDED_MARKER = "excluded"
 # The session waits for its refine pass (``pleed.refine.run`` removes it once the outputs are written).
-# Empty: the pipeline stopped for the automatic pass; else the mode the owner asked for (``refine``,
-# ``plain``, ``revert``), so a restart resumes what was asked.
+# ``refine`` or ``revert``: the mode the owner asked for, so a restart resumes what was asked; anything
+# else (empty, as the pipeline writes it) is the automatic pass.
 REFINE_PENDING = "refine.pending"
 # The refine pass's answered chunks, for resuming; they belong to one transcript, so a full
 # re-transcription drops them.
 REFINE_PARTIAL = "refine.partial.jsonl"
+# The pid of the AI program a refine pass is waiting on (``claude``, ``codex``, a command): it leads a
+# process group of its own, so whoever kills the refine process kills that group too.
+REFINE_PROVIDER_PID = "refine-provider.pid"
 # ``raw`` event kind the extension sends when it had to drop audio of the session.
 LOST_AUDIO_KIND = "lost_audio"
 

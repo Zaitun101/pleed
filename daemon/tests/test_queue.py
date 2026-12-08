@@ -13,14 +13,17 @@ import time
 
 import pytest
 
-from pleed.config import Refine
+from pleed import config
+from pleed.config import Hooks, Refine
 from pleed.queue import (
     _PIPELINE_ARGV,
     KILL_WAIT_S,
+    REFINE_GRACE_S,
     JobQueue,
     NotRetryable,
     RunResult,
     _command,
+    hook_budget_s,
     refine_runner,
     subprocess_runner,
 )
@@ -669,12 +672,19 @@ class PendingRunner(Runner):
 
 
 class RefineRunner:
+    # Every fake made in a test: ``_refine_invariants`` checks them after it. An assert inside the call
+    # would be caught by the queue (``_call`` turns any exception into a failed run) and never fail.
+    made: list[RefineRunner] = []
+
     def __init__(self, results=None):
         self.calls = []  # (session_dir, mode, reason, timeout)
         self.results = results or {}
+        self.violations = []
+        RefineRunner.made.append(self)
 
     def __call__(self, session_dir, mode, reason=None, *, timeout):
-        assert mode != "plain" or reason, "a fallback always says why"
+        if mode == "plain" and not reason:
+            self.violations.append("a fallback always says why")
         self.calls.append((session_dir, mode, reason, timeout))
         found = self.results.get(mode, REFINED if mode == "refine" else plain_result(reason))
         return found(session_dir) if callable(found) else found
@@ -682,6 +692,22 @@ class RefineRunner:
     @property
     def modes(self):
         return [c[1] for c in self.calls]
+
+
+@pytest.fixture(autouse=True)
+def _refine_invariants():
+    RefineRunner.made.clear()
+    yield
+    assert [v for fake in RefineRunner.made for v in fake.violations] == []
+
+
+def test_a_refine_invariant_broken_inside_the_queue_is_still_seen(store):
+    make_session(store, SID)
+    fake = RefineRunner()
+    JobQueue(store, no_stt, refine_runner=fake)  # the queue swallows exceptions of a runner
+    fake(store.root / SID, "plain", None, timeout=1)
+    assert fake.violations == ["a fallback always says why"]
+    fake.violations.clear()  # seen: the fixture must not fail this test
 
 
 def refine_on(timeout_s=600, enabled=True):
@@ -740,7 +766,8 @@ def test_refine_failure_falls_back_to_plain_done(store):
     assert refine.modes == ["refine", "plain"]
     _, _, reason, timeout = refine.calls[1]
     assert reason == "AI error"  # plain words in the call's language, never the stderr
-    assert {c[3] for c in refine.calls} == {900}  # refine.timeout_s + 300
+    # refine.timeout_s + 300 for the outputs + what the configured hooks may take (none here)
+    assert {c[3] for c in refine.calls} == {600 + REFINE_GRACE_S + hook_budget_s(Hooks())}
 
 
 def test_refine_timeout_falls_back_with_the_time_limit_in_the_call_language(store):
@@ -1145,3 +1172,160 @@ def test_a_pass_that_fell_back_keeps_why_in_the_refine_log(tmp_path):
     code = f"import sys; sys.stderr.write('chatter'); print({refined!r})"
     assert refine_runner(tmp_path, "refine", timeout=30, argv=[sys.executable, "-c", code]).ok
     assert not (tmp_path / "refine.log").exists()  # a full pass has nothing to explain: the old log goes
+
+
+# A refine child whose provider program hangs: the provider leads a session of its own (POSIX), out of
+# reach of the refine process's group kill, so only its pid file lets the queue reach it.
+PROVIDER_SLEEPER = (
+    "import os, sys\n"
+    "from pleed.refine.providers import CommandProvider\n"
+    "sleeper = (\"import os, sys, time; \"\n"
+    "    \"open(os.path.join(sys.argv[1], 'provider.pid'), 'w').write(str(os.getpid())); time.sleep(60)\")\n"
+    "CommandProvider([sys.executable, '-c', sleeper, sys.argv[1]]).complete('prompt', 60)\n"
+)
+
+
+def _provider_pid(session_dir):
+    path = session_dir / "provider.pid"
+    wait_for(lambda: path.exists() and path.read_text())
+    return int(path.read_text())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_a_refine_killed_at_its_cap_takes_the_provider_program_with_it(tmp_path):
+    argv = [sys.executable, "-c", PROVIDER_SLEEPER]
+    result = {}
+    worker = threading.Thread(
+        target=lambda: result.update(r=refine_runner(tmp_path, "refine", timeout=3, argv=argv))
+    )
+    worker.start()
+    pid = _provider_pid(tmp_path)
+    try:
+        worker.join(30)
+        assert result["r"].error == "timeout"
+        wait_for(lambda: pid_gone(pid))
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    assert not (tmp_path / "refine-provider.pid").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_stop_kills_the_provider_program_of_a_running_refine(store):
+    make_session(store, SID)
+
+    def hanging_refine(session_dir, mode, reason=None, *, timeout):
+        return refine_runner(
+            session_dir, mode, reason, timeout=timeout, argv=[sys.executable, "-c", PROVIDER_SLEEPER]
+        )
+
+    queue = JobQueue(
+        store, PendingRunner(store), refine_runner=hanging_refine, refine_settings=refine_on(),
+        clock=lambda: LATER, interval_s=0.01,
+    )  # fmt: skip
+    queue.start()
+    pid = None
+    try:
+        pid = _provider_pid(store.root / SID)
+        queue.stop(grace_s=0.2)
+        wait_for(lambda: pid_gone(pid))
+    finally:
+        queue.stop(grace_s=0)
+        if pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_the_queue_names_the_provider_pid_file_the_way_the_providers_read_it():
+    from pleed import queue as queue_module
+    from pleed.refine import providers
+
+    assert queue_module._PROVIDER_PID_ENV == providers.PID_FILE_ENV
+
+
+def test_hook_budget_counts_only_the_configured_hooks():
+    assert hook_budget_s(Hooks()) == 0
+    assert hook_budget_s(Hooks(run_command=["notify"], run_timeout_s=900)) == 900
+    webhook = hook_budget_s(Hooks(webhook_url="https://example.com/hook"))
+    assert webhook >= 3 * 15 + 2 + 8  # three attempts of 15 s and the waits between them
+    both = Hooks(run_command=["notify"], run_timeout_s=900, webhook_url="https://example.com/hook")
+    assert hook_budget_s(both) == 900 + webhook
+
+
+def test_the_refine_process_gets_the_hooks_time_on_top_of_its_cap(store):
+    # A slow run-command (an LLM summary, say) must not be killed as «timeout» because the pass used its cap.
+    config.save(config.Settings(hooks=Hooks(run_command=["notify"], run_timeout_s=1000)))
+    make_session(store, SID)
+    refine = RefineRunner()
+    queue = JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on(600))
+    queue.tick(LATER)
+    assert [c[3] for c in refine.calls] == [600 + REFINE_GRACE_S + 1000]
+
+
+def test_refine_again_refuses_a_session_that_got_new_data(store):
+    # Late data: it is transcribed again next (``_requeue_stale`` drops the markers), so an undo or a
+    # refine on the old text is pointless and its marker could be lost to that requeue.
+    done_with_transcript(store)
+    assert store.set_state(SID, "done", expect="done", stale=True)
+    queue = JobQueue(store, no_stt, refine_runner=RefineRunner(), refine_settings=refine_on())
+    with pytest.raises(NotRetryable, match="new data"):
+        queue.refine_again(SID, "revert")
+    assert not (store.root / SID / "refine.pending").exists()
+
+
+def test_concurrent_refine_again_requests_keep_the_first_ones_marker(store):
+    done_with_transcript(store)
+    queue = JobQueue(store, no_stt, refine_runner=RefineRunner(), refine_settings=refine_on())
+    real_set_state = store.set_state
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_first_move(sid, state, **kwargs):
+        if kwargs.get("phase") == "refine" and not entered.is_set():
+            entered.set()
+            release.wait(5)
+        return real_set_state(sid, state, **kwargs)
+
+    store.set_state = slow_first_move
+    errors = []
+
+    def ask(mode):
+        try:
+            queue.refine_again(SID, mode)
+        except NotRetryable as exc:
+            errors.append((mode, str(exc)))
+
+    first = threading.Thread(target=ask, args=("refine",))
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=ask, args=("revert",))
+    second.start()
+    second.join(0.3)  # without a lock it would overwrite the marker and win the move meanwhile
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert [mode for mode, _ in errors] == ["revert"]
+    assert (store.root / SID / "refine.pending").read_text(encoding="utf-8") == "refine"
+    assert store.get(SID).phase == "refine"
+
+
+def test_a_refine_whose_result_cannot_be_stored_is_not_run_again_and_again(store):
+    # The outputs and the hooks ran; while the store cannot record that, a redispatch every tick would
+    # run the hooks every few seconds. It waits for the next start instead.
+    make_session(store, SID)
+    refine = RefineRunner()
+    queue = JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on())
+    real_set_state = store.set_state
+
+    def broken_done(sid, state, **kwargs):
+        if state == "done":
+            raise OSError("disk full")
+        return real_set_state(sid, state, **kwargs)
+
+    store.set_state = broken_done
+    for k in range(3):
+        queue.tick(LATER + k)
+    assert refine.modes == ["refine"]
+    store.set_state = real_set_state
+    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on()).tick(LATER + 10)  # restart
+    assert refine.modes == ["refine", "refine"]
+    assert store.get(SID).state == "done"
