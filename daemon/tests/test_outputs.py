@@ -578,3 +578,77 @@ def test_json_round_trips_the_members(tmp_path):
     t = mixed_transcript()
     [path] = write_all(t, settings(tmp_path, {"type": "json"}))
     assert Transcript.model_validate_json(path.read_text(encoding="utf-8")) == t
+
+
+# ---- the refine header line -------------------------------------------------------------------
+
+
+def refined(status: str, language: str = "ru", **info) -> Transcript:
+    from pleed.model import RefineInfo
+
+    fields = {"provider": "Claude Code", "model": "haiku", "edits": 14, "chunks": 9, "chunks_done": 9}
+    return make_transcript(language=language, refine=RefineInfo(status=status, **{**fields, **info}))
+
+
+def header(t: Transcript, tmp_path: Path) -> list[str]:
+    [path] = write_all(t, settings(tmp_path))
+    lines = path.read_text(encoding="utf-8").split("\n")
+    at = lines.index("# Weekly sync")
+    assert lines[at + 1] == ""
+    return lines[: at - 1], lines[at + 2]
+
+
+@pytest.mark.parametrize(
+    ("t", "line"),
+    [
+        (refined("refined"), "Улучшено ИИ (haiku через Claude Code), 14 правок"),
+        (refined("refined", edits=1), "Улучшено ИИ (haiku через Claude Code), 1 правка"),
+        (refined("refined", edits=22), "Улучшено ИИ (haiku через Claude Code), 22 правки"),
+        (refined("refined", edits=11), "Улучшено ИИ (haiku через Claude Code), 11 правок"),
+        (refined("refined", model=""), "Улучшено ИИ (через Claude Code), 14 правок"),
+        (
+            refined("partial", chunks_done=6, reason="лимит времени"),
+            "Улучшено ИИ частично (haiku через Claude Code), 14 правок; 3 из 9 частей без ИИ (лимит времени)",
+        ),
+        (
+            refined("partial", chunks=21, chunks_done=20, reason=None),
+            "Улучшено ИИ частично (haiku через Claude Code), 14 правок; 1 из 21 части без ИИ",
+        ),
+        (refined("fallback", edits=0, reason="ключ отклонён"), "Без ИИ: ключ отклонён"),
+        (refined("fallback", edits=0, reason=None), "Без ИИ"),
+        (refined("reverted"), "Без ИИ: правки ИИ отменены"),
+        (refined("refined", "en", edits=1), "Refined by AI (haiku via Claude Code), 1 edit"),
+        (refined("refined", None), "Refined by AI (haiku via Claude Code), 14 edits"),
+        (
+            refined("partial", "en", chunks_done=8, reason="time limit"),
+            "Partly refined by AI (haiku via Claude Code), 14 edits; 1 of 9 parts without AI (time limit)",
+        ),
+        (refined("fallback", "en", reason="Codex was not found"), "Without AI: Codex was not found"),
+        (refined("reverted", "en"), "Without AI: AI edits reverted"),
+    ],
+)
+def test_refine_header_line_per_status(tmp_path, t, line):
+    _, shown = header(t, tmp_path)
+    assert shown == line
+
+
+def test_refine_in_the_frontmatter(tmp_path):
+    front, _ = header(refined("partial", provider="Codex", model="gpt-6-luna (low)", edits=3), tmp_path)
+    at = front.index("refine:")
+    assert front[at + 1 : at + 5] == [
+        "  status: partial",
+        "  provider: Codex",
+        "  model: gpt-6-luna (low)",
+        "  edits: 3",
+    ]
+
+
+def test_refine_line_is_escaped(tmp_path):
+    _, shown = header(refined("fallback", reason="run `claude` once *now*"), tmp_path)
+    assert shown == "Без ИИ: run \\`claude\\` once \\*now\\*"
+
+
+def test_no_refine_line_or_frontmatter_without_refine(tmp_path):
+    [path] = write_all(make_transcript(), settings(tmp_path))
+    text = path.read_text(encoding="utf-8")
+    assert "refine" not in text and "ИИ" not in text and "AI" not in text

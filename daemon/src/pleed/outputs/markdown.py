@@ -4,7 +4,9 @@ The text comes from a Jinja2 template, the packaged default or the user's own (`
 the output settings). Context: ``transcript`` (the model), ``speakers`` (id -> display name after
 aliases), ``blocks`` (consecutive segments of one speaker merged: ``speaker_id``, ``name``,
 ``start``, ``end`` as ``HH:MM:SS`` since the call started, ``text``) and ``meta`` (the frontmatter
-fields plus ``title``; ``meta.calendar`` is ``{label, event_title, invitees, agenda}`` or None).
+fields plus ``title``; ``meta.calendar`` is ``{label, event_title, invitees, agenda}`` or None;
+``meta.refine`` is ``{status, provider, model, edits}`` or None, ``meta.refine_line`` the sentence
+that says what the refine pass did, or None).
 The template runs in an immutable sandbox (it cannot change the transcript) and an undefined name
 is an error. Filters: ``yaml`` (frontmatter values), ``md_escape`` (names and
 titles in the text).
@@ -29,7 +31,7 @@ from pleed.model import Transcript
 from pleed.outputs.base import OutputError, display_names, is_pseudo
 from pleed.outputs.cues import hms
 
-__all__ = ["MarkdownWriter", "build_blocks", "build_meta"]
+__all__ = ["MarkdownWriter", "build_blocks", "build_meta", "refine_line"]
 
 _DEFAULT_TEMPLATE = "default.md.j2"
 _PLAIN = re.compile(r"^[^\W_][\w ./'()-]*$")  # only characters that are never special in YAML
@@ -93,6 +95,42 @@ def _duration_minutes(transcript: Transcript) -> int:
     return round(max(seconds, 0) / 60)
 
 
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def refine_line(transcript: Transcript) -> str | None:
+    """One sentence under the title on what the refine pass did, in the call's language (Russian or
+    English): «Улучшено ИИ (haiku через Claude Code), 14 правок», «Без ИИ: <причина>». None when
+    the pass never ran."""
+    info = transcript.refine
+    if info is None:
+        return None
+    ru = (transcript.language or "").lower().startswith("ru")
+    via = "через" if ru else "via"
+    who = " ".join(part for part in (info.model, f"{via} {info.provider}" if info.provider else "") if part)
+    who = f" ({who})" if who else ""
+    if ru:
+        edits = f"{info.edits} {_ru_plural(info.edits, 'правка', 'правки', 'правок')}"
+    else:
+        edits = f"{info.edits} edit{'' if info.edits == 1 else 's'}"
+    reason = f": {info.reason}" if info.reason else ""
+    if info.status == "refined":
+        return f"Улучшено ИИ{who}, {edits}" if ru else f"Refined by AI{who}, {edits}"
+    if info.status == "partial":
+        left = max(info.chunks - info.chunks_done, 0)
+        why = f" ({info.reason})" if info.reason else ""
+        if ru:
+            parts = "части" if info.chunks % 10 == 1 and info.chunks % 100 != 11 else "частей"
+            return f"Улучшено ИИ частично{who}, {edits}; {left} из {info.chunks} {parts} без ИИ{why}"
+        return f"Partly refined by AI{who}, {edits}; {left} of {info.chunks} parts without AI{why}"
+    if info.status == "reverted":
+        reason = reason or (": правки ИИ отменены" if ru else ": AI edits reverted")
+    return f"Без ИИ{reason}" if ru else f"Without AI{reason}"
+
+
 def build_meta(transcript: Transcript, names: Mapping[str, str]) -> dict[str, Any]:
     started = datetime.fromtimestamp(transcript.started_at / 1000)  # the machine's local zone
     participants = list(dict.fromkeys(names[s.id] for s in transcript.speakers if not is_pseudo(s)))
@@ -110,6 +148,11 @@ def build_meta(transcript: Transcript, names: Mapping[str, str]) -> dict[str, An
         "incomplete": transcript.incomplete,
         # {label, event_title, invitees, agenda} of the matched calendar event, or None.
         "calendar": transcript.calendar.model_dump() if transcript.calendar else None,
+        # {status, provider, model, edits} of the refine pass, or None when it never ran.
+        "refine": transcript.refine.model_dump(include={"status", "provider", "model", "edits"})
+        if transcript.refine
+        else None,
+        "refine_line": refine_line(transcript),
         "title": title,
     }
 

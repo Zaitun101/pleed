@@ -198,6 +198,9 @@ def _payload(transcript: Transcript, written: Sequence[Path], settings: Settings
         "started_at": _iso(transcript.started_at),
         "duration_s": _duration_s(transcript),
         "outputs": [str(p) for p in written],
+        # Whether the text is the refine pass's (fully or in part): a hook that keeps a copy knows
+        # which version it got, and a «Вернуть без ИИ» sends it again with false.
+        "refined": transcript.refine is not None and transcript.refine.status in ("refined", "partial"),
         "transcript": json.loads(shown),
     }
 
