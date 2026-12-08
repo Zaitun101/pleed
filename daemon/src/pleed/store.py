@@ -70,6 +70,8 @@ from pleed.protocol import (
 __all__ = [
     "EXCLUDED_MARKER",
     "LOST_AUDIO_KIND",
+    "REFINE_PARTIAL",
+    "REFINE_PENDING",
     "REUSE_MARKERS",
     "QUIET_AFTER_END_S",
     "QUIET_NO_END_S",
@@ -103,14 +105,25 @@ REUSE_MARKERS = ("outputs.failed", "hooks.failed")
 # has not stored the ``excluded`` meta yet. (The pipeline is another process: it never edits
 # ``session.json``, which belongs to the store's locks.)
 EXCLUDED_MARKER = "excluded"
+# The session waits for its refine pass (``pleed.refine.run`` removes it once the outputs are written).
+# Empty: the pipeline stopped for the automatic pass; else the mode the owner asked for (``refine``,
+# ``plain``, ``revert``), so a restart resumes what was asked.
+REFINE_PENDING = "refine.pending"
+# The refine pass's answered chunks, for resuming; they belong to one transcript, so a full
+# re-transcription drops them.
+REFINE_PARTIAL = "refine.partial.jsonl"
 # ``raw`` event kind the extension sends when it had to drop audio of the session.
 LOST_AUDIO_KIND = "lost_audio"
 
 State = Literal["recording", "ended", "queued", "processing", "done", "failed"]
 _STATES = frozenset({"recording", "ended", "queued", "processing", "done", "failed"})
 _SETTABLE_META = frozenset(
-    {"error", "outputs", "lost_audio", "incomplete", "title", "done_at", "stale", "hook_errors", "excluded"}
-)
+    {
+        "error", "outputs", "lost_audio", "incomplete", "title", "done_at", "stale", "hook_errors",
+        "excluded", "phase", "refine",
+    }
+)  # fmt: skip
+_PHASES = (None, "stt", "refine")
 _BATCH_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _T_HEADER = struct.Struct(">q")  # epoch ms prefixed to a pending chunk file
 _INT_KEYS = ("created_at", "joins", "last_write_ms", "last_t")
@@ -160,6 +173,11 @@ class SessionInfo(BaseModel):
     hook_errors: list[HookError] = []  # the last run's failed hooks; cleared by a clean re-run
     # The pipeline found the call on the exclude list: audio deleted, nothing written. Never reopened.
     excluded: bool = False
+    # What a ``processing`` session is doing: transcribing, or waiting for / in its refine pass (the
+    # queue's refine lane; a restart resumes it there). None in every other state.
+    phase: Literal["stt", "refine"] | None = None
+    # The last refine pass: {status, edits, reason, chunks, chunks_done}; None when refine never ran.
+    refine: dict[str, Any] | None = None
 
 
 def _check_sid(sid: str) -> None:
@@ -466,7 +484,8 @@ class SessionStore:
     def set_state(self, sid: str, state: str, *, expect: str | None = None, **meta: Any) -> bool:
         """Set the state and optionally ``error``, ``outputs``, ``lost_audio``, ``incomplete``,
         ``title``, ``stale``, ``hook_errors`` (list of ``{hook, error, at}``; ``[]`` clears it),
-        ``done_at`` (server epoch ms, or ``None`` to clear it).
+        ``done_at`` (server epoch ms, or ``None`` to clear it), ``phase`` (``stt`` / ``refine``; any
+        state but ``processing`` clears it), ``refine`` (a dict, or ``None``).
 
         With ``expect`` the change is a compare-and-set under the session lock: when the
         current state is not ``expect`` nothing changes and the result is ``False``.
@@ -481,6 +500,10 @@ class SessionStore:
             raise ValueError(f"cannot set {sorted(unknown)}")
         if meta.get("done_at") is not None:
             _check_now(meta["done_at"])
+        if meta.get("phase") not in _PHASES:
+            raise ValueError(f"invalid phase: {meta['phase']!r}")
+        if not isinstance(meta.get("refine"), (dict, type(None))):
+            raise ValueError(f"invalid refine: {meta['refine']!r}")
         if "hook_errors" in meta:
             meta["hook_errors"] = [HookError.model_validate(e).model_dump() for e in meta["hook_errors"]]
         canonical, _ = self._route(sid)
@@ -494,11 +517,14 @@ class SessionStore:
                 return False
             current["state"] = state
             current.update(meta)
+            if state != "processing" and "phase" in current:
+                current["phase"] = None  # only a running job has a phase
             excluded = meta.get("excluded") is True
             if excluded:
                 current.update(
-                    title="", meeting_code="", outputs=[], error=None, stale=False, incomplete=False
-                )
+                    title="", meeting_code="", outputs=[], error=None, stale=False, incomplete=False,
+                    refine=None,
+                )  # fmt: skip
                 current["hook_errors"] = []
             self._write_meta(canonical, current)
             if excluded:

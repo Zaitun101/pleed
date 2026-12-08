@@ -45,11 +45,21 @@ from pleed.cli_common import JsonOpt, YesOpt, _emit, _fail, _load_settings, _whe
 from pleed.cli_extension import extension_app
 from pleed.cli_i18n import LANGUAGES, pick_language
 from pleed.model import Transcript
-from pleed.queue import JobQueue, NotRetryable, has_audio, subprocess_runner
+from pleed.queue import (
+    REFINE_GRACE_S,
+    JobQueue,
+    NotRetryable,
+    RunResult,
+    finish_refine,
+    has_audio,
+    pending_mode,
+    refine_runner,
+    subprocess_runner,
+)
 from pleed.server import auth
 from pleed.server.app import create_app
 from pleed.service.windows import record_daemon, watch_stop_event
-from pleed.store import SessionStore, UnknownSession
+from pleed.store import REFINE_PARTIAL, REFINE_PENDING, SessionStore, UnknownSession
 from pleed.wizard_system import RealSystem
 from pleed.wizard_text import Texts
 from pleed.wizard_ui import RichUI
@@ -626,12 +636,26 @@ def retry(sid: str, as_json: JsonOpt = False) -> None:
         typer.echo(f"{sid}: {note}")
 
 
+def _refine_inline(store: SessionStore, sid: str) -> RunResult:
+    """The refine lane's work, here: the pass, or the recognised text when it fails (never ``failed``
+    for refine alone). The session shows its refine phase meanwhile."""
+    store.set_state(sid, "processing", expect="processing", phase="refine")
+    session_dir = store.session_dir(sid)
+    settings = config.load().refine
+    mode, reason = pending_mode(session_dir, settings.enabled)
+    return finish_refine(
+        session_dir, mode, reason, runner=refine_runner, timeout=settings.timeout_s + REFINE_GRACE_S
+    )
+
+
 def _run_inline(store: SessionStore, sid: str, state: str) -> dict[str, Any]:
     """Process one session in this process, marking it like the queue does."""
     if not store.set_state(sid, "processing", expect=state):
         raise _fail(f"session {sid} changed state meanwhile")
     try:
         result = subprocess_runner(store.session_dir(sid))  # kills its pipeline when interrupted
+        if result.ok and result.refine_pending:
+            result = _refine_inline(store, sid)
     except BaseException as exc:
         # Never leave the session stuck in `processing`: it stays retryable.
         error = "interrupted" if isinstance(exc, KeyboardInterrupt) else f"{type(exc).__name__}: {exc}"
@@ -646,6 +670,7 @@ def _run_inline(store: SessionStore, sid: str, state: str) -> dict[str, Any]:
             outputs=result.outputs,
             hook_errors=result.hook_errors,  # [] clears the errors of an earlier run
             excluded=result.excluded,
+            refine=result.refine,
             done_at=int(time.time() * 1000),
         )
     else:
@@ -676,9 +701,10 @@ def process(sid: str, as_json: JsonOpt = False) -> None:
             f"session {sid} has no audio any more (retention removed it), so it cannot be transcribed "
             f"again. `pleed retry {sid}` only redoes the outputs of a run that failed writing them."
         )
-    # A stale marker would make the pipeline reuse the old transcript instead of transcribing.
-    (session_dir / "outputs.failed").unlink(missing_ok=True)
-    (session_dir / hooks.HOOKS_FAILED).unlink(missing_ok=True)
+    # A stale marker would make the pipeline reuse the old transcript instead of transcribing; the old
+    # transcript's refine progress does not belong to the new one.
+    for name in ("outputs.failed", hooks.HOOKS_FAILED, REFINE_PENDING, REFINE_PARTIAL):
+        (session_dir / name).unlink(missing_ok=True)
     if state in ("failed", "done"):
         where = _requeue(store, sid)
         state = "queued"

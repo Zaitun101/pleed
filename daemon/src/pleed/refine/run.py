@@ -21,7 +21,8 @@ are never read from an answer: only the text of a segment the guard accepts chan
   needs audio or a provider.
 
 Run as ``python -m pleed.refine.run <session_dir> [--mode refine|plain|revert] [--reason TEXT]``: the
-last stdout line is the pipeline's result line plus ``"refine": {"status", "edits", "reason"}``.
+last stdout line is the pipeline's result line plus ``"refine": {"status", "edits", "reason", "chunks",
+"chunks_done"}``.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from pleed.pipeline.run import (
     TRANSCRIPT_FILENAME,
     _stdout_to_stderr,
     record_hook_results,
+    refine_summary,
     write_outputs,
     write_transcript,
 )
@@ -53,6 +55,8 @@ from pleed.refine.glossary import call_context, vocabulary
 from pleed.refine.guard import judge
 from pleed.refine.prompt import CHUNK, WHISPER_FAMILY, Line, build_prompt, parse_answer
 from pleed.refine.providers import CodexProvider, Provider, ProviderError, make_provider, resolve_codex_model
+from pleed.refine.reasons import GENERIC_REASON, REASONS, TIME_LIMIT, is_russian
+from pleed.store import REFINE_PARTIAL, REFINE_PENDING
 
 __all__ = [
     "CHUNK_TIMEOUT_S",
@@ -68,23 +72,10 @@ log = logging.getLogger("pleed.refine")
 
 Mode = Literal["refine", "plain", "revert"]
 
-PENDING_FILE = "refine.pending"  # the session waits for its refine pass (written by the queue)
-PARTIAL_FILE = "refine.partial.jsonl"  # answered chunks, for resuming
+PENDING_FILE = REFINE_PENDING  # the session waits for its refine pass (written by the pipeline or queue)
+PARTIAL_FILE = REFINE_PARTIAL  # answered chunks, for resuming
 CHUNK_TIMEOUT_S = 300.0  # one request; the bench answered a chunk in ~40 s
 MAX_FAILED_CHUNKS_IN_A_ROW = 3  # past this the provider is down, not unlucky: stop asking
-TIME_LIMIT = {"ru": "лимит времени", "en": "time limit"}
-# What the transcript says when the model could not help, by ``ProviderError.code``: a few plain words
-# (the CLI's or the server's own text goes only to the log). ``{name}`` is the provider's label.
-REASONS: dict[str, tuple[str, str]] = {
-    "not_logged_in": ("{name} не залогинен", "{name} is not logged in"),
-    "auth": ("ключ отклонён", "key rejected"),
-    "quota": ("лимит исчерпан", "usage limit reached"),
-    "not_found": ("программа или адрес не найдены", "program or address not found"),
-    "network": ("нет связи", "no connection"),
-    "timeout": ("не ответил вовремя", "did not answer in time"),
-    "bad_output": ("непонятный ответ", "unreadable answer"),
-}
-GENERIC_REASON = ("ошибка ИИ", "AI error")
 # The provider's name before one exists (it could not be made, or was never needed).
 _PROVIDER_LABELS = {"claude-code": "Claude Code", "codex": "Codex"}
 
@@ -302,7 +293,7 @@ def _ask_all(
         result.done += 1
 
     if result.done < result.chunks:
-        ru = (transcript.language or "").lower().startswith("ru")
+        ru = is_russian(transcript.language)
         if asker.first_error is not None:
             name = asker.made.label if asker.made else _PROVIDER_LABELS.get(settings.refine.provider, "AI")
             ru_text, en_text = REASONS.get(asker.first_error, GENERIC_REASON)
@@ -458,16 +449,11 @@ def main(argv: list[str] | None = None) -> int:
             transcript, written, hook_results = refine_session(
                 session_dir, config.load(), args.mode, reason=args.reason
             )
-        info = transcript.refine
         result = {
             "outputs": [str(p) for p in written],
             "error": None,
             "hook_errors": hooks.errors_of(hook_results),
-            "refine": {
-                "status": info.status if info else None,
-                "edits": info.edits if info else 0,
-                "reason": info.reason if info else None,
-            },
+            "refine": refine_summary(transcript.refine),
         }
         status = 0
     except (Exception, SystemExit) as exc:

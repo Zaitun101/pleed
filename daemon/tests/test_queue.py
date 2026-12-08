@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import signal
@@ -12,6 +13,7 @@ import time
 
 import pytest
 
+from pleed.config import Refine
 from pleed.queue import (
     _PIPELINE_ARGV,
     KILL_WAIT_S,
@@ -19,6 +21,7 @@ from pleed.queue import (
     NotRetryable,
     RunResult,
     _command,
+    refine_runner,
     subprocess_runner,
 )
 from pleed.store import SessionStore, UnknownSession
@@ -625,3 +628,357 @@ def test_a_failed_job_clears_the_stale_flag(store):
     JobQueue(store, runner).tick(LATER)
     info = store.get(SID)
     assert info.state == "failed" and not info.stale  # a retry processes everything anyway
+
+
+# --- refine lane --------------------------------------------------------------------------
+
+
+REFINED = RunResult(
+    ok=True,
+    outputs=["r.md"],
+    refine={"status": "refined", "edits": 3, "reason": None, "chunks": 1, "chunks_done": 1},
+)
+
+
+def plain_result(reason):
+    return RunResult(
+        ok=True,
+        outputs=["p.md"],
+        refine={"status": "fallback", "edits": 0, "reason": reason, "chunks": 0, "chunks_done": 0},
+    )
+
+
+def write_transcript(store, sid, language="en"):
+    (store.root / sid / "transcript.json").write_text(json.dumps({"language": language}), encoding="utf-8")
+
+
+class PendingRunner(Runner):
+    """The pipeline with refine on: writes ``transcript.json`` and the marker, no outputs."""
+
+    def __init__(self, store, language="en"):
+        super().__init__(RunResult(ok=True, refine_pending=True))
+        self.store = store
+        self.language = language
+        self.phases = []
+
+    def __call__(self, session_dir):
+        self.phases.append(self.store.get(session_dir.name).phase)
+        write_transcript(self.store, session_dir.name, self.language)
+        (session_dir / "refine.pending").write_text("", encoding="utf-8")
+        return super().__call__(session_dir)
+
+
+class RefineRunner:
+    def __init__(self, results=None):
+        self.calls = []  # (session_dir, mode, reason, timeout)
+        self.results = results or {}
+
+    def __call__(self, session_dir, mode, reason=None, *, timeout):
+        self.calls.append((session_dir, mode, reason, timeout))
+        found = self.results.get(mode, REFINED if mode == "refine" else plain_result(reason))
+        return found(session_dir) if callable(found) else found
+
+    @property
+    def modes(self):
+        return [c[1] for c in self.calls]
+
+
+def refine_on(timeout_s=600, enabled=True):
+    return lambda: Refine(enabled=enabled, timeout_s=timeout_s)
+
+
+def no_stt(session_dir):
+    raise AssertionError("the STT pipeline must not run")
+
+
+def test_refine_pending_goes_to_refine_lane_and_stt_lane_moves_on(store):
+    make_session(store, SID, started_at=T0, code="a")
+    make_session(store, SID2, started_at=T0 + 500, code="b")
+    gate, entered = threading.Event(), threading.Event()
+    pending = PendingRunner(store)
+
+    def stt(session_dir):
+        if session_dir.name == SID:
+            return pending(session_dir)
+        return RunResult(ok=True, outputs=["b.md"])
+
+    def refine(session_dir, mode, reason=None, *, timeout):
+        entered.set()
+        gate.wait(5)
+        return REFINED
+
+    queue = JobQueue(
+        store, stt, concurrency=1, refine_runner=refine, refine_settings=refine_on(),
+        clock=lambda: LATER, interval_s=0.01,
+    )  # fmt: skip
+    queue.start()
+    try:
+        wait_for(entered.is_set)
+        wait_for(lambda: store.get(SID2).state == "done")  # transcribed while SID's refine is held
+        info = store.get(SID)
+        assert (info.state, info.phase, info.outputs) == ("processing", "refine", [])
+        gate.set()
+        wait_for(lambda: store.get(SID).state == "done")
+    finally:
+        gate.set()
+        queue.stop()
+    info = store.get(SID)
+    assert info.phase is None and info.outputs == ["r.md"] and info.error is None
+    assert info.refine == REFINED.refine
+    assert pending.phases == ["stt"]
+
+
+def test_refine_failure_falls_back_to_plain_done(store):
+    make_session(store, SID)
+    refine = RefineRunner({"refine": RunResult(ok=False, error="Traceback: KeyError 'sk-secret'")})
+    queue = JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on(600))
+    queue.tick(LATER)
+    info = store.get(SID)
+    assert (info.state, info.error, info.phase) == ("done", None, None)
+    assert info.refine["status"] == "fallback"
+    assert refine.modes == ["refine", "plain"]
+    _, _, reason, timeout = refine.calls[1]
+    assert reason == "AI error"  # plain words in the call's language, never the stderr
+    assert {c[3] for c in refine.calls} == {900}  # refine.timeout_s + 300
+
+
+def test_refine_timeout_falls_back_with_the_time_limit_in_the_call_language(store):
+    make_session(store, SID)
+    refine = RefineRunner({"refine": RunResult(ok=False, error="timeout")})
+    queue = JobQueue(store, PendingRunner(store, "ru"), refine_runner=refine, refine_settings=refine_on())
+    queue.tick(LATER)
+    assert store.get(SID).state == "done"
+    assert refine.calls[1][1:3] == ("plain", "лимит времени")
+
+
+def test_refine_and_plain_both_fail_is_failed(store):
+    make_session(store, SID)
+    refine = RefineRunner(
+        {"refine": RunResult(ok=False, error="boom"), "plain": RunResult(ok=False, error="disk full")}
+    )
+    JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    info = store.get(SID)
+    assert (info.state, info.error, info.phase) == ("failed", "disk full", None)
+
+
+def test_refine_crash_falls_back_too(store):
+    make_session(store, SID)
+
+    def crash(session_dir):
+        raise RuntimeError("kaput")
+
+    refine = RefineRunner({"refine": crash})
+    JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert store.get(SID).state == "done"
+    assert refine.modes == ["refine", "plain"]
+
+
+def test_refine_off_never_reaches_the_refine_runner(store):
+    make_session(store, SID)
+
+    def refine(*a, **kw):
+        raise AssertionError("refine must not run")
+
+    JobQueue(store, Runner(), refine_runner=refine, refine_settings=refine_on(enabled=False)).tick(LATER)
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.refine, info.phase) == ("done", ["out.md", "out.json"], None, None)
+
+
+def test_restart_resumes_refine_without_stt(store):
+    make_session(store, SID)
+    write_transcript(store, SID)
+    (store.root / SID / "refine.pending").write_text("", encoding="utf-8")
+    store.set_state(SID, "processing", phase="refine")  # the daemon died during the refine
+    refine = RefineRunner()
+    queue = JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on())
+    assert (store.get(SID).state, store.get(SID).phase) == ("processing", "refine")  # not re-queued
+    queue.tick(NOW)
+    assert refine.modes == ["refine"]
+    assert store.get(SID).state == "done"
+
+
+def test_start_resumes_refine_in_its_lane(store):
+    make_session(store, SID)
+    write_transcript(store, SID)
+    refine = RefineRunner()
+    queue = JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on(), interval_s=0.01)
+    store.set_state(SID, "processing", phase="refine")
+    queue.start()
+    try:
+        wait_for(lambda: store.get(SID).state == "done")
+    finally:
+        queue.stop()
+    assert refine.modes == ["refine"]
+
+
+def test_pending_refine_runs_plain_when_refine_was_turned_off_meanwhile(store):
+    make_session(store, SID)
+    write_transcript(store, SID)
+    (store.root / SID / "refine.pending").write_text("", encoding="utf-8")
+    store.set_state(SID, "processing", phase="refine")
+    refine = RefineRunner()
+    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on(enabled=False)).tick(NOW)
+    assert [c[1:3] for c in refine.calls] == [("plain", None)]
+
+
+def test_late_data_during_stt_skips_the_refine_and_runs_again(store):
+    make_session(store, SID)
+    pending = PendingRunner(store)
+
+    def stt(session_dir):
+        store.append_events(SID, [{"type": "title", "t": T0 + 1, "title": "Later"}], now_ms=NOW)
+        return pending(session_dir)
+
+    def refine(*a, **kw):
+        raise AssertionError("an outdated transcript is not refined")
+
+    JobQueue(store, stt, refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    info = store.get(SID)
+    assert (info.state, info.stale, info.phase) == ("ended", False, None)
+    assert not (store.root / SID / "refine.pending").exists()
+
+
+def done_with_transcript(store, sid=SID, language="en"):
+    make_session(store, sid)
+    JobQueue(store, Runner(), refine_runner=RefineRunner(), refine_settings=refine_on(enabled=False)).tick(
+        LATER
+    )
+    write_transcript(store, sid, language)
+    assert store.get(sid).state == "done"
+
+
+def test_refine_again_revert_without_audio(store):
+    done_with_transcript(store)
+    shutil.rmtree(store.root / SID / "streams")  # retention removed the audio
+    refine = RefineRunner({"revert": plain_result(None)})
+    queue = JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on())
+    queue.refine_again(SID, "revert")
+    info = store.get(SID)
+    assert (info.state, info.phase, info.done_at) == ("processing", "refine", None)
+    queue.tick(LATER)
+    assert [c[1] for c in refine.calls] == ["revert"]
+    assert store.get(SID).state == "done"
+
+
+def test_refine_again_mode_survives_a_restart(store):
+    done_with_transcript(store)
+    JobQueue(store, no_stt, refine_runner=RefineRunner(), refine_settings=refine_on()).refine_again(
+        SID, "revert"
+    )
+    refine = RefineRunner()
+    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert refine.modes == ["revert"]
+
+
+def test_refine_again_refine_runs_even_with_refine_turned_off(store):
+    done_with_transcript(store)
+    refine = RefineRunner()
+    queue = JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on(enabled=False))
+    queue.refine_again(SID, "refine")
+    queue.tick(LATER)
+    assert refine.modes == ["refine"]
+
+
+@pytest.mark.parametrize("state", ["recording", "ended", "queued", "processing", "failed"])
+def test_refine_again_refused_while_processing(store, state):
+    done_with_transcript(store)
+    queue = JobQueue(store, no_stt, refine_runner=RefineRunner(), refine_settings=refine_on())
+    store.set_state(SID, state)
+    with pytest.raises(NotRetryable):
+        queue.refine_again(SID, "refine")
+    assert store.get(SID).state == state
+
+
+def test_refine_again_refused_without_a_transcript(store):
+    done_with_transcript(store)
+    (store.root / SID / "transcript.json").unlink()
+    queue = JobQueue(store, no_stt, refine_runner=RefineRunner(), refine_settings=refine_on())
+    with pytest.raises(NotRetryable, match="transcript"):
+        queue.refine_again(SID, "revert")
+    assert not (store.root / SID / "refine.pending").exists()
+
+
+def test_refine_again_refused_for_an_excluded_call(store):
+    make_session(store, SID)
+    JobQueue(store, Runner(RunResult(ok=True, excluded=True))).tick(LATER)
+    with pytest.raises(NotRetryable, match="excluded"):
+        JobQueue(store, no_stt).refine_again(SID, "refine")
+
+
+def test_refine_again_refuses_an_unknown_mode(store):
+    done_with_transcript(store)
+    with pytest.raises(ValueError):
+        JobQueue(store, no_stt).refine_again(SID, "louder")
+
+
+def test_retry_full_reprocess_drops_the_refine_files(store):
+    done_with_transcript(store)
+    for name in ("refine.pending", "refine.partial.jsonl"):
+        (store.root / SID / name).write_text("x", encoding="utf-8")
+    JobQueue(store, Runner()).retry(SID)
+    assert not (store.root / SID / "refine.pending").exists()
+    assert not (store.root / SID / "refine.partial.jsonl").exists()
+    assert store.get(SID).refine is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_stop_kills_a_running_refine_and_the_next_start_resumes_it(store):
+    make_session(store, SID)
+    pid_file = store.root / SID / "child.pid"
+
+    def sleeping_refine(session_dir, mode, reason=None, *, timeout):
+        return refine_runner(session_dir, mode, reason, timeout=timeout, argv=[sys.executable, "-c", SLEEPER])
+
+    queue = JobQueue(
+        store, PendingRunner(store), refine_runner=sleeping_refine, refine_settings=refine_on(),
+        clock=lambda: LATER, interval_s=0.01,
+    )  # fmt: skip
+    queue.start()
+    pids = []
+    try:
+        wait_for(lambda: pid_file.exists() and pid_file.read_text())
+        pids = [int(p) for p in pid_file.read_text().split()]
+        queue.stop(grace_s=0.2)
+    finally:
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+    assert all(pid_gone(pid) for pid in pids)
+    info = store.get(SID)
+    assert (info.state, info.phase, info.error) == ("processing", "refine", None)  # no fallback ran
+    refine = RefineRunner()
+    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert refine.modes == ["refine"]
+
+
+def test_subprocess_runner_reports_refine_pending_and_the_refine_summary(tmp_path):
+    pending = run(tmp_path, 'print(\'{"outputs": [], "error": null, "refine": "pending"}\')')
+    assert pending.ok and pending.refine_pending and pending.refine is None
+    code = (
+        "import json; print(json.dumps({'outputs': ['a.md'], 'error': None, 'refine': "
+        "{'status': 'partial', 'edits': 4, 'reason': 'time limit', 'chunks': 9, 'chunks_done': 3, 'x': 1}}))"
+    )
+    done = run(tmp_path, code)
+    assert done.ok and not done.refine_pending
+    assert done.refine == {
+        "status": "partial",
+        "edits": 4,
+        "reason": "time limit",
+        "chunks": 9,
+        "chunks_done": 3,
+    }
+
+
+def test_refine_runner_passes_the_mode_and_reason_after_the_session_dir(tmp_path):
+    code = "import json, sys; print(json.dumps({'outputs': sys.argv[1:], 'error': None}))"
+    result = refine_runner(tmp_path, "plain", "-AI error", timeout=30, argv=[sys.executable, "-c", code])
+    assert result.outputs == [str(tmp_path), "--mode=plain", "--reason=-AI error"]
+
+
+def test_a_failed_refine_keeps_its_own_log_after_the_fallback(tmp_path):
+    code = "import sys; sys.stderr.write('provider said no'); sys.exit(1)"
+    failed = refine_runner(tmp_path, "refine", timeout=30, argv=[sys.executable, "-c", code])
+    assert not failed.ok and "refine.log" in failed.error
+    ok = 'print(\'{"outputs": [], "error": null}\')'
+    assert refine_runner(tmp_path, "plain", "AI error", timeout=30, argv=[sys.executable, "-c", ok]).ok
+    assert "provider said no" in (tmp_path / "refine.log").read_text()

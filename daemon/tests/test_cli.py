@@ -417,6 +417,40 @@ def test_process_done_session_is_a_full_reprocess(no_daemon, monkeypatch):
     assert not (store.session_dir(SID) / "outputs.failed").exists()
 
 
+def test_process_here_finishes_a_pending_refine_with_the_fallback(no_daemon, monkeypatch):
+    store = make_session(SID, "done", outputs=["old.md"])
+    add_audio(store, SID)
+    session_dir = store.session_dir(SID)
+    (session_dir / "refine.partial.jsonl").write_text("{}", encoding="utf-8")  # of the old transcript
+    config.save(config.Settings.model_validate({"refine": {"enabled": True, "timeout_s": 600}}))
+
+    def fake_pipeline(d):  # refine on: transcript.json and the marker, no outputs
+        (d / "transcript.json").write_text('{"language": "en"}', encoding="utf-8")
+        (d / "refine.pending").write_text("", encoding="utf-8")
+        return RunResult(ok=True, refine_pending=True)
+
+    monkeypatch.setattr(cli_module, "subprocess_runner", fake_pipeline)
+    calls = []
+
+    def fake_refine(d, mode, reason=None, *, timeout):
+        calls.append((mode, reason, store.get(SID).phase, timeout))
+        if mode == "refine":
+            return RunResult(ok=False, error="timeout")
+        return RunResult(
+            ok=True, outputs=["new.md"], refine={"status": "fallback", "edits": 0, "reason": reason}
+        )
+
+    monkeypatch.setattr(cli_module, "refine_runner", fake_refine)
+    result = invoke("process", SID, "--json")
+    assert result.exit_code == 0, result.output
+    assert calls == [("refine", None, "refine", 900), ("plain", "time limit", "refine", 900)]
+    assert not (session_dir / "refine.partial.jsonl").exists()  # a full re-transcription resets refine
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.phase) == ("done", ["new.md"], None)
+    assert info.refine["status"] == "fallback"
+    assert json.loads(result.stdout)["outputs"] == ["new.md"]
+
+
 @pytest.mark.parametrize("state", ["done", "failed", "ended"])
 def test_process_without_audio_is_refused_before_touching_anything(no_daemon, monkeypatch, state):
     store = make_session(SID, state, outputs=["old.md"])

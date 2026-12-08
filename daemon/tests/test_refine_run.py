@@ -690,11 +690,23 @@ def test_main_prints_the_result_line(session, tmp_path, calls, monkeypatch, caps
     result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert result["error"] is None and result["hook_errors"] == []
     assert len(result["outputs"]) == 2
-    assert result["refine"] == {"status": "refined", "edits": 100, "reason": None}
+    assert result["refine"] == {
+        "status": "refined",
+        "edits": 100,
+        "reason": None,
+        "chunks": 3,
+        "chunks_done": 3,
+    }
 
     assert refine_run.main([str(session), "--mode", "plain", "--reason", "refine is off"]) == 0
     result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert result["refine"] == {"status": "fallback", "edits": 0, "reason": "refine is off"}
+    assert result["refine"] == {
+        "status": "fallback",
+        "edits": 0,
+        "reason": "refine is off",
+        "chunks": 0,
+        "chunks_done": 0,
+    }
 
 
 def test_main_reports_an_error_with_status_1(tmp_path, monkeypatch, capsys):
