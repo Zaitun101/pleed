@@ -674,6 +674,7 @@ class RefineRunner:
         self.results = results or {}
 
     def __call__(self, session_dir, mode, reason=None, *, timeout):
+        assert mode != "plain" or reason, "a fallback always says why"
         self.calls.append((session_dir, mode, reason, timeout))
         found = self.results.get(mode, REFINED if mode == "refine" else plain_result(reason))
         return found(session_dir) if callable(found) else found
@@ -811,14 +812,98 @@ def test_start_resumes_refine_in_its_lane(store):
     assert refine.modes == ["refine"]
 
 
-def test_pending_refine_runs_plain_when_refine_was_turned_off_meanwhile(store):
+def test_refine_turned_off_while_waiting_writes_the_outputs_as_the_pipeline_does(store):
+    make_session(store, SID)
+    write_transcript(store, SID)
+    (store.root / SID / "refine.pending").write_text("", encoding="utf-8")
+    store.set_state(SID, "processing", phase="refine")
+    seen = []
+
+    def pipeline(session_dir):  # reuses transcript.json (refine None): no «without AI» line
+        seen.append((session_dir / "outputs.failed").exists())
+        return RunResult(ok=True, outputs=["x.md"])
+
+    refine = RefineRunner()
+    JobQueue(store, pipeline, refine_runner=refine, refine_settings=refine_on(enabled=False)).tick(NOW)
+    assert refine.calls == [] and seen == [True]
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.refine) == ("done", ["x.md"], None)
+
+
+def test_refine_turned_back_on_before_the_lane_ran_refines_after_all(store):
     make_session(store, SID)
     write_transcript(store, SID)
     (store.root / SID / "refine.pending").write_text("", encoding="utf-8")
     store.set_state(SID, "processing", phase="refine")
     refine = RefineRunner()
-    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on(enabled=False)).tick(NOW)
-    assert [c[1:3] for c in refine.calls] == [("plain", None)]
+    pipeline = Runner(RunResult(ok=True, refine_pending=True))  # the settings changed again meanwhile
+    JobQueue(store, pipeline, refine_runner=refine, refine_settings=refine_on(enabled=False)).tick(NOW)
+    assert refine.modes == ["refine"] and store.get(SID).state == "done"
+
+
+def refined_transcript(session_dir, status="refined"):
+    summary = {"status": status, "provider": "Claude Code", "model": "haiku", "edits": 2,
+               "guarded": 0, "chunks": 1, "chunks_done": 1, "reason": None}  # fmt: skip
+    (session_dir / "transcript.json").write_text(
+        json.dumps({"language": "en", "refine": summary}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("marker_written", [True, False])
+def test_an_output_failure_after_the_pass_is_not_a_fallback(store, marker_written):
+    make_session(store, SID)
+
+    def outputs_fail(session_dir):  # the pass finished, writing the outputs did not
+        refined_transcript(session_dir)
+        if marker_written:
+            (session_dir / "outputs.failed").touch()
+        return RunResult(ok=False, error="outputs: disk full")
+
+    refine = RefineRunner({"refine": outputs_fail})
+    JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert refine.modes == ["refine"]  # the refined transcript is not overwritten by plain text
+    info = store.get(SID)
+    assert (info.state, info.error) == ("failed", "outputs: disk full")
+    session_dir = store.root / SID
+    assert (session_dir / "outputs.failed").exists()  # the retry writes the refined text
+    assert json.loads((session_dir / "transcript.json").read_text())["refine"]["status"] == "refined"
+
+
+def test_a_kill_during_the_hooks_after_the_pass_keeps_the_refined_outputs(store):
+    from pleed import config
+
+    config.save(config.Settings.model_validate({"hooks": {"run_command": ["true"]}}))
+    make_session(store, SID)
+
+    def killed_in_hooks(session_dir):  # outputs written, marker removed, then the cap came
+        refined_transcript(session_dir, status="partial")
+        (session_dir / "outputs.json").write_text(
+            json.dumps({"0:markdown": {"path": "/out/a.md"}, "1:json": {"path": "/out/a.json"}}),
+            encoding="utf-8",
+        )
+        (session_dir / "refine.pending").unlink()
+        return RunResult(ok=False, error="timeout")
+
+    refine = RefineRunner({"refine": killed_in_hooks})
+    JobQueue(store, PendingRunner(store), refine_runner=refine, refine_settings=refine_on()).tick(LATER)
+    assert refine.modes == ["refine"]
+    info = store.get(SID)
+    assert (info.state, info.outputs, info.phase) == ("done", ["/out/a.md", "/out/a.json"], None)
+    assert info.refine["status"] == "partial" and info.refine["edits"] == 2
+    assert [(e.hook, e.error) for e in info.hook_errors] == [("run_command", "timeout")]
+    assert json.loads((store.root / SID / "hooks.failed").read_text()) == ["run_command"]
+
+
+def test_a_missing_marker_after_a_fallback_reruns_it_with_a_reason(store):
+    make_session(store, SID)
+    session_dir = store.root / SID
+    (session_dir / "transcript.json").write_text(
+        json.dumps({"language": "ru", "refine": {"status": "fallback", "reason": None}}), encoding="utf-8"
+    )
+    store.set_state(SID, "processing", phase="refine")
+    refine = RefineRunner()
+    JobQueue(store, no_stt, refine_runner=refine, refine_settings=refine_on()).tick(NOW)
+    assert [c[1:3] for c in refine.calls] == [("plain", "ошибка ИИ")]
 
 
 def test_late_data_during_stt_skips_the_refine_and_runs_again(store):
@@ -905,10 +990,12 @@ def test_refine_again_refused_for_an_excluded_call(store):
         JobQueue(store, no_stt).refine_again(SID, "refine")
 
 
-def test_refine_again_refuses_an_unknown_mode(store):
+@pytest.mark.parametrize("mode", ["louder", "plain"])  # plain is the lane's own, always with a reason
+def test_refine_again_refuses_an_unknown_mode(store, mode):
     done_with_transcript(store)
     with pytest.raises(ValueError):
-        JobQueue(store, no_stt).refine_again(SID, "louder")
+        JobQueue(store, no_stt).refine_again(SID, mode)
+    assert store.get(SID).state == "done"
 
 
 def test_retry_full_reprocess_drops_the_refine_files(store):

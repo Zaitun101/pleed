@@ -55,7 +55,7 @@ from pleed.refine.glossary import call_context, vocabulary
 from pleed.refine.guard import judge
 from pleed.refine.prompt import CHUNK, WHISPER_FAMILY, Line, build_prompt, parse_answer
 from pleed.refine.providers import CodexProvider, Provider, ProviderError, make_provider, resolve_codex_model
-from pleed.refine.reasons import GENERIC_REASON, REASONS, TIME_LIMIT, is_russian
+from pleed.refine.reasons import GENERIC_REASON, REASONS, TIME_LIMIT, is_russian, lost_pass_reason
 from pleed.store import REFINE_PARTIAL, REFINE_PENDING
 
 __all__ = [
@@ -370,6 +370,8 @@ def _unrefine(transcript: Transcript, mode: Mode, reason: str | None) -> tuple[l
         main, second = _texts(seg, transcript)
         segments.append(_with_text(seg, transcript, _unrefined(main, second), False))
     previous = transcript.refine
+    if mode == "plain" and not reason:  # a fallback always says why: never a bare «Без ИИ»
+        reason = lost_pass_reason(transcript.language, timed_out=False)
     if mode == "revert" and previous is not None:
         info = previous.model_copy(update={"status": "reverted", "reason": reason})
     else:

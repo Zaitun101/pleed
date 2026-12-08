@@ -552,6 +552,15 @@ def test_revert_restores_main_text_and_reruns_hooks(session, tmp_path, calls):
     assert again.refine.status == "refined" and again.segments[7].text == fixed(7)
 
 
+def test_plain_mode_without_a_reason_still_says_why(tmp_path, calls):
+    """A fallback never reads «Без ИИ» with nothing after it."""
+    d = tmp_path / "s"
+    d.mkdir()
+    write_transcript(d, make_transcript(2))
+    transcript, _, _ = refine_session(d, make_settings(tmp_path), "plain", provider=NoCalls())
+    assert transcript.refine.status == "fallback" and transcript.refine.reason == "ошибка ИИ"
+
+
 def test_plain_mode_writes_the_recognised_text_without_asking(tmp_path, calls):
     d = tmp_path / "s"
     d.mkdir()

@@ -644,7 +644,12 @@ def _refine_inline(store: SessionStore, sid: str) -> RunResult:
     settings = config.load().refine
     mode, reason = pending_mode(session_dir, settings.enabled)
     return finish_refine(
-        session_dir, mode, reason, runner=refine_runner, timeout=settings.timeout_s + REFINE_GRACE_S
+        session_dir,
+        mode,
+        reason,
+        runner=refine_runner,
+        pipeline=subprocess_runner,
+        timeout=settings.timeout_s + REFINE_GRACE_S,
     )
 
 
