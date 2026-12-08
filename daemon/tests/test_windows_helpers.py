@@ -11,7 +11,6 @@ import types
 import pytest
 
 from pleed import _fs, _proc
-from pleed.server import auth
 
 # ---- _fs.replace -------------------------------------------------------------------------------
 
@@ -90,7 +89,7 @@ def test_replace_off_windows_is_os_replace(tmp_path, monkeypatch):
     assert not (tmp_path / "a").exists()
 
 
-# ---- the pairing-file lock on Windows ----------------------------------------------------------
+# ---- the cross-process file lock on Windows ----------------------------------------------------
 
 
 def test_lock_windows_retries_until_byte_0_is_locked(tmp_path, monkeypatch):
@@ -103,11 +102,11 @@ def test_lock_windows_retries_until_byte_0_is_locked(tmp_path, monkeypatch):
 
     fake = types.SimpleNamespace(LK_NBLCK=2, locking=locking)
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(auth.time, "sleep", lambda s: None)
+    monkeypatch.setattr(_fs.time, "sleep", lambda s: None)
     fd = os.open(tmp_path / "lock", os.O_RDWR | os.O_CREAT)
     try:
         os.write(fd, b"xyz")  # the position moved: the lock must still be on byte 0
-        auth._lock_windows(fd)
+        _fs._lock_windows(fd)
     finally:
         os.close(fd)
     assert len(calls) == 3
