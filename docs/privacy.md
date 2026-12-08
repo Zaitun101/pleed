@@ -6,11 +6,12 @@ pleed records other people's voices, so here is exactly what it keeps, where, fo
 
 ## What leaves your computer
 
-Nothing about you or your calls. pleed has no telemetry, no analytics, no accounts and no update check; the only request it makes on its own is the download of the signed Firefox extension described below. Three things you can turn on send data out, each only to the place you chose:
+Nothing about you or your calls. pleed has no telemetry, no analytics, no accounts and no update check; the only request it makes on its own is the download of the signed Firefox extension described below. Four things you can turn on send data out, each only to the place you chose:
 
 | You configure | What is sent | To whom |
 |---|---|---|
 | A cloud engine (`openai`, `groq`, `deepgram`, `elevenlabs`) | the audio of each utterance (up to about 28 seconds, 16 kHz mono) and, when set, the language. Never the call title, names or link. | that provider, over HTTPS. Their terms: [engines.md](engines.md#cloud-engines) |
+| [Improve with AI](ai-refine.md) (`refine.enabled`) with Claude Code, Codex or a cloud API | the text of each line as recognised, with the speaker's display name; your glossary; your name, aliases, the participants' names, the calendar event's title and invitees. Never the audio. With Ollama, LM Studio or another `localhost` address nothing leaves; your own command gets the same text on its input. A cloud second engine (`refine.second_engine`) sends the audio of each line, like a cloud engine. | Anthropic (Claude Code), OpenAI (Codex) or the service you picked, under your own account or key ([details](ai-refine.md#what-leaves-your-computer)) |
 | A webhook (`hooks.webhook_url`) | a summary of each transcript and the full transcript as JSON | the address you set |
 | A calendar | nothing about your calls: pleed downloads the calendar feed every 10 minutes | your calendar provider |
 
@@ -31,6 +32,8 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Recorded audio | `sessions/<id>/streams/` in the data folder, one file per participant track (WebM/Opus, 32 kbit/s) | deleted `recording.retention_days` (default 30) days after the call is processed, or right after with `keep_audio = false`. Audio of a call that is not finished processing is kept, a retry needs it. |
 | Call events | `sessions/<id>/events.jsonl` and `session.json` in the data folder: who was in the call and when they spoke, by platform ids and names, the title | not deleted automatically (small; needed to process the call again) |
 | Internal transcript | `sessions/<id>/transcript.json` in the data folder | not deleted automatically |
+| AI refine progress | `sessions/<id>/refine.partial.jsonl` in the data folder: the model's answers per line, so a stopped pass resumes and **Improve again** needs no new request | not deleted automatically; a new transcription of the call drops it |
+| Glossary suggestions | `glossary-suggestions.json` in the data folder: words the AI wrote that no engine heard, and in which calls | not deleted automatically; capped at 2000 words, the least seen go first |
 | Your transcripts | the output folders you chose (default `~/pleed/transcripts`) | never deleted by pleed, not even by `pleed uninstall` |
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
 | Bundled extension | `extension/` in the data folder (with `pleed-signed.xpi`, the Mozilla-signed Firefox build, when one was downloaded) | replaced on each update |

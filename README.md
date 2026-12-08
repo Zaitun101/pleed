@@ -2,7 +2,7 @@
 
 [Русская версия](README.ru.md)
 
-pleed turns your browser calls into transcripts where every line is under the right name, made on your own computer. A browser extension records each participant of the call as a separate audio track from inside the call page; a small background program on your machine transcribes each track and writes the transcript to a folder you choose, as Markdown, JSON, subtitles or plain text. No meeting bot joins the call, nothing is uploaded unless you pick a cloud engine, and a speaker is never guessed from a voice.
+pleed turns your browser calls into transcripts where every line is under the right name, made on your own computer. A browser extension records each participant of the call as a separate audio track from inside the call page; a small background program on your machine transcribes each track and writes the transcript to a folder you choose, as Markdown, JSON, subtitles or plain text. No meeting bot joins the call, nothing is uploaded unless you pick a cloud engine or a cloud AI to improve the text, and a speaker is never guessed from a voice.
 
 ![The settings page: recent calls with their state, duration, speakers and the share of speech with a named speaker](docs/img/section-sessions.png)
 
@@ -11,6 +11,7 @@ pleed turns your browser calls into transcripts where every line is under the ri
 - **Attribution by construction, not by voice.** A transcriber that works from one mixed recording has to guess who spoke from how voices sound, and it gets that wrong when two people sound alike, talk over each other or a new person joins. pleed takes the speaker from the call platform itself: a track that belongs to one participant, or the platform's own "who is speaking" signal. A speaker the platform did not name is written as `Speaker N` (`Участник N` in Russian transcripts), never as a guess. Every transcript says how each speaker was attributed (`stream`: a track of their own; `signal`: picked out of a shared track by the platform's signal; `mixed`: cut out of one mixed recording by the platform's speaking signal; `overlap`: the signal named several people at once, so the line carries all their names; `unresolved`: the platform never named them) and which share of the speech has a named speaker (`attribution_coverage`).
 - **Local first.** Recording, storage and transcription happen on your computer. The local engines (Whisper on Apple silicon or on any CPU/GPU, GigaAM for Russian) never send audio anywhere. Cloud engines are optional and clearly marked.
 - **No bot in the call.** Nobody is invited, there is no "recorder joined" tile: pleed records what your browser already hears.
+- **Optional AI clean-up, never a summary.** [Improve with AI](docs/ai-refine.md) (off by default) has a language model correct what the engine misheard: terms from your glossary, names, invented «Thank you.»s; with a second engine it merges two independent recognitions. Speakers and times never change, the text stays verbatim, and if the model is unavailable you still get the transcript. It runs through Claude Code, Codex, an OpenAI-compatible API (local Ollama or LM Studio included) or your own command; the settings page says where the call's text goes before you turn it on.
 - **Yours to plug in.** Several output folders and formats, your own Markdown template, a webhook or a command after each transcript, calendar event titles for calls.
 
 ## What works today
@@ -28,6 +29,12 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Windows 11 (10 not tested) | Works: Meet tested live in Chrome on Windows 11 on 2026-12-04 (all 20 guest phrases it transcribed under the right speaker; the `small` model on the CPU missed 4 of 24). `faster-whisper` on the CPU (CUDA where the card and libraries allow). The background service is a Task Scheduler task that starts at sign-in. Not yet tested on Windows: Telemost, Discord, Zoom, the Firefox family, the service across a reboot ([install](docs/install-windows.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
+
+| [Improve with AI](docs/ai-refine.md) | Status |
+|---|---|
+| Through Claude Code or Codex | Works: tested live on macOS on 2026-12-09, on a recorded one-hour Russian Meet call with GigaAM v4 as the main engine and `mlx-whisper` as the second, Claude Code Haiku and Codex Luna (low): one improved file per format with its header line, «What was corrected», «Undo AI» and «Improve again», the hooks run once per action, and Claude Code logged out gives the transcript without AI and the reason. Not yet tested on Windows |
+| Through an OpenAI-compatible API (OpenAI, OpenRouter, Ollama, LM Studio) or your own command | Built; passes its automated tests, not yet tested live with a real service |
+| Accuracy | Measured only on Russian work calls with local engines ([numbers](docs/ai-refine.md#how-well-it-works)) |
 
 ### Platform limits
 
@@ -118,6 +125,7 @@ Everything is in one TOML file, and almost everything is also on the settings pa
 |---|---|
 | Every setting with its default and an example; which ones the settings page edits | [docs/settings.md](docs/settings.md) |
 | Speech engines: local or cloud, models, API keys, the fallback chain, what leaves the machine | [docs/engines.md](docs/engines.md) |
+| Improve with AI: providers, models, second engine, glossary, statuses, what leaves the machine | [docs/ai-refine.md](docs/ai-refine.md) |
 | Calendar titles for calls: Google, Outlook, iCloud, Yandex | [docs/calendar.md](docs/calendar.md) |
 | What is stored where, retention, consent modes | [docs/privacy.md](docs/privacy.md) |
 | Every `pleed doctor` check, its cause and its fix | [docs/troubleshooting.md](docs/troubleshooting.md) |
@@ -132,13 +140,15 @@ The commands you will use most:
 | `pleed sessions` | recorded calls and their state |
 | `pleed retry <id>` / `pleed process <id>` | process a failed call again / transcribe a call again from its audio |
 | `pleed engines list` | which engines can run here and which one is in use |
+| `pleed refine status` / `pleed refine test` | whether Improve with AI is on and can run / a sample through the chosen provider |
+| `pleed glossary import <file>` | adds glossary terms from a `term: variant, variant` list |
 | `pleed pair` | a code to pair another browser |
 | `pleed extension open` | opens the Chrome Web Store or the signed Firefox download for the selected browser |
 
 ## Privacy and consent
 
 - Audio goes from the call page to the extension and over `127.0.0.1` to the program on the same computer. The program listens only on the loopback address and every request needs a token made by pairing.
-- Nothing leaves your machine unless you configure a cloud engine (the audio of each utterance goes to that provider), a webhook, or a calendar (its feed is downloaded from your calendar provider). No telemetry, no accounts.
+- Nothing leaves your machine unless you configure a cloud engine (the audio of each utterance goes to that provider), Improve with AI with a cloud provider (the text of the call, never the audio, goes to Anthropic, OpenAI or the service you picked), a webhook, or a calendar (its feed is downloaded from your calendar provider). No telemetry, no accounts.
 - API keys and calendar links live in the system keychain, never in the settings file or logs.
 - Recording others may require their consent where you or they are. pleed does not announce itself in the call; whether and how to tell the other participants is up to you. The default start mode `ask` asks before every call, and nothing leaves the page until you press "Record" on the banner.
 
@@ -175,7 +185,7 @@ Install pleed from the [Chrome Web Store](https://chromewebstore.google.com/deta
 | Document | For |
 |---|---|
 | [Install on macOS](docs/install-macos.md) · [Windows](docs/install-windows.md) | users |
-| [Settings](docs/settings.md) · [Engines](docs/engines.md) · [Calendar](docs/calendar.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md) | users |
+| [Settings](docs/settings.md) · [Engines](docs/engines.md) · [Improve with AI](docs/ai-refine.md) · [Calendar](docs/calendar.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md) | users |
 | [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Testing](docs/testing.md) · [Releasing](docs/release.md) | developers |
 | [Contributing](CONTRIBUTING.md): adding a call platform, an engine or an output format | contributors |
 

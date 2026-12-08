@@ -133,6 +133,7 @@ engines = ["deepgram", "auto"]
 |---|---|---|---|---|
 | `engines` | `["auto"]` | list of `auto`, `mlx-whisper`, `faster-whisper`, `gigaam`, `openai`, `groq`, `deepgram`, `elevenlabs` | Engines tried in order for each utterance; the next one takes over when one is unavailable or fails. `auto` = `mlx-whisper` on Apple silicon, `faster-whisper` elsewhere. Empty: `["auto"]`. | Transcription → Engine chain |
 | `options.<engine>` | `{}` | table | Options of one engine (below). | the model field on each engine's card |
+| `keep_reactions` | `false` | `true`, `false` | Keep listener reactions («uh-huh», «yeah», «угу») said under someone else's speech. `false` leaves such short lines out: they break the other person's sentence in two, and Whisper tends to write a quiet one as «Thank you.». A reaction said on its own (an answer) always stays. | Transcription → Keep listener reactions |
 
 Engine options (all optional; full details in [engines.md](engines.md)):
 
@@ -224,13 +225,13 @@ Show a participant under another name, in every output. The left side is the nam
 
 ## hooks
 
-Run after each transcript is written. Set only in this file: the settings page shows them read-only, and the command line cannot change them. Its one hooks command, `pleed hooks test [--session <id>]`, runs both against a finished call (default: the newest one) exactly as a real run would, sending a real `transcript.ready` payload, and leaves the session unchanged. A failing hook never fails the call: the transcript is `done`, the failure shows in `pleed status`, `pleed sessions` and on the settings page, and `pleed retry <id>` runs the hooks again without transcribing.
+Run after each transcript is written. Set only in this file: the settings page shows them read-only, and the command line cannot change them. Its one hooks command, `pleed hooks test [--session <id>]`, runs both against a finished call (default: the newest one) exactly as a real run would, sending a real `transcript.ready` payload, and leaves the session unchanged. With [Improve with AI](ai-refine.md) on, the hooks run once, after the improved files are written; **Undo AI**, **Improve again** and **Improve** rewrite the files and run them again. A failing hook never fails the call: the transcript is `done`, the failure shows in `pleed status`, `pleed sessions` and on the settings page, and `pleed retry <id>` runs the hooks again without transcribing.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `run_command` | not set | list of strings | A command and its arguments, run directly (never through a shell). Environment: `PLEED_TRANSCRIPT` (the first Markdown or JSON output, or empty), `PLEED_SESSION` (the session id), `PLEED_OUTPUTS` (JSON list of every file written). Working directory: the first output's folder. Use absolute paths: the background service has a short `PATH`. |
 | `run_timeout_s` | `120` | whole number, 1 or more | The command is stopped after this many seconds. |
-| `webhook_url` | not set | `https://…` or `http://…` | Receives a `POST` with JSON: `event` (`transcript.ready`), `session`, `title`, `platform`, `started_at` (UTC, ISO 8601), `duration_s`, `outputs` (paths), `transcript` (the JSON output). Timeout 15 s; up to 3 attempts (2 s and 8 s apart) on network errors and HTTP 408, 429, 500, 502, 503, 504. The same call can be delivered more than once (data that arrived late is processed again; a stop during the hooks reruns them): deduplicate by `session`. |
+| `webhook_url` | not set | `https://…` or `http://…` | Receives a `POST` with JSON: `event` (`transcript.ready`), `session`, `title`, `platform`, `started_at` (UTC, ISO 8601), `duration_s`, `outputs` (paths), `refined` (`true` when the text was improved by AI, wholly or in part; `false` otherwise, also after **Undo AI**), `transcript` (the JSON output). Timeout 15 s; up to 3 attempts (2 s and 8 s apart) on network errors and HTTP 408, 429, 500, 502, 503, 504. The same call can be delivered more than once (data that arrived late is processed again; a stop during the hooks reruns them): deduplicate by `session`. |
 | `webhook_headers` | `{}` | table of header name → value | Extra headers. A value `keychain:<name>` is read from the system keychain (service `pleed`) when the webhook is sent, so tokens stay out of this file. |
 
 ```toml
@@ -260,6 +261,54 @@ Or use the system's own tool: on macOS the Keychain Access app (a password item 
 ```sh
 pleed hooks test                    # run both against the newest finished call
 pleed hooks test --session <id>     # or a given one
+```
+
+## refine
+
+[Improve with AI](ai-refine.md): an optional pass after recognition that corrects the text with a language model. Off by default. `command`, `base_url`, `claude_path` and `codex_path` make pleed run a program or send the call's text to an address, so, like the hooks, they are set only here or with `pleed refine set`, never on the settings page (it shows them read-only and refuses a change).
+
+| Key | Default | Allowed | What it does | Settings page |
+|---|---|---|---|---|
+| `enabled` | `false` | `true`, `false` | The switch. | Transcription → Improve with AI |
+| `provider` | `"claude-code"` | `"claude-code"`, `"codex"`, `"openai-compatible"`, `"command"` | Who corrects the text. | Transcription → Improve with AI → Through |
+| `model` | not set (the provider's default) | Claude Code: `haiku` (default), `sonnet`, `opus`; Codex: `luna` (default), `terra`, `sol`; an API: the service's model id | The model. Codex families are mapped to the newest model of that family. Switching the provider on the page resets it. | the model list under the provider |
+| `effort` | not set (`low`) | `"low"`, `"medium"` | Codex only: how much the model reasons. | Reasoning |
+| `preset` | not set | `"openai"`, `"openrouter"`, `"ollama"`, `"lmstudio"` | The service for `openai-compatible` (OpenAI, OpenRouter, Ollama at `http://localhost:11434/v1`, LM Studio at `http://localhost:1234/v1`). | Service |
+| `base_url` | not set | `https://…` or `http://…` | Another OpenAI-compatible address; wins over `preset`. `pleed refine set --base-url …` | read-only |
+| `command` | not set | list of strings | Your own program for `command`: the prompt on its standard input, the answer on its standard output. Never run through a shell. `pleed refine set --command "…"` | read-only |
+| `claude_path`, `codex_path` | not set (found automatically) | a path to the program | Where `claude` / `codex` is, when pleed does not find it. `pleed refine set --claude-path …` | read-only |
+| `second_engine` | not set | an engine name, not the main one | The second opinion: every line is also recognised by this engine and the model gets both texts. A cloud engine sends the audio of each line to its provider. | Second opinion |
+| `timeout_s` | `1800` | whole number, 60 or more | One limit for the whole AI pass of a call, in seconds. Past it the improved parts are kept and the rest stays as recognised. | not on the page |
+
+API keys are never in this file: `pleed refine key --for <service>` keeps each in the system keychain for that one host.
+
+```toml
+[refine]
+enabled = true
+provider = "codex"
+model = "luna"
+effort = "low"
+second_engine = "gigaam"
+```
+
+## glossary
+
+Words the AI must write exactly so, used only with `refine.enabled`. One `[[glossary]]` block per term; the settings page (**Glossary**) and `pleed glossary import` / `export` edit the same list.
+
+| Key | Default | Allowed | What it does | Settings page |
+|---|---|---|---|---|
+| `term` | required | text, 1 to 80 characters, unique (any case) | How the word is written. | Glossary → Write as |
+| `variants` | `[]` | up to 20 texts of up to 80 characters | How it tends to be heard: hints for the model, not replacements. | Glossary → How it is heard |
+
+`glossary_dismissed` (a list of words) holds the suggestions you deleted, so they are not offered again (**Glossary → Deleted suggestions → Bring back** removes one).
+
+```toml
+[[glossary]]
+term = "Fast Sell"
+variants = ["fast sell", "fastsell"]
+
+[[glossary]]
+term = "Supreme Values"
 ```
 
 ## server
