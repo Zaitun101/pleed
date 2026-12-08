@@ -41,11 +41,14 @@ __all__ = [
     "OpenAICompatibleProvider",
     "Provider",
     "ProviderError",
+    "api_key",
     "default_provider",
     "find_cli",
     "list_models",
     "make_provider",
+    "model_fits",
     "resolve_codex_model",
+    "server_models",
 ]
 
 ErrorCode = Literal[
@@ -111,7 +114,7 @@ class Provider(Protocol):
     def complete(self, prompt: str, timeout_s: float) -> str: ...
 
 
-def _api_key() -> str | None:
+def api_key() -> str | None:
     """The server's key, or None: an unreadable keychain is "no key" (a local server needs none,
     a remote one answers 401, which is the permanent ``auth``), never a crash of the stage."""
     try:
@@ -414,7 +417,21 @@ def make_provider(refine: config.Refine) -> Provider:
                 raise ProviderError("not_found", "no server address is set (refine.base_url or a preset)")
             if not refine.model:
                 raise ProviderError("failed", "no model is chosen for the server")
-            return OpenAICompatibleProvider(url, refine.model, _api_key())
+            return OpenAICompatibleProvider(url, refine.model, api_key())
+
+
+def model_fits(provider: str, model: str) -> bool:
+    """Whether ``model`` is a name ``provider`` can take: a Claude alias, a Codex family or a full
+    ``gpt-*`` slug, anything a server lists that is not one of the CLIs' own names; a command has no
+    model field. For dropping a model left over from the provider the user just switched away from."""
+    claude = {m for m, _ in CLAUDE_MODELS}
+    if provider == "claude-code":
+        return model in claude
+    if provider == "codex":
+        return model in CODEX_FAMILIES or model.startswith("gpt-")
+    if provider == "openai-compatible":
+        return model not in claude | set(CODEX_FAMILIES)
+    return False
 
 
 # --- models ------------------------------------------------------------------------------------
@@ -489,17 +506,36 @@ def list_models(refine: config.Refine) -> list[dict[str, str]]:
         ]
     if refine.provider == "command" or not (url := refine.endpoint()):
         return []
-    return _server_models(url.rstrip("/"), _api_key())
+    try:
+        return server_models(url.rstrip("/"), api_key())
+    except ProviderError:
+        return []
 
 
-def _server_models(base_url: str, key: str | None) -> list[dict[str, str]]:
+def server_models(base_url: str, key: str | None = None) -> list[dict[str, str]]:
+    """What an OpenAI-compatible server lists at ``GET /models``. Raises :class:`ProviderError` that says
+    why not (``auth``, ``network``, ``failed``, ``bad_output``), for the settings page to word."""
     import httpx
 
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
         response = httpx.get(f"{base_url}/models", headers=headers, timeout=LIST_TIMEOUT_S)
         response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            raise ProviderError(
+                "auth", f"{urlsplit(base_url).hostname} refused the key (HTTP {status})"
+            ) from None
+        raise ProviderError("failed", f"{urlsplit(base_url).hostname} answered HTTP {status}") from None
+    except httpx.TimeoutException:
+        raise ProviderError("timeout", f"{urlsplit(base_url).hostname} did not answer") from None
+    except httpx.HTTPError as exc:
+        raise ProviderError(
+            "network", f"cannot reach {urlsplit(base_url).hostname}: {_tail(str(exc), key)}"
+        ) from None
+    try:
         ids = [str(m["id"]) for m in response.json()["data"]]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return []
+    except (ValueError, KeyError, TypeError):
+        raise ProviderError("bad_output", "the model list is not in the expected format") from None
     return [{"id": i, "label": i, "detail": ""} for i in sorted(ids)]

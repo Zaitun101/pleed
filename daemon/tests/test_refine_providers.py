@@ -642,6 +642,42 @@ def test_list_models_openai_compatible_from_the_server(api):
     assert providers.list_models(config.Refine(provider="openai-compatible")) == []
 
 
+def test_server_models_says_why_it_cannot_list(api):
+    url, seen, reply = api
+    reply["body"] = {"data": [{"id": "b"}, {"id": "a"}]}
+    assert [m["id"] for m in providers.server_models(url)] == ["a", "b"]
+    for status, code in ((401, "auth"), (403, "auth"), (404, "failed"), (500, "failed")):
+        reply.update(status=status, body={})
+        with pytest.raises(ProviderError) as err:
+            providers.server_models(url)
+        assert err.value.code == code
+    reply.update(status=200, body={"unexpected": True})
+    with pytest.raises(ProviderError) as err:
+        providers.server_models(url)
+    assert err.value.code == "bad_output"
+    with pytest.raises(ProviderError) as err:
+        providers.server_models("http://127.0.0.1:9/v1")
+    assert err.value.code == "network"
+
+
+@pytest.mark.parametrize(
+    "provider, model, fits",
+    [
+        ("claude-code", "haiku", True),
+        ("claude-code", "luna", False),
+        ("codex", "luna", True),
+        ("codex", "gpt-6.2-sol", True),
+        ("codex", "haiku", False),
+        ("openai-compatible", "gpt-4.1-mini", True),
+        ("openai-compatible", "haiku", False),
+        ("openai-compatible", "terra", False),
+        ("command", "anything", False),
+    ],
+)
+def test_model_fits_the_provider(provider, model, fits):
+    assert providers.model_fits(provider, model) is fits
+
+
 def test_the_pleed_import_stays_light():
     """The refine package is imported by the daemon: httpx only when a request is made."""
     code = "import sys, pleed.refine.providers; sys.exit(1 if 'httpx' in sys.modules else 0)"

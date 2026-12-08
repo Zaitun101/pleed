@@ -33,8 +33,9 @@ from starlette.staticfiles import StaticFiles
 import pleed
 from pleed import calendar, config, engine_sample, engines, extension_builds, hooks, reveal
 from pleed.protocol import ProtocolMismatch
-from pleed.queue import retry_problem
-from pleed.server import auth, summary
+from pleed.queue import NotRetryable, refine_problem, retry_problem
+from pleed.refine import suggestions
+from pleed.server import auth, refine_api, summary
 from pleed.store import CorruptSession, SessionStore, UnknownSession
 
 log = logging.getLogger("pleed.server")
@@ -72,6 +73,7 @@ class SettingsProvider(Protocol):
 
 class JobQueue(Protocol):
     def retry(self, sid: str) -> Any: ...
+    def refine_again(self, sid: str, mode: str) -> Any: ...
 
 
 # The settings page's own file types. On Windows `mimetypes` reads the registry, where `.js` is
@@ -134,12 +136,23 @@ def public_settings(settings: config.Settings) -> dict[str, Any]:
     command = data["hooks"]["run_command"]
     if command:
         data["hooks"]["run_command"] = [command[0], *(HEADER_MASK for _ in command[1:])]
+    # The same for the AI server's address (its credentials) and a refine command's arguments.
+    data["refine"]["base_url"] = refine_api.mask_userinfo(data["refine"]["base_url"])
+    data["refine"]["command"] = refine_api.masked_command(data["refine"]["command"])
     headers = data["hooks"]["webhook_headers"]
     data["hooks"]["webhook_headers"] = {
         name: value if value.startswith(hooks.KEYCHAIN_PREFIX) else HEADER_MASK
         for name, value in headers.items()
     }
     return data
+
+
+def _page_language(request: Request) -> str:
+    """``?lang=`` (en, ru) of a request whose answer words things for the page; English by default."""
+    lang = request.query_params.get("lang", "en")
+    if lang not in DOCTOR_LANGUAGES:
+        raise ApiError(400, "bad_parameter", f"lang must be one of {', '.join(DOCTOR_LANGUAGES)}")
+    return lang
 
 
 def _run_doctor(lang: str) -> list[dict[str, Any]]:
@@ -308,9 +321,10 @@ def _refine_edits(current: config.Settings, proposed: Any) -> dict[str, Any]:
             value = config.Refine.model_validate({name: proposed[name]}).model_dump(mode="json")[name]
         except ValidationError:
             value = object()  # not even a valid value: certainly not the stored one
-        if value != kept[name]:
+        if value != kept[name] and not refine_api.echoes_masked(name, proposed[name], current.refine):
             raise ApiError(400, "refine_read_only", f"refine.{name} cannot be changed over the API")
-    return {**proposed, **{name: kept[name] for name in REFINE_EXEC_FIELDS}}
+    merged = {**proposed, **{name: kept[name] for name in REFINE_EXEC_FIELDS}}
+    return refine_api.reset_foreign_model(current.refine.provider, merged)
 
 
 CALENDAR_EDITABLE = ("label", "self_emails", "enabled")
@@ -367,6 +381,7 @@ def create_app(
     engine_tester: Callable[[str], dict[str, Any]] = engine_sample.run_in_child,
     revealer: Callable[[Path], None] = reveal.reveal,
     doctor_provider: Callable[[str], list[dict[str, Any]]] = _run_doctor,
+    refine_provider: Callable[[config.Refine], Any] | None = None,
     build_log: extension_builds.BuildLog | None = None,
     extension_bundle: Path | None = None,
 ) -> Starlette:
@@ -374,13 +389,15 @@ def create_app(
     its state with the CLI through files under the config directory; ``calendar_transport`` is an
     ``httpx`` transport for calendar feeds (tests). ``engine_tester`` runs the speech sample through an
     engine (default: in a child process), ``revealer`` shows a file in the file manager,
-    ``doctor_provider`` answers the doctor checks in a language (tests replace all three). ``build_log``
+    ``doctor_provider`` answers the doctor checks in a language, ``refine_provider`` makes the AI provider
+    «Check» runs its sample through (tests replace all four). ``build_log``
     remembers the extension build each paired browser reports, ``extension_bundle`` is the bundled extension
     whose build ids the config reply carries (defaults: next to the pairing files, the package's own)."""
     pin_page_types()
     pairing = pairing or auth.PairingManager(clock=lambda: clock() / 1000)
     build_log = build_log or extension_builds.BuildLog(pairing.dir)
     engine_test_lock = threading.Lock()
+    refine_tester = refine_api.RefineTester(refine_provider)
     # None: the known ids (unpacked and store); a string (tests): only that one, "" for none.
     chrome_ids = pleed.CHROME_EXTENSION_IDS if chrome_extension_id is None else (chrome_extension_id,)
 
@@ -471,7 +488,11 @@ def create_app(
                 extra = summary.EMPTY if info.excluded else summary.summary(session_dir)
                 # ``retryable``: «Process again» would be accepted (``queue.retry`` refuses otherwise).
                 retryable = retry_problem(info, session_dir) is None
-                found.append({**info.model_dump(mode="json"), **extra, "retryable": retryable})
+                # ``refinable``: «Improve again» and «Revert» would be accepted (``queue.refine_again``).
+                refinable = refine_problem(info, session_dir) is None
+                found.append(
+                    {**info.model_dump(mode="json"), **extra, "retryable": retryable, "refinable": refinable}
+                )
             return found
 
         return JSONResponse(await run_in_threadpool(rows))
@@ -555,10 +576,80 @@ def create_app(
     async def run_doctor(request: Request) -> Response:
         """The ``pleed doctor`` checks, worded in ``?lang=`` (en, ru): ``[{id, ok, warn, message,
         fix}]``. The daemon words them (``doctor_text``) so the page and the CLI never disagree."""
-        lang = request.query_params.get("lang", "en")
-        if lang not in DOCTOR_LANGUAGES:
-            raise ApiError(400, "bad_parameter", f"lang must be one of {', '.join(DOCTOR_LANGUAGES)}")
-        return JSONResponse(await run_in_threadpool(doctor_provider, lang))
+        return JSONResponse(await run_in_threadpool(doctor_provider, _page_language(request)))
+
+    async def get_refine(request: Request) -> Response:
+        """The AI-refine panel's data for the saved settings: ``{claude_path, codex_path, default_provider,
+        models: {<provider>: {items: [{id, label, detail}], error}}, key_set, presets: [{id, label, url,
+        local}], command, base_url, destination, audio_destination}``. ``destination`` (``{label, local,
+        kind}``) is who receives a call's text, null when refine cannot run as saved;
+        ``audio_destination`` (``{label}``) who receives the audio when the second engine is a cloud one.
+        ``command`` and ``base_url`` are masked, the key is never read out (``key_set`` only). ``?lang=``
+        (en, ru) words ``models.*.error``; ``?preset=`` also lists that server's models."""
+        lang = _page_language(request)
+        preset = request.query_params.get("preset")
+        if preset is not None and preset not in config.REFINE_PRESETS:
+            raise ApiError(400, "bad_parameter", f"preset must be one of {', '.join(config.REFINE_PRESETS)}")
+        settings = await run_in_threadpool(settings_provider.load)
+        return JSONResponse(await run_in_threadpool(refine_api.info, settings, lang, preset))
+
+    async def test_refine(request: Request) -> Response:
+        """«Check»: the built-in sample through the provider the page picked. Body ``{provider?, preset?,
+        model?, effort?}`` on top of the saved settings; the command, address and program paths are always
+        the saved ones (400 ``refine_read_only`` when the body names one). Answers ``{ok, seconds, lines:
+        [{before, after}]}`` or ``{ok: false, error_code, error, fix, detail}`` (``?lang=`` words ``error``
+        and ``fix``). One test at a time (409 ``busy``)."""
+        lang = _page_language(request)
+        body = await read_optional_json(request, SETTINGS_LIMIT, {})
+        if not isinstance(body, dict):
+            raise ApiError(400, "bad_request", "body must be a JSON object")
+        for name in REFINE_EXEC_FIELDS:
+            if name in body:
+                raise ApiError(400, "refine_read_only", f"refine.{name} cannot be set here")
+        unknown = sorted(str(k) for k in body if k not in refine_api.PAGE_TEST_FIELDS)
+        if unknown:
+            raise ApiError(400, "bad_request", f"only {', '.join(refine_api.PAGE_TEST_FIELDS)} can be given")
+        saved = await run_in_threadpool(settings_provider.load)
+        refine = refine_api.merge_page_fields(saved.refine, body)  # ValidationError -> 400
+        result = await run_in_threadpool(refine_tester.run, refine, lang)
+        if result is None:
+            raise ApiError(409, "busy")
+        return JSONResponse(result)
+
+    async def glossary_suggestions(request: Request) -> Response:
+        """``[{term, calls}]``: words the AI restored in two or more calls that are not in the glossary and
+        not dismissed (the page accepts one into ``glossary`` or dismisses it with a settings save)."""
+        settings = await run_in_threadpool(settings_provider.load)
+        return JSONResponse(await run_in_threadpool(suggestions.pending, settings))
+
+    async def session_edits(request: Request) -> Response:
+        """``{status, provider, model, reason, items: [{speaker, start_ms, before, after, kind, terms}]}``:
+        what the AI changed in the call. ``kind`` is ``changed``, ``added`` (nothing was heard before) or
+        ``removed`` (nothing is left); ``terms`` the glossary terms in ``after`` that ``before`` lacks.
+        404 ``no_transcript`` when the session has no readable transcript."""
+        sid = request.path_params["sid"]
+        await run_in_threadpool(store.get, sid)  # UnknownSession for a missing id
+        settings = await run_in_threadpool(settings_provider.load)
+        transcript = await run_in_threadpool(refine_api.read_transcript, store.session_dir(sid))
+        if transcript is None:
+            raise ApiError(404, "no_transcript")
+        return JSONResponse(await run_in_threadpool(refine_api.edits, transcript, settings))
+
+    async def refine_again(request: Request) -> Response:
+        """Body ``{mode: "refine" | "revert"}``: improve the call again (answered parts are reused) or
+        take the AI's changes back; the outputs and hooks are written again. 202 when queued, 409
+        ``not_refinable`` (with the reason) when the session cannot be, 400 for any other mode."""
+        body = await read_optional_json(request, SETTINGS_LIMIT)
+        mode = body.get("mode") if isinstance(body, dict) else None
+        if mode not in ("refine", "revert"):
+            raise ApiError(400, "bad_request", 'body must be {"mode": "refine" | "revert"}')
+        if queue is None:
+            raise ApiError(503, "no_queue")
+        try:
+            await run_in_threadpool(queue.refine_again, request.path_params["sid"], mode)
+        except NotRetryable as exc:
+            raise ApiError(409, "not_refinable", str(exc)) from None
+        return JSONResponse({"ok": True}, status_code=202)
 
     async def list_engines(request: Request) -> Response:
         return JSONResponse(await run_in_threadpool(engines_provider))
@@ -691,10 +782,15 @@ def create_app(
         Route("/v1/sessions", list_sessions, methods=["GET"]),
         Route(f"{sessions}/retry", retry, methods=["POST"]),
         Route(f"{sessions}/reveal", reveal_output, methods=["POST"]),
+        Route(f"{sessions}/edits", session_edits, methods=["GET"]),
+        Route(f"{sessions}/refine", refine_again, methods=["POST"]),
         Route("/v1/status", status, methods=["GET"]),
         Route("/v1/engines", list_engines, methods=["GET"]),
         Route("/v1/engines/{name}/test", test_engine, methods=["POST"]),
         Route("/v1/doctor", run_doctor, methods=["GET"]),
+        Route("/v1/refine", get_refine, methods=["GET"]),
+        Route("/v1/refine/test", test_refine, methods=["POST"]),
+        Route("/v1/glossary/suggestions", glossary_suggestions, methods=["GET"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings", put_settings, methods=["PUT"]),
         Route("/v1/calendars", list_calendars, methods=["GET"]),

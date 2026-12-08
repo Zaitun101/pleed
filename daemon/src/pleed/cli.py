@@ -41,9 +41,10 @@ from pleed import (
     wizard,
 )
 from pleed.cli_calendar import calendar_app
-from pleed.cli_common import JsonOpt, YesOpt, _emit, _fail, _load_settings, _when
+from pleed.cli_common import JsonOpt, YesOpt, _emit, _fail, _load_settings, _prompt_key, _when
 from pleed.cli_extension import extension_app
 from pleed.cli_i18n import LANGUAGES, pick_language
+from pleed.cli_refine import glossary_app, refine_app
 from pleed.model import Transcript
 from pleed.queue import (
     REFINE_GRACE_S,
@@ -111,6 +112,8 @@ hooks_app = typer.Typer(
 )
 app.add_typer(hooks_app)
 app.add_typer(calendar_app)
+app.add_typer(refine_app)
+app.add_typer(glossary_app)
 app.add_typer(extension_app)
 
 
@@ -316,14 +319,6 @@ def serve(
 
 def _engine_rows() -> list[dict[str, Any]]:
     return engines.describe_all(_load_settings())
-
-
-def _prompt_key(env_name: str, engine_name: str) -> None:
-    value = typer.prompt(f"API key for {engine_name}", hide_input=True).strip()
-    if not value:
-        raise _fail("an empty key was not stored")
-    secrets.set(env_name, value)
-    typer.echo(f"Key stored in the system keychain as {secrets.SERVICE}/{env_name}.")
 
 
 def _wizard_system() -> wizard.System:

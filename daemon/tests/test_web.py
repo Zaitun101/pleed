@@ -1516,3 +1516,543 @@ def test_page_types_do_not_come_from_the_windows_registry():
         assert mimetypes.guess_type("favicon.svg")[0] == "image/svg+xml"
     finally:
         pin_page_types()
+
+
+# ---- refine: info, test, suggestions, edits, refine again -----------------------------------
+
+
+@pytest.fixture
+def no_ai_programs(monkeypatch):
+    """No test finds (or runs) the machine's own Claude Code or Codex."""
+    from pleed.refine import providers
+
+    monkeypatch.setattr(providers, "find_cli", lambda name, configured=None: None)
+
+
+def _program(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / "bin" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _saved(**refine) -> config.Settings:
+    settings = config.load()
+    settings.refine = config.Refine.model_validate({**settings.refine.model_dump(), **refine})
+    config.save(settings)
+    return settings
+
+
+def test_refine_info_reports_key_presence_not_key(client, auth, no_ai_programs):
+    secrets.set("refine-api", "sk-very-secret")
+    r = client.get("/v1/refine", headers=auth)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key_set"] is True
+    assert "sk-very-secret" not in r.text
+    secrets.delete("refine-api")
+    assert client.get("/v1/refine", headers=auth).json()["key_set"] is False
+
+
+def test_refine_info_shape_without_programs(client, auth, no_ai_programs):
+    body = client.get("/v1/refine", headers=auth).json()
+    assert body["claude_path"] is None and body["codex_path"] is None
+    assert body["default_provider"] == "claude-code"
+    assert body["command"] is None and body["base_url"] is None
+    assert body["destination"] is None  # Claude Code is not there: refine cannot run
+    assert body["audio_destination"] is None
+    assert [p["id"] for p in body["presets"]] == list(config.REFINE_PRESETS)
+    ollama = next(p for p in body["presets"] if p["id"] == "ollama")
+    assert ollama == {"id": "ollama", "label": "Ollama", "url": "http://localhost:11434/v1", "local": True}
+    assert next(p for p in body["presets"] if p["id"] == "openai")["local"] is False
+    claude = body["models"]["claude-code"]
+    assert [m["id"] for m in claude["items"]] == ["haiku", "sonnet", "opus"]
+    assert claude["error"] == "program or address not found"  # a list is there, the program is not
+    assert [m["id"] for m in body["models"]["codex"]["items"]] == ["luna", "terra", "sol"]
+
+
+def test_refine_info_words_the_models_error_in_the_page_language(client, auth, no_ai_programs):
+    body = client.get("/v1/refine?lang=ru", headers=auth).json()
+    assert body["models"]["claude-code"]["error"] == "программа или адрес не найдены"
+    assert client.get("/v1/refine?lang=xx", headers=auth).status_code == 400
+
+
+def test_refine_info_finds_the_programs_and_names_who_gets_the_text(client, auth, monkeypatch, tmp_path):
+    from pleed.refine import providers
+
+    claude, codex = _program(tmp_path, "claude"), _program(tmp_path, "codex")
+    monkeypatch.setattr(
+        providers, "find_cli", lambda name, configured=None: {"claude": claude, "codex": codex}[name]
+    )
+    monkeypatch.setattr(providers, "_codex_slugs", lambda path: None)  # never run the fake program
+    body = client.get("/v1/refine", headers=auth).json()
+    assert body["claude_path"] == str(claude) and body["codex_path"] == str(codex)
+    assert body["models"]["claude-code"]["error"] is None
+    assert body["destination"] == {"label": "Anthropic", "local": False, "kind": "service"}
+    _saved(provider="codex")
+    assert client.get("/v1/refine", headers=auth).json()["destination"]["label"] == "OpenAI"
+
+
+def test_refine_info_destination_of_a_server_and_a_command(client, auth, no_ai_programs, monkeypatch):
+    from pleed.refine import providers
+
+    monkeypatch.setattr(providers, "server_models", lambda base_url, key: [])
+    _saved(provider="openai-compatible", model="m", base_url="https://user:pw@api.example.com/v1")
+    body = client.get("/v1/refine", headers=auth).json()
+    assert body["destination"] == {"label": "api.example.com", "local": False, "kind": "api"}
+    assert body["base_url"] == "https://***@api.example.com/v1"  # the credentials are never shown
+    assert "pw" not in json.dumps(body)
+    _saved(provider="openai-compatible", model="m", base_url="http://localhost:11434/v1")
+    assert client.get("/v1/refine", headers=auth).json()["destination"]["local"] is True
+    _saved(provider="command", command=["/usr/local/bin/llm", "-m", "x"])
+    body = client.get("/v1/refine", headers=auth).json()
+    assert body["destination"] == {"label": "llm", "local": False, "kind": "command"}
+    assert body["command"] == ["/usr/local/bin/llm", "••••", "••••"]  # an argument may be a token
+
+
+def test_refine_info_server_models_come_with_a_reason(client, auth, no_ai_programs, monkeypatch):
+    from pleed.refine import providers
+    from pleed.refine.providers import ProviderError
+
+    def refused(base_url, key):
+        raise ProviderError("auth", "HTTP 401")
+
+    monkeypatch.setattr(providers, "server_models", refused)
+    _saved(provider="openai-compatible", model="m", preset="openai")
+    models = client.get("/v1/refine", headers=auth).json()["models"]["openai-compatible"]
+    assert models == {"items": [], "error": "key rejected"}
+    monkeypatch.setattr(
+        providers, "server_models", lambda base_url, key: [{"id": "m", "label": "m", "detail": ""}]
+    )
+    models = client.get("/v1/refine", headers=auth).json()["models"]["openai-compatible"]
+    assert models["items"] == [{"id": "m", "label": "m", "detail": ""}] and models["error"] is None
+
+
+def test_refine_info_preset_asks_that_servers_models(client, auth, no_ai_programs, monkeypatch):
+    from pleed.refine import providers
+
+    asked = []
+    monkeypatch.setattr(providers, "server_models", lambda url, key: asked.append(url) or [])
+    body = client.get("/v1/refine", headers=auth).json()  # nothing chosen: nobody is asked
+    assert "openai-compatible" not in body["models"] and asked == []
+    body = client.get("/v1/refine?preset=openrouter", headers=auth).json()
+    assert asked == ["https://openrouter.ai/api/v1"] and "openai-compatible" in body["models"]
+    assert client.get("/v1/refine?preset=evil", headers=auth).status_code == 400
+
+
+def test_refine_info_names_a_cloud_second_engine_audio_destination(client, auth, no_ai_programs):
+    assert client.get("/v1/refine", headers=auth).json()["audio_destination"] is None
+    _saved(second_engine="gigaam")
+    assert client.get("/v1/refine", headers=auth).json()["audio_destination"] is None  # local
+    cloud = next(n for n, c in engines.registry.items() if c.info.kind == "cloud")
+    _saved(second_engine=cloud)
+    expected = engines.registry[cloud].info.provider or cloud
+    assert client.get("/v1/refine", headers=auth).json()["audio_destination"] == {"label": expected}
+
+
+SAMPLE_ANSWER = [
+    {"i": 0, "t": "Давайте посмотрим на Fast Sell в пятницу."},
+    {"i": 1, "t": "Да, я уже запустил проверку."},
+    {"i": 2, "t": "Угу."},
+]
+
+
+class SampleProvider:
+    """Answers the sample the way a model would: the garbled term restored, the sign-off a reaction."""
+
+    label, local = "Fake", True
+
+    def __init__(self, answer=None, error=None):
+        self.prompts: list[str] = []
+        self.answer, self.error = answer, error
+        self.model = "fake-1"
+
+    def complete(self, prompt, timeout_s):
+        self.prompts.append(prompt)
+        if self.error:
+            raise self.error
+        if self.answer is not None:
+            return self.answer
+        return json.dumps(SAMPLE_ANSWER, ensure_ascii=False)
+
+
+def test_refine_test_runs_the_sample_and_shows_before_and_after(make_client, auth, no_ai_programs):
+    provider = SampleProvider()
+    made: list = []
+    client = make_client(refine_provider=lambda refine: made.append(refine) or provider)
+    r = client.post("/v1/refine/test", json={"provider": "claude-code", "model": "sonnet"}, headers=auth)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["seconds"] >= 0
+    assert len(body["lines"]) == 3
+    assert all(set(line) == {"before", "after"} for line in body["lines"])
+    assert any(line["before"] != line["after"] for line in body["lines"])
+    assert any("Fast Sell" in line["after"] for line in body["lines"])
+    assert made[0].model == "sonnet" and len(provider.prompts) == 1
+    assert "Fast Sell" in provider.prompts[0]  # the sample's own glossary, not the user's
+
+
+def test_refine_test_cannot_set_command(make_client, auth, no_ai_programs):
+    made: list = []
+    client = make_client(refine_provider=lambda refine: made.append(refine) or SampleProvider())
+    for field, value in (
+        ("command", ["evil"]),
+        ("base_url", "https://evil.example/v1"),
+        ("claude_path", "/tmp/x"),
+        ("codex_path", "/tmp/x"),
+    ):
+        r = client.post("/v1/refine/test", json={"provider": "command", field: value}, headers=auth)
+        assert r.status_code == 400 and r.json()["error"] == "refine_read_only", field
+        assert "evil" not in r.text and "/tmp/x" not in r.text
+    assert made == []  # nothing was built, let alone run
+    r = client.post("/v1/refine/test", json={"provider": "claude-code", "nonsense": 1}, headers=auth)
+    assert r.status_code == 400
+
+
+def test_refine_test_uses_the_saved_command_and_address_only(make_client, auth, no_ai_programs):
+    _saved(command=["/saved/llm", "-m", "x"], base_url="http://localhost:1/v1")
+    made: list = []
+    client = make_client(refine_provider=lambda refine: made.append(refine) or SampleProvider())
+    client.post("/v1/refine/test", json={"provider": "command"}, headers=auth)
+    assert made[0].command == ["/saved/llm", "-m", "x"] and made[0].base_url == "http://localhost:1/v1"
+
+
+def test_refine_test_page_fields_are_validated(make_client, auth, no_ai_programs):
+    client = make_client(refine_provider=lambda refine: SampleProvider())
+    for body in ({"provider": "carrier-pigeon"}, {"effort": "extreme"}, {"model": "--evil"}, []):
+        assert client.post("/v1/refine/test", json=body, headers=auth).status_code == 400, body
+
+
+def test_refine_test_resets_a_model_that_does_not_fit_the_provider(make_client, auth, no_ai_programs):
+    made: list = []
+    client = make_client(refine_provider=lambda refine: made.append(refine) or SampleProvider())
+    _saved(provider="claude-code")
+    client.post(
+        "/v1/refine/test", json={"provider": "codex", "model": "haiku", "effort": "medium"}, headers=auth
+    )
+    assert (made[-1].provider, made[-1].model, made[-1].effort) == ("codex", None, None)
+    client.post(
+        "/v1/refine/test", json={"provider": "codex", "model": "terra", "effort": "low"}, headers=auth
+    )
+    assert (made[-1].model, made[-1].effort) == ("terra", "low")
+    client.post("/v1/refine/test", json={"provider": "codex", "model": "gpt-6.2-sol"}, headers=auth)
+    assert made[-1].model == "gpt-6.2-sol"
+
+
+@pytest.mark.parametrize(
+    "error, code, fragment",
+    [
+        (("not_logged_in", "claude exited"), "not_logged_in", "Fake is not logged in"),
+        (("auth", "HTTP 401"), "auth", "key rejected"),
+        (("quota", "usage limit"), "quota", "usage limit reached"),
+    ],
+)
+def test_refine_test_failures_in_plain_words(make_client, auth, no_ai_programs, error, code, fragment):
+    from pleed.refine.providers import ProviderError
+
+    client = make_client(refine_provider=lambda refine: SampleProvider(error=ProviderError(*error)))
+    body = client.post("/v1/refine/test", json={}, headers=auth).json()
+    assert body["ok"] is False and body["error_code"] == code
+    assert body["error"] == fragment and body["fix"]
+    assert "lines" not in body or body["lines"] == []
+
+
+def test_refine_test_failure_words_follow_the_page_language(make_client, auth, no_ai_programs):
+    from pleed.refine.providers import ProviderError
+
+    client = make_client(
+        refine_provider=lambda refine: SampleProvider(error=ProviderError("not_logged_in", "x"))
+    )
+    body = client.post("/v1/refine/test?lang=ru", json={}, headers=auth).json()
+    assert body["error"] == "Fake не залогинен"
+    assert "claude" in body["fix"].lower() or "терминал" in body["fix"]
+
+
+def test_refine_test_provider_that_cannot_be_made_is_a_failure_not_a_500(make_client, auth, no_ai_programs):
+    from pleed.refine.providers import ProviderError
+
+    def missing(refine):
+        raise ProviderError("not_found", "Claude Code was not found")
+
+    body = make_client(refine_provider=missing).post("/v1/refine/test", json={}, headers=auth).json()
+    assert body["ok"] is False and body["error_code"] == "not_found" and body["fix"]
+
+
+def test_refine_test_an_unreadable_answer_is_a_failure(make_client, auth, no_ai_programs):
+    body = (
+        make_client(refine_provider=lambda refine: SampleProvider(answer="sorry, I cannot"))
+        .post("/v1/refine/test", json={}, headers=auth)
+        .json()
+    )
+    assert body["ok"] is False and body["error_code"] == "bad_output"
+    body = (
+        make_client(refine_provider=lambda refine: SampleProvider(answer="[]"))
+        .post("/v1/refine/test", json={}, headers=auth)
+        .json()
+    )
+    assert body["ok"] is False and body["error_code"] == "bad_output"  # nothing came back to compare
+
+
+def test_refine_test_one_at_a_time(make_client, auth, no_ai_programs):
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(SampleProvider):
+        def complete(self, prompt, timeout_s):
+            entered.set()
+            release.wait(10)
+            return super().complete(prompt, timeout_s)
+
+    client = make_client(refine_provider=lambda refine: Slow())
+    first: list = []
+    thread = threading.Thread(
+        target=lambda: first.append(client.post("/v1/refine/test", json={}, headers=auth))
+    )
+    thread.start()
+    try:
+        assert entered.wait(10)
+        r = client.post("/v1/refine/test", json={}, headers=auth)
+        assert r.status_code == 409 and r.json()["error"] == "busy"
+    finally:
+        release.set()
+        thread.join(10)
+    assert first[0].json()["ok"] is True
+
+
+def test_glossary_suggestions_lists_the_pending_terms(client, auth):
+    from pleed.refine import suggestions
+
+    assert client.get("/v1/glossary/suggestions", headers=auth).json() == []
+    suggestions.record("s1", {"Дозорный", "Grafana"})
+    suggestions.record("s2", {"Дозорный"})
+    assert client.get("/v1/glossary/suggestions", headers=auth).json() == [{"term": "Дозорный", "calls": 2}]
+    settings = config.load()
+    settings.glossary_dismissed = ["дозорный"]
+    config.save(settings)
+    assert client.get("/v1/glossary/suggestions", headers=auth).json() == []
+
+
+def _write_transcript(store: SessionStore, sid: str, segments: list[dict], **extra) -> Path:
+    from pleed.model import RefineInfo, Segment, Speaker, Transcript
+    from pleed.pipeline.run import write_transcript
+
+    session_dir = store.session_dir(sid)
+    transcript = Transcript(
+        session_id=sid,
+        platform="meet",
+        title="Weekly",
+        meeting_code="abc",
+        started_at=NOW_MS,
+        language="ru",
+        engine="gigaam",
+        second_engine="mlx-whisper",
+        speakers=[Speaker(id="s1", name="Anna"), Speaker(id="s2", name="Max")],
+        segments=[Segment.model_validate(s) for s in segments],
+        refine=RefineInfo(
+            status="refined", provider="Claude Code", model="haiku", edits=3, reason=extra.get("reason")
+        ),
+    )
+    return write_transcript(session_dir, transcript)
+
+
+def _seg(speaker, start, text, main, second, refined):
+    return {
+        "speaker_id": speaker,
+        "start_ms": start,
+        "end_ms": start + 1000,
+        "text": text,
+        "hypotheses": {"gigaam": main, "mlx-whisper": second},
+        "refined": refined,
+    }
+
+
+def test_edits_kinds_and_terms(client, auth, store, tmp_path):
+    _done_session(store, tmp_path)  # the session is done and has outputs
+    settings = config.load()
+    settings.glossary = [
+        config.GlossaryEntry(term="Fast Sell", variants=["фастсел"]),
+        config.GlossaryEntry(term="Grafana"),
+    ]
+    config.save(settings)
+    _write_transcript(
+        store,
+        SID,
+        [
+            _seg(
+                "s1",
+                1000,
+                "Посмотрим на Fast Sell в пятницу.",
+                "посмотрим на фастсел в пятницу",
+                "Посмотрим на фаст сел",
+                True,
+            ),
+            _seg("s2", 5000, "Да.", "", "Да", True),
+            _seg("s1", 9000, "", "Спасибо.", "Спасибо.", True),
+            _seg("s2", 12000, "Всё понятно.", "всё понятно", "Всё понятно", False),
+            _seg("s1", 15000, "Grafana опять упала.", "Grafana опять упала", "графана опять упала", True),
+        ],
+    )
+    body = client.get(f"/v1/sessions/{SID}/edits", headers=auth).json()
+    assert body["status"] == "refined" and body["provider"] == "Claude Code" and body["model"] == "haiku"
+    assert body["reason"] is None
+    assert [(i["kind"], i["speaker"], i["start_ms"]) for i in body["items"]] == [
+        ("changed", "Anna", 1000),
+        ("added", "Max", 5000),
+        ("removed", "Anna", 9000),
+        ("changed", "Anna", 15000),
+    ]
+    first, added, removed, last = body["items"]
+    assert first["before"] == "посмотрим на фастсел в пятницу" and first["after"].startswith(
+        "Посмотрим на Fast Sell"
+    )
+    assert first["terms"] == ["Fast Sell"]  # in the final text, not in what was recognised
+    assert added["before"] == "" and added["after"] == "Да." and added["terms"] == []
+    assert removed["before"] == "Спасибо." and removed["after"] == "" and removed["terms"] == []
+    assert last["terms"] == []  # Grafana was heard as such: not a restored term
+
+
+def test_edits_carry_the_reason_and_pass_it_through(client, auth, store, tmp_path):
+    _done_session(store, tmp_path)
+    _write_transcript(store, SID, [_seg("s1", 0, "Да.", "да", "Да", True)], reason="time limit")
+    body = client.get(f"/v1/sessions/{SID}/edits", headers=auth).json()
+    assert body["reason"] == "time limit"
+
+
+def test_edits_of_a_reverted_session_are_empty(client, auth, store, tmp_path):
+    _done_session(store, tmp_path)
+    _write_transcript(store, SID, [_seg("s1", 0, "да", "да", "Да", False)])
+    body = client.get(f"/v1/sessions/{SID}/edits", headers=auth).json()
+    assert body["items"] == [] and body["status"] == "refined"
+
+
+def test_edits_of_a_session_without_refine_or_transcript(client, auth, store, tmp_path):
+    from pleed.model import Transcript
+    from pleed.pipeline.run import write_transcript
+
+    _done_session(store, tmp_path)
+    assert client.get(f"/v1/sessions/{SID}/edits", headers=auth).status_code == 404
+    write_transcript(
+        store.session_dir(SID),
+        Transcript(session_id=SID, platform="meet", title="t", meeting_code="c", started_at=NOW_MS),
+    )
+    body = client.get(f"/v1/sessions/{SID}/edits", headers=auth).json()
+    assert body == {"status": None, "provider": None, "model": None, "reason": None, "items": []}
+
+
+def test_edits_of_an_unknown_session(client, auth):
+    assert client.get(f"/v1/sessions/{OTHER_SID}/edits", headers=auth).status_code == 409
+    assert client.get("/v1/sessions/..%2F..%2Fx/edits", headers=auth).status_code in (400, 404, 409)
+
+
+class RefineQueue:
+    def __init__(self, error=None):
+        self.calls: list = []
+        self.error = error
+
+    def refine_again(self, sid, mode):
+        self.calls.append((sid, mode))
+        if self.error:
+            raise self.error
+
+
+def test_refine_endpoint_passes_the_mode_to_the_queue(make_client, auth, store):
+    queue = RefineQueue()
+    client = make_client(queue=queue)
+    for mode in ("refine", "revert"):
+        r = client.post(f"/v1/sessions/{SID}/refine", json={"mode": mode}, headers=auth)
+        assert r.status_code == 202 and r.json() == {"ok": True}
+    assert queue.calls == [(SID, "refine"), (SID, "revert")]
+
+
+@pytest.mark.parametrize("body", [{"mode": "plain"}, {"mode": "other"}, {}, {"mode": 1}, [], None])
+def test_refine_endpoint_accepts_refine_and_revert_only(make_client, auth, body):
+    queue = RefineQueue()
+    client = make_client(queue=queue)
+    r = client.post(f"/v1/sessions/{SID}/refine", json=body, headers=auth)
+    assert r.status_code == 400
+    assert queue.calls == []
+
+
+def test_refine_endpoint_409_when_processing(make_client, auth):
+    from pleed.queue import NotRetryable
+
+    queue = RefineQueue(
+        error=NotRetryable(f"session {SID}: it is processing: only a done session can be refined again")
+    )
+    r = make_client(queue=queue).post(f"/v1/sessions/{SID}/refine", json={"mode": "refine"}, headers=auth)
+    assert r.status_code == 409
+    assert r.json()["error"] == "not_refinable" and "processing" in r.json()["detail"]
+
+
+def test_refine_endpoint_without_queue_503(make_client, auth):
+    r = make_client().post(f"/v1/sessions/{SID}/refine", json={"mode": "refine"}, headers=auth)
+    assert r.status_code == 503 and r.json()["error"] == "no_queue"
+
+
+def test_refine_endpoint_needs_the_token(client):
+    assert client.post(f"/v1/sessions/{SID}/refine", json={"mode": "refine"}).status_code == 401
+    assert client.get("/v1/refine").status_code == 401
+    assert client.post("/v1/refine/test", json={}).status_code == 401
+    assert client.get("/v1/glossary/suggestions").status_code == 401
+    assert client.get(f"/v1/sessions/{SID}/edits").status_code == 401
+
+
+def test_sessions_list_carries_phase_refine_and_refinable(client, auth, store, tmp_path):
+    _done_session(store, tmp_path)
+    store.set_state(SID, "done", refine={"status": "refined", "edits": 2, "reason": None})
+    row = client.get("/v1/sessions", headers=auth).json()[0]
+    assert row["phase"] is None
+    assert row["refine"]["status"] == "refined"
+    assert row["refinable"] is False  # no stored transcript yet
+    _write_transcript(store, SID, [_seg("s1", 0, "Да.", "да", "Да", True)])
+    assert client.get("/v1/sessions", headers=auth).json()[0]["refinable"] is True
+    store.set_state(SID, "processing", expect="done", phase="refine")
+    row = client.get("/v1/sessions", headers=auth).json()[0]
+    assert row["phase"] == "refine" and row["refinable"] is False
+
+
+def test_settings_mask_the_credentials_of_the_server_address(client, auth):
+    _saved(base_url="https://user:pw@api.example.com/v1?token=abc")
+    shown = client.get("/v1/settings", headers=auth).json()["settings"]["refine"]["base_url"]
+    assert shown == "https://***@api.example.com/v1?***"
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    # Echoing the masked value back counts as unchanged; the stored address is kept.
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.base_url == "https://user:pw@api.example.com/v1?token=abc"
+    body["refine"]["base_url"] = "https://***@evil.example/v1"
+    r = client.put("/v1/settings", json=body, headers=auth)
+    assert r.status_code == 400 and r.json()["error"] == "refine_read_only"
+    assert "pw" not in r.text
+
+
+def test_settings_mask_the_command_arguments_and_take_them_back_unchanged(client, auth):
+    _saved(command=["llm", "--key", "sk-secret"])
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    assert body["refine"]["command"] == ["llm", "••••", "••••"]
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.command == ["llm", "--key", "sk-secret"]
+
+
+def test_put_settings_switching_provider_resets_a_foreign_model(client, auth):
+    _saved(provider="claude-code", model="sonnet")
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    body["refine"]["provider"] = "codex"  # the model stays "sonnet": not a Codex model
+    body["refine"]["effort"] = "medium"
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    saved = config.load().refine
+    assert (saved.provider, saved.model, saved.effort) == ("codex", None, None)
+    body = client.get("/v1/settings", headers=auth).json()["settings"]
+    body["refine"].update(provider="claude-code", model="opus")
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.model == "opus"  # fits the new provider: kept
+    body["refine"].update(provider="codex", model="gpt-6.2-sol")
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.model == "gpt-6.2-sol"  # a full slug is a Codex model
+    body["refine"].update(provider="openai-compatible", model="terra")
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.model is None  # a CLI family is no server model
+    body["refine"].update(model="gpt-4.1-mini")
+    assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
+    assert config.load().refine.model == "gpt-4.1-mini"  # same provider as stored: untouched
