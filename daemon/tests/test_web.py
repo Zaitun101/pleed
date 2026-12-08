@@ -1944,17 +1944,24 @@ def test_refine_test_one_at_a_time(make_client, auth, no_ai_programs):
     assert first[0].json()["ok"] is True
 
 
-def test_glossary_suggestions_lists_the_pending_terms(client, auth):
+def test_glossary_suggestions_lists_the_pending_and_the_dismissed_terms(client, auth):
+    """Dismissed terms come back with their counts, so «Вернуть» on one dismissed in an earlier save
+    puts it straight back among the suggestions."""
     from pleed.refine import suggestions
 
-    assert client.get("/v1/glossary/suggestions", headers=auth).json() == []
+    url = "/v1/glossary/suggestions"
+    assert client.get(url, headers=auth).json() == {"pending": [], "dismissed": []}
     suggestions.record("s1", {"Дозорный", "Grafana"})
     suggestions.record("s2", {"Дозорный"})
-    assert client.get("/v1/glossary/suggestions", headers=auth).json() == [{"term": "Дозорный", "calls": 2}]
+    assert client.get(url, headers=auth).json() == {
+        "pending": [{"term": "Дозорный", "calls": 2}], "dismissed": [],
+    }  # fmt: skip
     settings = config.load()
-    settings.glossary_dismissed = ["дозорный"]
+    settings.glossary_dismissed = ["дозорный", "Grafana", "Never-seen"]  # Grafana: one call only
     config.save(settings)
-    assert client.get("/v1/glossary/suggestions", headers=auth).json() == []
+    assert client.get(url, headers=auth).json() == {
+        "pending": [], "dismissed": [{"term": "Дозорный", "calls": 2}],
+    }  # fmt: skip
 
 
 def _write_transcript(store: SessionStore, sid: str, segments: list[dict], **extra) -> Path:
@@ -2380,8 +2387,48 @@ def test_second_engine_choices_skip_the_main_engine_and_put_installed_first():
     pair = _logic(
         f"[L.secondEngines({installed}, 'mlx-whisper', 'ru'), L.secondEngines({installed}, 'gigaam', 'ru')]"
     )
-    assert [p["suggested"] for p in pair] == ["gigaam", "faster-whisper"]
+    assert [p["suggested"] for p in pair] == ["gigaam", "mlx-whisper"]  # as recommendedSecondEngine ticks
     assert _logic(f"L.secondEngines({installed}, 'gigaam', 'en').suggested") == "faster-whisper"
+
+
+def test_turning_refine_on_ticks_the_measured_second_engine_only_when_it_is_installed():
+    """Second opinion is «recommended on» for Russian (or detected) calls: the Whisper + GigaAM pair,
+    whichever is not the main engine, and only an installed one; anything else leaves it off."""
+    rows = [
+        {"name": "deepgram", "kind": "cloud", "available": True},
+        {"name": "faster-whisper", "kind": "local", "available": True},
+        {"name": "gigaam", "kind": "local", "available": True},
+        {"name": "mlx-whisper", "kind": "local", "available": True},
+    ]
+    no_mlx = [{**r, "available": r["name"] != "mlx-whisper"} for r in rows]
+    no_gigaam = [{**r, "available": r["name"] != "gigaam"} for r in rows]
+    cases = [
+        (rows, "mlx-whisper", "ru", "gigaam"),
+        (rows, "faster-whisper", "auto", "gigaam"),
+        (rows, "faster-whisper", None, "gigaam"),  # no language saved = detect
+        (rows, "gigaam", "ru", "mlx-whisper"),  # Apple silicon: MLX is installed
+        (no_mlx, "gigaam", "ru", "faster-whisper"),  # elsewhere
+        (no_gigaam, "mlx-whisper", "ru", None),  # the partner is not installed: off
+        (rows, "mlx-whisper", "en", None),  # not measured on other languages: off
+        (rows, "deepgram", "ru", None),  # a cloud main engine has no measured partner
+        (None, "mlx-whisper", "ru", None),  # engines not loaded yet
+    ]
+    args = [", ".join(json.dumps(x) for x in case[:3]) for case in cases]
+    calls = [f"L.recommendedSecondEngine({a})" for a in args]
+    got = _logic("[" + ",".join(calls) + "]")
+    assert got == [want for *_, want in cases]
+
+
+def test_suggestion_list_puts_a_restored_term_back_at_once():
+    """The draft decides: a term restored from the fold (dismissed in an earlier save) is listed again
+    with its count; one accepted or dismissed in the draft is not."""
+    loaded = {
+        "pending": [{"term": "Grafana", "calls": 2}, {"term": "Fastsell", "calls": 3}],
+        "dismissed": [{"term": "Дозорный", "calls": 4}, {"term": "PostHog", "calls": 2}],
+    }
+    got = _logic(f"L.suggestionList({json.dumps(loaded)}, [{{term: 'fastsell', variants: []}}], ['PostHog'])")
+    assert got == [{"term": "Дозорный", "calls": 4}, {"term": "Grafana", "calls": 2}]
+    assert _logic("L.suggestionList(null, [], [])") == []
 
 
 def test_glossary_section_sits_between_names_and_hooks():

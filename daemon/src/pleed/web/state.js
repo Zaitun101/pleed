@@ -34,7 +34,7 @@ export const state = {
   // GET /v1/refine for the refine card: {key (language and server picked), data, loading, error}.
   refineInfo: null,
   refineTest: null, // «Check» of the refine card: {busy, result}
-  glossarySuggestions: null, // {items: [{term, calls}], loading, error}
+  glossarySuggestions: null, // {pending, dismissed: [{term, calls}], loading, error}
   glossaryPaste: null, // the «Paste a list» box while open: {text, problems}
   invalid: {},
 };

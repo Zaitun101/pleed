@@ -617,10 +617,15 @@ def create_app(
         return JSONResponse(result)
 
     async def glossary_suggestions(request: Request) -> Response:
-        """``[{term, calls}]``: words the AI restored in two or more calls that are not in the glossary and
-        not dismissed (the page accepts one into ``glossary`` or dismisses it with a settings save)."""
+        """``{pending, dismissed}``, each ``[{term, calls}]``: words the AI restored in two or more calls
+        that are not in the glossary, split by whether ``glossary_dismissed`` holds them (the page
+        accepts, dismisses or restores one in the draft and saves it with the settings)."""
         settings = await run_in_threadpool(settings_provider.load)
-        return JSONResponse(await run_in_threadpool(suggestions.pending, settings))
+
+        def both() -> dict[str, list[dict[str, Any]]]:
+            return {"pending": suggestions.pending(settings), "dismissed": suggestions.dismissed(settings)}
+
+        return JSONResponse(await run_in_threadpool(both))
 
     async def session_edits(request: Request) -> Response:
         """``{status, provider, model, reason, items: [{speaker, start_ms, before, after, kind, terms}]}``:

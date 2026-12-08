@@ -23,6 +23,7 @@ import {
   OTHER,
   previewFilename,
   privacyLine,
+  recommendedSecondEngine,
   refineDestination,
   secondEngines,
   schemaProperty,
@@ -472,6 +473,8 @@ function refineCard() {
     if (on) {
       preferFoundProvider(); // the program that is installed, when the info is already here
       loadRefineInfo(); // otherwise when it arrives
+      // Second opinion is «recommended on» where the bench measured it, and only with an installed engine.
+      if (!refine.second_engine && state.engines) refine.second_engine = recommendedSecondEngine(state.engines, primaryEngine(), state.draft.settings.general.language);
     }
     hooks.rerender();
   };

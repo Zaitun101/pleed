@@ -4,21 +4,24 @@
 
 import { ApiError, api, describeError } from "./api.js";
 import { icon } from "./page-icons.js";
-import { GLOSSARY_MAX_VARIANTS, GLOSSARY_TERM_CHARS, glossaryProblems, mergeGlossary, parseGlossaryText, splitVariants } from "./logic.js";
+import { GLOSSARY_MAX_VARIANTS, GLOSSARY_TERM_CHARS, glossaryProblems, mergeGlossary, parseGlossaryText, splitVariants, suggestionList } from "./logic.js";
 import { hooks, state, t } from "./state.js";
 import { btn, card, chip, empty, h, iconBtn, note, panelHead, textInput } from "./ui.js";
 
 const fold = (term) => String(term).trim().toLocaleLowerCase();
 
-// GET /v1/glossary/suggestions: [{term, calls}] the daemon has not seen accepted or deleted yet.
+// GET /v1/glossary/suggestions: {pending, dismissed}, each [{term, calls}]; the dismissed ones come too,
+// so «Restore» on one dismissed in an earlier save lists it again at once.
 export async function loadGlossarySuggestions() {
-  state.glossarySuggestions = { items: state.glossarySuggestions?.items || [], loading: true };
+  const before = state.glossarySuggestions;
+  state.glossarySuggestions = { pending: before?.pending || [], dismissed: before?.dismissed || [], loading: true };
   if (state.section === "glossary") hooks.rerender();
   try {
-    state.glossarySuggestions = { items: await api("/v1/glossary/suggestions"), loading: false };
+    const answer = await api("/v1/glossary/suggestions");
+    state.glossarySuggestions = { pending: answer.pending || [], dismissed: answer.dismissed || [], loading: false };
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return; // the access banner says it
-    state.glossarySuggestions = { items: [], loading: false, error: describeError(error) };
+    state.glossarySuggestions = { pending: [], dismissed: [], loading: false, error: describeError(error) };
   }
   if (state.section === "glossary") hooks.rerender();
 }
@@ -82,9 +85,8 @@ function pasteBox(entries) {
 }
 
 function suggestionsCard(settings) {
-  const known = new Set([...settings.glossary.map((e) => fold(e.term)), ...settings.glossary_dismissed.map(fold)]);
-  const loaded = state.glossarySuggestions || { items: [], loading: true };
-  const items = loaded.items.filter((s) => !known.has(fold(s.term)));
+  const loaded = state.glossarySuggestions || { pending: [], dismissed: [], loading: true };
+  const items = suggestionList(loaded, settings.glossary, settings.glossary_dismissed);
   const accept = (term) => { settings.glossary.push({ term, variants: [] }); hooks.changed(); hooks.rerender(); };
   const dismiss = (term) => { settings.glossary_dismissed.push(term); hooks.changed(); hooks.rerender(); };
   const restore = (term) => {

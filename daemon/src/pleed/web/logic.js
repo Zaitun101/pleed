@@ -392,6 +392,23 @@ export function mergeGlossary(entries, additions) {
   return { entries: merged, added, updated };
 }
 
+// The Glossary «Suggested» list, as the draft has it: what the daemon offers plus what was dismissed in
+// an earlier save (so «Restore» brings one back at once, with its count), minus the terms the draft
+// has in the glossary or dismissed. Case ignored, most calls first.
+export function suggestionList(loaded, glossary, dismissed) {
+  const fold = (term) => String(term).trim().toLocaleLowerCase();
+  const known = new Set([...(glossary || []).map((e) => fold(e.term)), ...(dismissed || []).map(fold)]);
+  const seen = new Set();
+  const out = [];
+  for (const s of [...(loaded?.pending || []), ...(loaded?.dismissed || [])]) {
+    const key = fold(s.term);
+    if (known.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ term: s.term, calls: s.calls });
+  }
+  return out.sort((a, b) => b.calls - a.calls || fold(a.term).localeCompare(fold(b.term)));
+}
+
 // ---- «What was corrected»: word diff ----------------------------------------------------------------
 
 // Words and single punctuation marks, each with whether whitespace came before it, so "работает" and
@@ -520,18 +537,24 @@ export function privacyLine(destination, secondEngine) {
 const WHISPERS = ["mlx-whisper", "faster-whisper"];
 
 // The second-opinion engine select: every engine except the main one, installed local ones first,
-// then installed cloud ones, then the rest; `suggested` is the one ticked by default. For Russian calls
-// that is the Whisper + GigaAM pair measured on the bench (whichever is not the main engine).
+// then installed cloud ones, then the rest; `suggested` is the one the checkbox ticks: the measured pair
+// of recommendedSecondEngine when installed, else the first installed one.
 export function secondEngines(engineRows, primary, language) {
   const rows = (engineRows || []).filter((e) => e.name !== primary);
   const group = (e) => (!e.available ? 2 : e.kind === "cloud" ? 1 : 0);
   const choices = rows.map((e, i) => [group(e), i, e.name]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
   const installed = new Set(rows.filter((e) => e.available).map((e) => e.name));
-  let suggested = null;
-  if (String(language || "").startsWith("ru")) {
-    const partner = WHISPERS.includes(primary) ? ["gigaam"] : primary === "gigaam" ? choices.filter((n) => WHISPERS.includes(n)) : [];
-    suggested = partner.find((n) => installed.has(n)) || null;
-  }
-  suggested = suggested || choices.find((n) => installed.has(n)) || choices[0] || null;
+  const suggested = recommendedSecondEngine(rows, primary, language) || choices.find((n) => installed.has(n)) || choices[0] || null;
   return { choices, suggested };
+}
+
+// Turning the refine on ticks the second opinion («recommended on») only where the bench measured it:
+// Russian or detected calls, the Whisper + GigaAM pair (whichever is not the main engine; MLX before
+// faster-whisper, since MLX is only installed on Apple silicon), and only an installed one. -> name | null.
+export function recommendedSecondEngine(engineRows, primary, language) {
+  const lang = String(language || "auto");
+  if (lang !== "auto" && !lang.startsWith("ru")) return null;
+  const partners = WHISPERS.includes(primary) ? ["gigaam"] : primary === "gigaam" ? WHISPERS : [];
+  const installed = new Set((engineRows || []).filter((e) => e.available).map((e) => e.name));
+  return partners.find((n) => installed.has(n)) || null;
 }

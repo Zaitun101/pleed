@@ -4,7 +4,8 @@ they come back in a second call.
 A word the model restored from nothing in one call may be a guess; the same word restored in two
 different calls is a term the recognisers keep missing («Дозорный», «Grafana»). Only the user
 decides: the settings page lists :func:`pending`, «Принять» moves a term into ``glossary``,
-«Удалить» puts it in ``glossary_dismissed``.
+«Удалить» puts it in ``glossary_dismissed``; :func:`dismissed` gives those back with their counts, so
+«Вернуть» lists one again at once.
 
 Stored in ``<data_dir>/glossary-suggestions.json`` as ``{"terms": {<casefolded>: {"term", "sessions",
 "seen"}}}``; every read-modify-write holds a lock file next to it, since the refine worker of the
@@ -28,7 +29,7 @@ from pleed import _fs, paths
 from pleed.config import Settings
 from pleed.refine.guard import words
 
-__all__ = ["FILENAME", "is_term", "pending", "record", "terms_of"]
+__all__ = ["FILENAME", "dismissed", "is_term", "pending", "record", "terms_of"]
 
 log = logging.getLogger("pleed.refine")
 
@@ -140,6 +141,20 @@ def pending(settings: Settings) -> list[dict[str, Any]]:
         {"term": entry["term"], "calls": len(entry["sessions"])}
         for key, entry in _load(_path()).items()
         if len(entry["sessions"]) >= MIN_CALLS and key not in taken and entry["term"].casefold() not in taken
+    ]
+    out.sort(key=lambda s: (-s["calls"], s["term"].casefold()))
+    return out
+
+
+def dismissed(settings: Settings) -> list[dict[str, Any]]:
+    """``[{"term", "calls"}]``: the dismissed terms that would be offered again (two or more calls,
+    not in the glossary), most calls first. A dismissed word the store no longer has is left out."""
+    gone = {t.casefold() for t in settings.glossary_dismissed}
+    gone -= {e.term.casefold() for e in settings.glossary}
+    out = [
+        {"term": entry["term"], "calls": len(entry["sessions"])}
+        for key, entry in _load(_path()).items()
+        if len(entry["sessions"]) >= MIN_CALLS and (key in gone or entry["term"].casefold() in gone)
     ]
     out.sort(key=lambda s: (-s["calls"], s["term"].casefold()))
     return out
