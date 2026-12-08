@@ -56,10 +56,13 @@ def judge(hyps: list[str], answer: str | None, vocab: Collection[str]) -> Verdic
             Verdict("", True) if all(len(words(h)) <= EMPTYABLE_WORDS for h in hyps) else Verdict(kept, False)
         )
     heard = {w for h in hyps for w in words(h)}
+    if not heard:  # nothing was heard: any word of the answer is the model's own
+        return Verdict(kept, False, answer_words)
     novel = [w for w in answer_words if w not in heard and w not in vocab]
     longest = max((len(words(h)) for h in hyps), default=0)
     if len(novel) >= NOVEL_MIN and len(novel) > NOVEL_SHARE * len(answer_words):
         return Verdict(kept, False, novel)
     if len(answer_words) > LENGTH_FACTOR * longest + LENGTH_SLACK:
         return Verdict(kept, False, novel)
-    return Verdict(answer.strip(), True, novel)
+    # One line per segment: a newline the model put inside an answer would break the outputs' blocks.
+    return Verdict(" ".join(answer.split()), True, novel)

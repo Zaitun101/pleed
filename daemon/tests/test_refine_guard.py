@@ -102,3 +102,17 @@ def test_guard_missing_line_keeps_main():
 @pytest.mark.parametrize("answer", ["  Да.  ", "Да."])
 def test_guard_accepted_text_is_stripped(answer):
     assert judge(["да"], answer, set()).text == "Да."
+
+
+def test_guard_refuses_any_answer_when_no_hypothesis_has_words():
+    # nothing was heard: a model that writes even one word there invents it
+    v = judge(["", ""], "Спасибо.", set())
+    assert not v.accepted and v.text == ""
+    assert not judge(["", "…"], "Спасибо.", set()).accepted
+    assert not judge(["", ""], "Fast Sell", {"fast", "sell"}).accepted
+    assert judge(["", ""], "", set()).accepted  # an empty answer for nothing heard is fine
+
+
+def test_guard_collapses_newlines_and_runs_of_spaces_in_an_accepted_answer():
+    v = judge(["мы выкатили фикс вчера"], "Мы выкатили\nфикс   вчера.", set())
+    assert v.accepted and v.text == "Мы выкатили фикс вчера."

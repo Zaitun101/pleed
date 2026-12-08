@@ -16,11 +16,16 @@ from pleed.config import GlossaryEntry
 from pleed.engines.base import EngineInfo
 from pleed.refine.providers import ProviderError
 
-__all__ = ["CHUNK", "Line", "build_prompt", "parse_answer"]
+__all__ = ["CHUNK", "WHISPER_FAMILY", "Line", "build_prompt", "parse_answer"]
 
 CHUNK = 45  # segments per request: the bench's size, short enough to keep the model on every line
 
 LABELS = "AB"
+
+# Engines that run a Whisper model (locally or behind an API): they smooth speech and invent sign-offs
+# on quiet reactions, so when one of two hypotheses comes from such an engine it is A and the merge
+# rules lean on the other, literal one (B).
+WHISPER_FAMILY = frozenset({"mlx-whisper", "faster-whisper", "openai", "groq"})
 
 # What each recogniser is known for, so the model can weigh the texts. Keyed by engine name; an
 # engine that is not listed gets no description.
@@ -51,9 +56,9 @@ Rules:
 - Output the words the speaker most likely actually said. Pick per word/phrase from A or B; where both
   are wrong in an obvious way (a garbled term from the glossary), restore the term. Do not paraphrase,
   summarize, reorder or add anything that neither A nor B supports. Keep colloquial forms and fillers
-  as heard (prefer B's literal wording when it is plausible {language}).
+  as heard{literal}.
 - {norms}; English product names in Latin as in the glossary.
-- {reaction} stays as such; {sign_off} in A with a reaction in B is the reaction.
+- {reaction} stays as such{sign_off_rule}.
 - If neither hypothesis contains real speech, return "".
 {extra}
 Return ONLY a JSON array of objects {{"i": <id>, "t": "<text>"}}, one per input line, same order.
@@ -131,6 +136,10 @@ def build_prompt(
     code = (language or "").lower().split("-")[0]
     name = LANGUAGE_NAMES.get(code, "")
     russian = code == "ru"
+    a_name = (engines[0] if isinstance(engines[0], str) else engines[0].name) if engines else ""
+    whisper_a = a_name in WHISPER_FAMILY
+    sign_off = "«Спасибо.»" if russian else "«Thank you.»"
+    spoken = name or "the call's language"
     rows = []
     for line in lines:
         texts = [_flat(t) for t in line.hyps[:count]]
@@ -138,14 +147,18 @@ def build_prompt(
         rows.append(" | ".join([str(line.id), _flat(line.speaker) or "?", *texts]))
     return (_TWO if count == 2 else _ONE).format(
         call=f"{name} work call" if name else "work call",
-        language=name or "the call's language",
         norms=f"{name} punctuation and capitalization"
         if name
         else "Punctuation and capitalization of the call's language",
         reaction="A reaction («угу», «ага», «да», «мм»)"
         if russian
         else "A reaction («yeah», «uh-huh», «mm»)",
-        sign_off="«Спасибо.»" if russian else "«Thank you.»",
+        sign_off=sign_off,
+        # The bench's rules for a Whisper A and a literal B; any other pair gets the plain merge rules.
+        literal=f" (prefer B's literal wording when it is plausible {spoken})" if whisper_a else "",
+        sign_off_rule=f"; {sign_off} in A with a reaction in B is the reaction"
+        if whisper_a
+        else f", never turned into a sign-off like {sign_off}",
         engines=_engine_lines(engines, count),
         extra=_glossary_block(glossary, context),
         lines="\n".join(rows),

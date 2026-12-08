@@ -153,3 +153,25 @@ def test_call_context_empty_without_names():
         ]
     )
     assert call_context(t, Settings()) == []
+
+
+def test_prompt_whisper_first_keeps_the_literal_b_rules():
+    p = build_prompt(TWO, ["mlx-whisper", "gigaam"], "ru", [], [])
+    assert "prefer B's literal wording" in p
+    assert "«Спасибо.» in A with a reaction in B is the reaction" in p
+
+
+@pytest.mark.parametrize("engines", [["gigaam", "mlx-whisper"], ["gigaam", "deepgram"], ["a", "b"]])
+def test_prompt_without_whisper_as_a_uses_generic_merge_rules(engines):
+    p = build_prompt(TWO, engines, "ru", [], [])
+    assert "B's literal" not in p and "in A with a reaction in B" not in p
+    assert "Pick per word/phrase from A or B" in p
+    assert "never turned into a sign-off like «Спасибо.»" in p
+
+
+@pytest.mark.parametrize("name", ["mlx-whisper", "faster-whisper", "openai", "groq"])
+def test_whisper_family(name):
+    from pleed.refine.prompt import WHISPER_FAMILY
+
+    assert name in WHISPER_FAMILY
+    assert "gigaam" not in WHISPER_FAMILY and "deepgram" not in WHISPER_FAMILY
