@@ -67,8 +67,10 @@ __all__ = [
     "main",
     "mark_incomplete",
     "process",
+    "record_hook_results",
     "run_session",
     "run_session_with_hooks",
+    "write_outputs",
     "write_transcript",
 ]
 
@@ -511,13 +513,20 @@ def run_session_with_hooks(
     results = hooks.run_all(
         transcript, written, settings, pid_file=session_dir / hooks.COMMAND_PID_FILE, only=only
     )
+    record_hook_results(session_dir, results)
+    return written, results
+
+
+def record_hook_results(session_dir: Path, results: list[hooks.HookResult]) -> None:
+    """Keep the ``hooks.failed`` marker naming the hooks that failed (a retry runs only those), or
+    remove it when none did."""
+    marker = Path(session_dir) / hooks.HOOKS_FAILED
     failed = [r.hook for r in results if not r.ok]
     if failed:
         with contextlib.suppress(OSError):
             marker.write_text(json.dumps(failed), encoding="utf-8")
     else:
         marker.unlink(missing_ok=True)
-    return written, results
 
 
 def _exclude_if_listed(session_dir: Path, settings: Settings) -> list[dict[str, Any]] | None:
@@ -574,14 +583,22 @@ def _transcribe_and_write(session_dir: Path, settings: Settings) -> tuple[Transc
     if transcript is None:
         transcript = process(session_dir, settings, events)
         write_transcript(session_dir, transcript)  # internal artifact, not reported
+    return transcript, write_outputs(session_dir, transcript, settings), reused
+
+
+def write_outputs(session_dir: Path, transcript: Transcript, settings: Settings) -> list[Path]:
+    """Every configured output of the session (``outputs.json`` remembers them). On a failure the
+    ``outputs.failed`` marker is left, so a retry redoes only the outputs from ``transcript.json``,
+    not decode/VAD/STT (nor the refine pass); the error is raised."""
+    session_dir = Path(session_dir)
     marker = session_dir / OUTPUTS_FAILED
     try:
         written = outputs.write_all(transcript, settings, session_dir / OUTPUTS_MANIFEST)
     except Exception:
-        marker.touch()  # a retry redoes only the outputs, not decode/VAD/STT
+        marker.touch()
         raise
     marker.unlink(missing_ok=True)
-    return transcript, written, reused
+    return written
 
 
 def mark_incomplete(session_dir: Path, settings: Settings) -> list[Path]:

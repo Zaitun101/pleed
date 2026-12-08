@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pleed import hooks
+from pleed import hooks, outputs
 from pleed.config import GlossaryEntry, OutputSettings, Refine, Settings
 from pleed.model import RefineInfo, Segment, Speaker, Transcript
 from pleed.pipeline.run import TRANSCRIPT_FILENAME, write_transcript
@@ -146,7 +146,7 @@ def make_settings(tmp_path: Path, **refine) -> Settings:
 def calls(monkeypatch):
     """What reached the outputs and the hooks: one transcript per call."""
     seen: dict[str, list[Transcript]] = {"outputs": [], "hooks": []}
-    write_all = refine_run.outputs.write_all
+    write_all = outputs.write_all
 
     def outputs_spy(transcript, settings, manifest=None):
         seen["outputs"].append(transcript)
@@ -156,7 +156,7 @@ def calls(monkeypatch):
         seen["hooks"].append(transcript)
         return []
 
-    monkeypatch.setattr(refine_run.outputs, "write_all", outputs_spy)
+    monkeypatch.setattr(outputs, "write_all", outputs_spy)
     monkeypatch.setattr(refine_run.hooks, "run_all", hooks_spy)
     return seen
 
@@ -300,11 +300,12 @@ def test_permanent_error_falls_back_with_reason(session, tmp_path, calls):
     transcript, written, _ = refine_session(session, settings, "refine", provider=provider, clock=Clock())
     assert len(provider.prompts) == 1
     info = transcript.refine
-    assert info.status == "fallback" and "logged in" in info.reason
+    assert info.status == "fallback" and info.reason == "Claude Code не залогинен"
     assert (info.chunks, info.chunks_done, info.edits) == (3, 0, 0)
     assert [s.text for s in transcript.segments] == [main_text(i) for i in range(100)]
     assert payload_refined(calls["hooks"][0], settings) is False
-    assert "Без ИИ: Claude Code is not logged in" in markdown(written)
+    assert "Без ИИ: Claude Code не залогинен" in markdown(written)
+    assert "/login" not in markdown(written)  # the CLI's own words stay in the log
     assert len(calls["outputs"]) == 1 and len(calls["hooks"]) == 1
 
 
@@ -315,7 +316,7 @@ def test_permanent_error_after_a_chunk_keeps_it_as_partial(session, tmp_path, ca
     )
     assert len(provider.prompts) == 2
     assert transcript.refine.status == "partial" and transcript.refine.chunks_done == 1
-    assert transcript.refine.reason == "usage limit"
+    assert transcript.refine.reason == "лимит исчерпан"
 
 
 def test_provider_that_cannot_be_made_falls_back(session, tmp_path, calls, monkeypatch):
@@ -324,8 +325,9 @@ def test_provider_that_cannot_be_made_falls_back(session, tmp_path, calls, monke
 
     monkeypatch.setattr(refine_run, "make_provider", missing)
     transcript, written, _ = refine_session(session, make_settings(tmp_path), "refine", clock=Clock())
-    assert transcript.refine.status == "fallback" and "not found" in transcript.refine.reason
-    assert "Без ИИ: Claude Code was not found: install it and run \\`claude\\` once" in markdown(written)
+    assert transcript.refine.status == "fallback"
+    assert transcript.refine.reason == "программа или адрес не найдены"
+    assert "Без ИИ: программа или адрес не найдены" in markdown(written)
 
 
 def test_transient_error_retried_once(session, tmp_path, calls):
@@ -345,7 +347,8 @@ def test_a_chunk_that_fails_twice_stays_unrefined_and_the_rest_go_on(session, tm
     )
     assert len(provider.prompts) == 4
     info = transcript.refine
-    assert info.status == "partial" and info.chunks_done == 2 and info.reason == "could not connect"
+    # the reason is the error the chunk gave up on (the second attempt's)
+    assert info.status == "partial" and info.chunks_done == 2 and info.reason == "непонятный ответ"
     assert [s.text for s in transcript.segments[:45]] == [main_text(i) for i in range(45)]
     assert transcript.segments[45].text == fixed(45)
 
@@ -356,7 +359,7 @@ def test_an_unexpected_exception_is_a_failed_chunk_not_a_crash(session, tmp_path
         session, make_settings(tmp_path), "refine", provider=provider, clock=Clock()
     )
     assert transcript.refine.status == "partial" and transcript.refine.chunks_done == 2
-    assert "boom" in transcript.refine.reason
+    assert transcript.refine.reason == "ошибка ИИ"
 
 
 def test_failing_chunks_in_a_row_stop_the_pass(session, tmp_path, calls):
@@ -369,7 +372,7 @@ def test_failing_chunks_in_a_row_stop_the_pass(session, tmp_path, calls):
     )
     # 5 chunks; three fail in a row (two tries each), the rest are not tried
     assert len(provider.prompts) == 2 * refine_run.MAX_FAILED_CHUNKS_IN_A_ROW
-    assert transcript.refine.status == "fallback" and transcript.refine.reason == "down"
+    assert transcript.refine.status == "fallback" and transcript.refine.reason == "нет связи"
 
 
 def test_only_failures_in_a_row_stop_the_pass(session, tmp_path, calls):
@@ -392,6 +395,79 @@ def test_an_answer_equal_to_the_recognised_text_is_no_edit(tmp_path, calls):
     transcript, _, _ = refine_session(d, make_settings(tmp_path), "refine", provider=provider, clock=Clock())
     assert [s.refined for s in transcript.segments] == [False, True]
     assert transcript.refine.edits == 1 and transcript.refine.guarded == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "ru", "en"),
+    [
+        (
+            ProviderError("not_logged_in", "Codex is not logged in: 401"),
+            "Codex не залогинен",
+            "Codex is not logged in",
+        ),
+        (ProviderError("auth", "api.example refused the key (HTTP 401)"), "ключ отклонён", "key rejected"),
+        (ProviderError("quota", "insufficient_quota: {...}"), "лимит исчерпан", "usage limit reached"),
+        (
+            ProviderError("not_found", "codex was not found"),
+            "программа или адрес не найдены",
+            "program or address not found",
+        ),
+        (ProviderError("network", "HTTP 503: <html>"), "нет связи", "no connection"),
+        (
+            ProviderError("timeout", "did not answer within 300 s"),
+            "не ответил вовремя",
+            "did not answer in time",
+        ),
+        (ProviderError("bad_output", "no JSON array"), "непонятный ответ", "unreadable answer"),
+        (ProviderError("failed", "exited with code 2: Traceback ..."), "ошибка ИИ", "AI error"),
+        (OSError("disk on fire"), "ошибка ИИ", "AI error"),
+    ],
+)
+def test_reasons_are_plain_words_in_the_call_language(tmp_path, calls, error, ru, en):
+    for language, expected in (("ru", ru), ("en", en)):
+        d = tmp_path / language
+        d.mkdir()
+        write_transcript(d, make_transcript(3, language=language))
+        provider = FakeProvider(ALL_FIXED, script=[error, error])
+        provider.label = "Codex"
+        transcript, _, _ = refine_session(
+            d, make_settings(tmp_path), "refine", provider=provider, clock=Clock()
+        )
+        assert transcript.refine.status == "fallback" and transcript.refine.reason == expected
+
+
+def test_a_recovered_error_does_not_hide_the_time_limit(session, tmp_path, calls):
+    clock = Clock()
+    # chunk 1: a network error, then an answer; chunk 2 answers past the cap
+    provider = FakeProvider(ALL_FIXED, script=[ProviderError("network", "down")], clock=clock, step=25)
+    transcript, _, _ = refine_session(
+        session, make_settings(tmp_path, timeout_s=60), "refine", provider=provider, clock=clock
+    )
+    info = transcript.refine
+    assert (info.status, info.chunks_done) == ("partial", 2)
+    assert info.reason == "лимит времени"
+
+
+def test_a_provider_factory_crash_falls_back(session, tmp_path, calls, monkeypatch):
+    def broken(refine):
+        raise KeyError("preset")
+
+    monkeypatch.setattr(refine_run, "make_provider", broken)
+    transcript, written, _ = refine_session(session, make_settings(tmp_path), "refine", clock=Clock())
+    assert transcript.refine.status == "fallback" and transcript.refine.reason == "ошибка ИИ"
+    assert len(calls["outputs"]) == 1 and len(calls["hooks"]) == 1
+
+
+def test_a_model_lookup_crash_keeps_the_finished_pass(session, tmp_path, calls, monkeypatch):
+    def broken(provider):
+        raise OSError("cache dir is read-only")
+
+    monkeypatch.setattr(refine_run, "model_of", broken)
+    transcript, _, _ = refine_session(
+        session, make_settings(tmp_path), "refine", provider=FakeProvider(ALL_FIXED), clock=Clock()
+    )
+    assert transcript.refine.status == "refined" and transcript.refine.model == ""
+    assert transcript.refine.provider == "Claude Code" and len(calls["outputs"]) == 1
 
 
 # ---- resume -----------------------------------------------------------------------------------
@@ -580,7 +656,7 @@ def test_outputs_failure_keeps_the_pending_marker(session, tmp_path, monkeypatch
     def broken(transcript, settings, manifest=None):
         raise OSError("disk full")
 
-    monkeypatch.setattr(refine_run.outputs, "write_all", broken)
+    monkeypatch.setattr(outputs, "write_all", broken)
     with pytest.raises(OSError):
         refine_session(
             session, make_settings(tmp_path), "refine", provider=FakeProvider(ALL_FIXED), clock=Clock()

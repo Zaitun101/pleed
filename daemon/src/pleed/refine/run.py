@@ -27,7 +27,6 @@ last stdout line is the pipeline's result line plus ``"refine": {"status", "edit
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import logging
@@ -38,15 +37,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from pleed import config, hooks, outputs
+from pleed import config, hooks
 from pleed.config import Settings
 from pleed.model import RefineInfo, Segment, Transcript
 from pleed.outputs.base import display_names
 from pleed.pipeline.run import (
-    OUTPUTS_FAILED,
-    OUTPUTS_MANIFEST,
     TRANSCRIPT_FILENAME,
     _stdout_to_stderr,
+    record_hook_results,
+    write_outputs,
     write_transcript,
 )
 from pleed.refine import suggestions
@@ -74,6 +73,20 @@ PARTIAL_FILE = "refine.partial.jsonl"  # answered chunks, for resuming
 CHUNK_TIMEOUT_S = 300.0  # one request; the bench answered a chunk in ~40 s
 MAX_FAILED_CHUNKS_IN_A_ROW = 3  # past this the provider is down, not unlucky: stop asking
 TIME_LIMIT = {"ru": "лимит времени", "en": "time limit"}
+# What the transcript says when the model could not help, by ``ProviderError.code``: a few plain words
+# (the CLI's or the server's own text goes only to the log). ``{name}`` is the provider's label.
+REASONS: dict[str, tuple[str, str]] = {
+    "not_logged_in": ("{name} не залогинен", "{name} is not logged in"),
+    "auth": ("ключ отклонён", "key rejected"),
+    "quota": ("лимит исчерпан", "usage limit reached"),
+    "not_found": ("программа или адрес не найдены", "program or address not found"),
+    "network": ("нет связи", "no connection"),
+    "timeout": ("не ответил вовремя", "did not answer in time"),
+    "bad_output": ("непонятный ответ", "unreadable answer"),
+}
+GENERIC_REASON = ("ошибка ИИ", "AI error")
+# The provider's name before one exists (it could not be made, or was never needed).
+_PROVIDER_LABELS = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
 # --- hypotheses --------------------------------------------------------------------------------
@@ -182,7 +195,7 @@ class _Asker:
         self._clock = clock
         self.deadline = clock() + settings.refine.timeout_s
         self.stop: Literal["cap", "permanent", "failures"] | None = None
-        self.first_error: str | None = None
+        self.first_error: str | None = None  # the code of the first error a chunk was lost to
         self._failed_in_a_row = 0
 
     @property
@@ -190,8 +203,8 @@ class _Asker:
         """The provider, if one was given or had to be made (None: every chunk came from the cache)."""
         return self._provider
 
-    def _error(self, message: str) -> None:
-        self.first_error = self.first_error or message
+    def _give_up(self, code: str) -> None:
+        self.first_error = self.first_error or code
 
     def ask(self, prompt: str, ids: list[int]) -> dict[int, str] | None:
         """The parsed answer, or None (the chunk stays as recognised, ``stop`` may be set)."""
@@ -200,9 +213,15 @@ class _Asker:
                 self._provider = make_provider(self._settings.refine)
             except ProviderError as exc:  # nothing to ask: no program, no address, no model
                 log.warning("refine provider unusable (%s): %s", exc.code, exc.message)
-                self._error(exc.message)
+                self._give_up(exc.code)
                 self.stop = "permanent"
                 return None
+            except Exception:  # a bug in the settings handling must not cost the session its outputs
+                log.exception("refine provider cannot be made")
+                self._give_up("failed")
+                self.stop = "permanent"
+                return None
+        code = "failed"
         for _attempt in range(2):
             remaining = self.deadline - self._clock()
             if remaining <= 0:
@@ -216,16 +235,19 @@ class _Asker:
                     self.stop = "cap"
                     return None
                 log.warning("refine request failed (%s): %s", exc.code, exc.message)
-                self._error(exc.message)
+                code = exc.code
                 if exc.permanent:
+                    self._give_up(code)
                     self.stop = "permanent"
                     return None
-            except Exception as exc:  # a provider bug must not cost the session its outputs
+            except Exception:  # a provider bug must not cost the session its outputs
                 log.exception("refine request failed")
-                self._error(f"{type(exc).__name__}: {exc}")
+                code = "failed"
             else:
                 self._failed_in_a_row = 0
                 return answer
+        # Only an error the chunk was lost to names the reason: one a retry got past does not.
+        self._give_up(code)
         self._failed_in_a_row += 1
         if self._failed_in_a_row >= MAX_FAILED_CHUNKS_IN_A_ROW:
             self.stop = "failures"
@@ -280,10 +302,13 @@ def _ask_all(
         result.done += 1
 
     if result.done < result.chunks:
-        result.reason = asker.first_error
-        if result.reason is None and asker.stop == "cap":
-            code = (transcript.language or "").lower()[:2]
-            result.reason = TIME_LIMIT.get(code, TIME_LIMIT["en"])
+        ru = (transcript.language or "").lower().startswith("ru")
+        if asker.first_error is not None:
+            name = asker.made.label if asker.made else _PROVIDER_LABELS.get(settings.refine.provider, "AI")
+            ru_text, en_text = REASONS.get(asker.first_error, GENERIC_REASON)
+            result.reason = (ru_text if ru else en_text).format(name=name)
+        elif asker.stop == "cap":
+            result.reason = TIME_LIMIT["ru" if ru else "en"]
     return result
 
 
@@ -323,7 +348,11 @@ def _refine(
     made = asker.made
     previous = transcript.refine
     label = made.label if made else (previous.provider if previous else "")
-    model = model_of(made) if made else (previous.model if previous else "")
+    try:
+        model = model_of(made) if made else (previous.model if previous else "")
+    except Exception:  # the pass is done: an unknown model name must not cost it the outputs
+        log.exception("cannot name the refine model")
+        model = ""
     info = RefineInfo(
         status=status,
         provider=label,
@@ -399,23 +428,13 @@ def refine_session(
         except Exception:  # a hint for the settings page, never worth the session
             log.exception("cannot record glossary suggestions")
 
-    marker = session_dir / OUTPUTS_FAILED
-    try:
-        written = outputs.write_all(transcript, settings, session_dir / OUTPUTS_MANIFEST)
-    except Exception:
-        marker.touch()  # the pipeline's retry rewrites the outputs from transcript.json, refine kept
-        raise
-    marker.unlink(missing_ok=True)
+    # A failure leaves ``outputs.failed`` (the pipeline's retry rewrites the outputs from the refined
+    # transcript.json) and ``refine.pending``.
+    written = write_outputs(session_dir, transcript, settings)
     (session_dir / PENDING_FILE).unlink(missing_ok=True)
 
     results = hooks.run_all(transcript, written, settings, pid_file=session_dir / hooks.COMMAND_PID_FILE)
-    hooks_marker = session_dir / hooks.HOOKS_FAILED
-    failed = [r.hook for r in results if not r.ok]
-    if failed:
-        with contextlib.suppress(OSError):
-            hooks_marker.write_text(json.dumps(failed), encoding="utf-8")
-    else:
-        hooks_marker.unlink(missing_ok=True)
+    record_hook_results(session_dir, results)
     return transcript, written, results
 
 
