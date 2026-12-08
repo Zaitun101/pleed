@@ -115,8 +115,9 @@ REFINE_PRESETS: dict[str, tuple[str, str]] = {
     "ollama": ("Ollama", "http://localhost:11434/v1"),
     "lmstudio": ("LM Studio", "http://localhost:1234/v1"),
 }
-# A model name is passed to a program or a URL body: only characters real model names use.
-REFINE_MODEL_PATTERN = r"^[A-Za-z0-9._:/\[\]-]{1,100}$"
+# A model name is passed to a program or a URL body: only characters real model names use, and
+# never a leading "-" (it would read as an option of the program).
+REFINE_MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$"
 
 
 class Refine(_Section):
@@ -153,11 +154,15 @@ class Refine(_Section):
         return preset[1] if preset else None
 
 
+GLOSSARY_TERM_CHARS = 80  # a term and each of its variants
+GLOSSARY_MAX_VARIANTS = 20  # they all go into every refine prompt
+
+
 class GlossaryEntry(BaseModel):
     """A term the recogniser tends to get wrong, and the spellings it produces instead."""
 
-    term: str = Field(min_length=1, max_length=80)
-    variants: list[str] = Field(default_factory=list)
+    term: str = Field(min_length=1, max_length=GLOSSARY_TERM_CHARS)
+    variants: list[str] = Field(default_factory=list, max_length=GLOSSARY_MAX_VARIANTS)
 
     @field_validator("term", mode="before")
     @classmethod
@@ -171,6 +176,13 @@ class GlossaryEntry(BaseModel):
             return value
         cleaned = (v.strip() if isinstance(v, str) else v for v in value)
         return list(dict.fromkeys(v for v in cleaned if v != ""))
+
+    @field_validator("variants")
+    @classmethod
+    def _variant_length(cls, value: list[str]) -> list[str]:
+        if any(len(v) > GLOSSARY_TERM_CHARS for v in value):
+            raise ValueError(f"a variant is at most {GLOSSARY_TERM_CHARS} characters")
+        return value
 
 
 class Server(_Section):

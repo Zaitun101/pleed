@@ -185,10 +185,20 @@ def test_glossary_entry_is_cleaned():
             config.GlossaryEntry(term=bad)
 
 
-@pytest.mark.parametrize("model", ["haiku; rm -rf /", "", "a b", "x" * 101])
+@pytest.mark.parametrize("model", ["haiku; rm -rf /", "", "a b", "x" * 101, "--foo", "-m", ".hidden", "/abs"])
 def test_bad_refine_model_rejected(model):
     with pytest.raises(ValidationError):
         config.Refine(model=model)
+
+
+def test_glossary_variant_limits():
+    assert config.GlossaryEntry(term="x", variants=["y" * 80]).variants == ["y" * 80]
+    with pytest.raises(ValidationError):
+        config.GlossaryEntry(term="x", variants=["y" * 81])
+    names = [f"v{i}" for i in range(20)]
+    assert config.GlossaryEntry(term="x", variants=names).variants == names
+    with pytest.raises(ValidationError):
+        config.GlossaryEntry(term="x", variants=[*names, "one more"])
 
 
 @pytest.mark.parametrize("model", ["haiku", "luna", "gpt-4.1-mini", "anthropic/claude-3.5:free", "opus[1m]"])
