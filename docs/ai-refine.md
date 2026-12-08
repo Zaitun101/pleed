@@ -156,7 +156,7 @@ The call is never marked failed because of the AI pass. Its status says why, in 
 | unreadable answer | pick another model |
 | time limit | **Improve** finishes the parts left; for long calls raise `refine.timeout_s` |
 
-A permanent problem (not logged in, no program, bad key, limit reached) stops the pass at the first part, without retrying. Details of each attempt are in the pleed log ([troubleshooting.md](troubleshooting.md#where-are-the-logs)). `pleed refine status` shows what is set and what would stop it; `pleed refine test` runs the sample from the terminal.
+A permanent problem (not logged in, no program, bad key, limit reached) stops the pass at the first part, without retrying. The program's or service's own message is kept in `refine.log` in the call's session folder ([where](privacy.md#what-is-stored-where)). `pleed refine status` shows what is set and what would stop it; `pleed refine test` runs the sample from the terminal.
 
 ## Commands
 

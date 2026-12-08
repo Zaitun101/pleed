@@ -33,6 +33,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Call events | `sessions/<id>/events.jsonl` and `session.json` in the data folder: who was in the call and when they spoke, by platform ids and names, the title | not deleted automatically (small; needed to process the call again) |
 | Internal transcript | `sessions/<id>/transcript.json` in the data folder | not deleted automatically |
 | AI refine progress | `sessions/<id>/refine.partial.jsonl` in the data folder: the model's answers per line, so a stopped pass resumes and **Improve again** needs no new request | not deleted automatically; a new transcription of the call drops it |
+| AI refine problems | `sessions/<id>/refine.log` in the data folder: the provider's own error output when the AI pass fell back or stopped part-way (an API key in it is masked) | replaced by the next pass; removed when a pass completes |
 | Glossary suggestions | `glossary-suggestions.json` in the data folder: words the AI wrote that no engine heard, and in which calls | not deleted automatically; capped at 2000 words, the least seen go first |
 | Your transcripts | the output folders you chose (default `~/pleed/transcripts`) | never deleted by pleed, not even by `pleed uninstall` |
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
