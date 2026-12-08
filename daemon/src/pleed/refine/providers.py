@@ -5,8 +5,9 @@ Every provider takes a prompt and returns the model's text, or raises :class:`Pr
 ``code`` says what the refine stage should do: a *permanent* one (no such program, logged out, bad
 key, quota spent) means every later chunk would fail the same way, so the stage stops at once and
 keeps what it has; the others may pass on a retry. Programs get the prompt on stdin and run in a
-fresh empty directory: Claude Code gets no tools, Codex a read-only sandbox, so a prompt that came
-from a call's words cannot make them touch anything.
+fresh empty directory: Claude Code gets no built-in tools and no MCP servers; Codex runs in a
+read-only sandbox (it cannot change files or reach the network, but can read files), so a prompt
+that came from a call's words cannot make them change anything.
 """
 
 from __future__ import annotations
@@ -312,7 +313,12 @@ class ClaudeCodeProvider:
 
     def complete(self, prompt: str, timeout_s: float) -> str:
         # No tools: the text comes from a call, and must not be able to make the agent act.
-        argv = [str(self.path), "-p", "--model", self.model, "--tools", ""]
+        # ``--tools ""`` turns off the built-in tools only; ``--strict-mcp-config`` with no
+        # ``--mcp-config`` loads none of the user's MCP servers, and any MCP tool is denied by name.
+        argv = [
+            str(self.path), "-p", "--model", self.model, "--tools", "",
+            "--strict-mcp-config", "--disallowedTools", "mcp__*",
+        ]  # fmt: skip
         with _Workdir() as work:
             result = _run(argv, prompt, timeout_s, work.cwd, self.label)
         if result.code != 0:

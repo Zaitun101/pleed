@@ -138,7 +138,11 @@ def test_claude_code_runs_without_tools_in_empty_dir(claude, record):
     provider = providers.ClaudeCodeProvider(claude, "haiku")
     assert provider.complete("the prompt\nsecond line · кириллица", 30) == "REFINED answer"
     seen = read(record)
-    assert seen["argv"] == ["-p", "--model", "haiku", "--tools", ""]
+    # No built-in tools, and no MCP servers: --tools leaves MCP tools on, so the user's own servers
+    # are skipped (--strict-mcp-config without --mcp-config) and any MCP tool is denied by name.
+    assert seen["argv"] == [
+        "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*",
+    ]  # fmt: skip
     assert seen["cwd_files"] == []
     assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
     assert seen["stdin"] == "the prompt\nsecond line · кириллица"
