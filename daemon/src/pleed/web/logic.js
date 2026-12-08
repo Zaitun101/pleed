@@ -320,3 +320,218 @@ export function keepKnownCalendars(calendars, knownIds) {
   const known = new Set(knownIds);
   return (calendars || []).filter((c) => known.has(c.id));
 }
+
+// ---- glossary --------------------------------------------------------------------------------------
+// Mirrors pleed.config.GlossaryEntry: a term and the spellings the recogniser produces instead.
+
+export const GLOSSARY_TERM_CHARS = 80;
+export const GLOSSARY_MAX_VARIANTS = 20;
+
+const foldTerm = (term) => String(term).trim().toLocaleLowerCase();
+
+// "фаст сел, фастсел" -> ["фаст сел", "фастсел"]: trimmed, blanks and repeats dropped (as the daemon does).
+export function splitVariants(text) {
+  return [...new Set(String(text ?? "").split(",").map((v) => v.trim()).filter(Boolean))];
+}
+
+// «Paste a list»: one term per line, `term: variant, variant`; blank lines and `#` comments skipped
+// (the format of `pleed glossary import`). A line that cannot be an entry is reported, never dropped
+// silently: {entries, problems: [{line (1-based), code: "empty_term" | "too_long"}]}.
+export function parseGlossaryText(text) {
+  const entries = [];
+  const problems = [];
+  String(text ?? "").split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    const colon = line.indexOf(":");
+    const term = (colon < 0 ? line : line.slice(0, colon)).trim();
+    const variants = colon < 0 ? [] : splitVariants(line.slice(colon + 1));
+    if (!term) problems.push({ line: index + 1, code: "empty_term" });
+    else if ([term, ...variants].some((v) => v.length > GLOSSARY_TERM_CHARS)) problems.push({ line: index + 1, code: "too_long" });
+    else entries.push({ term, variants });
+  });
+  return { entries, problems };
+}
+
+// Problems that block saving: [{row, code: "empty_term" | "duplicate" | "too_long" | "too_many", first?}].
+// Terms compare ignoring case, like the daemon's check.
+export function glossaryProblems(entries) {
+  const problems = [];
+  const firstSeen = new Map();
+  (entries || []).forEach((entry, row) => {
+    const key = foldTerm(entry.term);
+    const variants = entry.variants || [];
+    if (!key) problems.push({ row, code: "empty_term" });
+    else if (firstSeen.has(key)) problems.push({ row, code: "duplicate", first: firstSeen.get(key) });
+    else firstSeen.set(key, row);
+    if ([String(entry.term).trim(), ...variants].some((v) => v.length > GLOSSARY_TERM_CHARS)) problems.push({ row, code: "too_long" });
+    if (variants.length > GLOSSARY_MAX_VARIANTS) problems.push({ row, code: "too_many" });
+  });
+  return problems;
+}
+
+// Pasted entries into the glossary: a known term (any case) keeps its spelling and gains the new
+// variants, a new one is appended. -> {entries, added, updated}; the input is not changed.
+export function mergeGlossary(entries, additions) {
+  const merged = structuredClone(entries || []);
+  let added = 0;
+  let updated = 0;
+  for (const entry of additions || []) {
+    const known = merged.find((e) => foldTerm(e.term) === foldTerm(entry.term));
+    if (!known) {
+      merged.push({ term: entry.term, variants: [...entry.variants] });
+      added += 1;
+      continue;
+    }
+    const fresh = entry.variants.filter((v) => !known.variants.some((k) => k.toLocaleLowerCase() === v.toLocaleLowerCase()));
+    if (fresh.length) {
+      known.variants = [...known.variants, ...fresh];
+      updated += 1;
+    }
+  }
+  return { entries: merged, added, updated };
+}
+
+// ---- «What was corrected»: word diff ----------------------------------------------------------------
+
+// Words and single punctuation marks, each with whether whitespace came before it, so "работает" and
+// "работает." differ only by the added full stop.
+function diffTokens(text) {
+  const tokens = [];
+  for (const match of String(text ?? "").matchAll(/(\s*)([\p{L}\p{N}_]+(?:['’-][\p{L}\p{N}_]+)*|[^\s\p{L}\p{N}_])/gu)) {
+    tokens.push({ text: match[2], space: tokens.length > 0 && match[1].length > 0 });
+  }
+  return tokens;
+}
+
+// Word-level diff (longest common subsequence): [{text, kind: "same" | "del" | "ins", space}], the words
+// removed from a changed stretch before the ones put in. Very long texts (never one utterance in
+// practice) are shown as all removed and all added rather than spending seconds on the table.
+export function wordDiff(before, after) {
+  const a = diffTokens(before);
+  const b = diffTokens(after);
+  const mark = (tokens, kind) => tokens.map((t) => ({ ...t, kind }));
+  if (a.length * b.length > 250000) return [...mark(a, "del"), ...mark(b, "ins")];
+  // lcs[i][j]: length of the common subsequence of a[i:] and b[j:].
+  const lcs = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      lcs[i][j] = a[i].text === b[j].text ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i].text === b[j].text) {
+      out.push({ text: b[j].text, kind: "same", space: b[j].space });
+      i += 1;
+      j += 1;
+    } else if (j >= b.length || (i < a.length && lcs[i + 1][j] >= lcs[i][j + 1])) {
+      out.push({ text: a[i].text, kind: "del", space: a[i].space });
+      i += 1;
+    } else {
+      out.push({ text: b[j].text, kind: "ins", space: b[j].space });
+      j += 1;
+    }
+  }
+  return out;
+}
+
+// ---- AI refine: sessions and the Transcription card -----------------------------------------------
+
+// The refine chip of a sessions row: {key, kind, args, actions, title?} or null when refine never ran.
+// `actions`: "edits" («What was corrected»), "refine" («Improve»), "refine_again" («Improve again»);
+// the last two only when the daemon would accept a new pass (`refinable`).
+export function refineChip(session) {
+  if (!session || session.excluded) return null;
+  if (session.state === "processing" && session.phase === "refine") return { key: "ses.refine_running", kind: "accent", args: {}, actions: [] };
+  const refine = session.state === "done" ? session.refine : null;
+  if (!refine) return null;
+  const canRefine = session.refinable !== false;
+  const chips = {
+    refined: () => ({ key: "ses.refine_done", kind: "good", args: { edits: refine.edits ?? 0, count: refine.edits ?? 0 }, actions: ["edits"] }),
+    partial: () => ({
+      key: "ses.refine_partial",
+      kind: "warn",
+      args: { left: Math.max(0, (refine.chunks ?? 0) - (refine.chunks_done ?? 0)), total: refine.chunks ?? 0 },
+      actions: ["edits", ...(canRefine ? ["refine"] : [])],
+      ...(refine.reason ? { title: refine.reason } : {}),
+    }),
+    fallback: () => ({
+      key: refine.reason ? "ses.refine_fallback" : "ses.refine_off",
+      kind: "warn",
+      args: refine.reason ? { reason: refine.reason } : {},
+      actions: canRefine ? ["refine"] : [],
+    }),
+    reverted: () => ({ key: "ses.refine_reverted", kind: "outline", args: {}, actions: canRefine ? ["refine_again"] : [] }),
+  };
+  return chips[refine.status] ? chips[refine.status]() : null;
+}
+
+const SERVICE_DESTINATIONS = { "claude-code": "Anthropic", codex: "OpenAI" };
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function hostOf(url) {
+  try {
+    const parsed = new URL(url);
+    return { host: parsed.host, local: LOCAL_HOSTS.has(parsed.hostname) };
+  } catch {
+    return null;
+  }
+}
+
+// Who would receive a call's text with the refine settings being edited (the daemon's own answer in
+// GET /v1/refine is about the saved ones): {label, local, kind} or null when nothing is chosen yet.
+// `info` is that answer: presets, the saved command (masked) and address (masked).
+export function refineDestination(refine, info) {
+  const provider = refine && refine.provider;
+  if (SERVICE_DESTINATIONS[provider]) return { label: SERVICE_DESTINATIONS[provider], local: false, kind: "service" };
+  if (provider === "command") {
+    const program = info && info.command && info.command[0];
+    return program ? { label: program.split(/[\\/]/).pop() || program, local: false, kind: "command" } : null;
+  }
+  if (provider !== "openai-compatible") return null;
+  if (info && info.base_url) {
+    const host = hostOf(info.base_url);
+    return host ? { label: host.host, local: host.local, kind: "api" } : null;
+  }
+  const preset = ((info && info.presets) || []).find((p) => p.id === refine.preset);
+  const host = preset && hostOf(preset.url);
+  return host ? { label: `${preset.label} (${host.host})`, local: preset.local, kind: "api" } : null;
+}
+
+// The privacy line under the refine settings: where the call's text goes, and the audio too when the
+// second engine is a cloud one. -> {key, args, kind: "good" | "warn"} or null without a destination.
+export function privacyLine(destination, secondEngine) {
+  if (!destination) return null;
+  const audio = secondEngine && secondEngine.kind === "cloud" ? secondEngine.provider || secondEngine.name : null;
+  if (destination.local) {
+    return audio ? { key: "tr.refine_privacy_audio_local", args: { audio }, kind: "warn" } : { key: "tr.refine_privacy_local", args: {}, kind: "good" };
+  }
+  if (destination.kind === "command") {
+    const name = destination.label;
+    return audio ? { key: "tr.refine_privacy_audio_command", args: { audio, name }, kind: "warn" } : { key: "tr.refine_privacy_command", args: { name }, kind: "warn" };
+  }
+  const dest = destination.label;
+  return audio ? { key: "tr.refine_privacy_audio", args: { audio, dest }, kind: "warn" } : { key: "tr.refine_privacy_remote", args: { dest }, kind: "warn" };
+}
+
+const WHISPERS = ["mlx-whisper", "faster-whisper"];
+
+// The second-opinion engine select: every engine except the main one, installed local ones first,
+// then installed cloud ones, then the rest; `suggested` is the one ticked by default. For Russian calls
+// that is the Whisper + GigaAM pair measured on the bench (whichever is not the main engine).
+export function secondEngines(engineRows, primary, language) {
+  const rows = (engineRows || []).filter((e) => e.name !== primary);
+  const group = (e) => (!e.available ? 2 : e.kind === "cloud" ? 1 : 0);
+  const choices = rows.map((e, i) => [group(e), i, e.name]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
+  const installed = new Set(rows.filter((e) => e.available).map((e) => e.name));
+  let suggested = null;
+  if (String(language || "").startsWith("ru")) {
+    const partner = WHISPERS.includes(primary) ? ["gigaam"] : primary === "gigaam" ? choices.filter((n) => WHISPERS.includes(n)) : [];
+    suggested = partner.find((n) => installed.has(n)) || null;
+  }
+  suggested = suggested || choices.find((n) => installed.has(n)) || choices[0] || null;
+  return { choices, suggested };
+}

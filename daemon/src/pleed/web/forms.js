@@ -2,7 +2,7 @@
 // They change `state.draft` and call `hooks.changed()`; nothing is sent until the user saves.
 
 import { has } from "./i18n.js";
-import { icon } from "./icons.js";
+import { icon } from "./page-icons.js";
 import {
   addUnique,
   aliasProblems,
@@ -22,18 +22,23 @@ import {
   moveItem,
   OTHER,
   previewFilename,
+  privacyLine,
+  refineDestination,
+  secondEngines,
   schemaProperty,
   SPOKEN_LANGUAGES,
   toggleType,
   uniqueChain,
+  wordDiff,
 } from "./logic.js";
 import { hooks, state, t } from "./state.js";
-import { runEngineTest } from "./panels.js";
+import { loadRefineInfo, preferFoundProvider, runEngineTest, runRefineTest, setRefineProvider } from "./panels.js";
 import {
   btn,
   card,
   chip,
   command,
+  diffSide,
   empty,
   field,
   h,
@@ -402,6 +407,12 @@ export function renderTranscription() {
       body: languageField(settings.general),
     }),
     card({ title: t("tr.per_platform"), description: t("tr.per_platform_hint"), rows: platformRows }),
+    refineCard(),
+    card({
+      rows: [
+        row(t("tr.keep_reactions"), t("tr.keep_reactions_hint"), toggle(tr.keep_reactions, (v) => { tr.keep_reactions = v; hooks.changed(); }, { label: t("tr.keep_reactions") })),
+      ],
+    }),
   ];
 }
 
@@ -436,6 +447,250 @@ function languageField(general) {
       })
     : null;
   return field(t("tr.language"), h("div", { class: "pair" }, picker, other), { hint: t("tr.language_hint"), hideLabel: true });
+}
+
+// ---- Transcription › AI refine --------------------------------------------------------------------
+// One switch; everything else (provider, model, second opinion) shows only when it is on. Where the call's
+// text goes is always said in one line under the choices.
+
+const INSTALL = { "claude-code": "npm install -g @anthropic-ai/claude-code", codex: "npm install -g @openai/codex" };
+const PROGRAM = { "claude-code": "claude", codex: "codex" };
+
+// A word on what a model costs in time and money, for the models pleed knows by name.
+function modelNote(id) {
+  if (["haiku", "luna"].includes(id)) return t("tr.refine_fast");
+  if (["sonnet", "terra"].includes(id)) return t("tr.refine_balanced");
+  if (["opus", "sol"].includes(id)) return t("tr.refine_strong");
+  return "";
+}
+
+function refineCard() {
+  const refine = state.draft.settings.refine;
+  const onToggle = (on) => {
+    refine.enabled = on;
+    hooks.changed();
+    if (on) {
+      preferFoundProvider(); // the program that is installed, when the info is already here
+      loadRefineInfo(); // otherwise when it arrives
+    }
+    hooks.rerender();
+  };
+  return card({
+    title: t("tr.refine"),
+    description: t("tr.refine_desc"),
+    actions: toggle(refine.enabled, onToggle, { label: t("tr.refine") }),
+    body: refine.enabled ? refineBody(refine) : null,
+    className: "refine-card",
+  });
+}
+
+function refineBody(refine) {
+  const info = state.refineInfo || {};
+  const data = info.data;
+  if (!data) {
+    if (info.error) {
+      return note("bad", "alert", h("div", {}, t("tr.refine_load_failed", { error: info.error })), btn(t("common.retry"), () => loadRefineInfo({ force: true }), { iconName: "refresh", kind: "ghost" }));
+    }
+    return h("div", { class: "refine-loading", "aria-busy": "true" }, h("p", { class: "field-hint" }, icon("spinner", "spin"), " ", t("tr.refine_looking")), h("div", { class: "sk sk-line" }), h("div", { class: "sk sk-line" }));
+  }
+  const destination = refineDestination(refine, data);
+  return [
+    providerField(refine, data),
+    providerSettings(refine, data),
+    secondOpinion(refine),
+    privacyNote(destination, refine),
+    testBlock(refine, data, destination),
+  ];
+}
+
+function providerField(refine, data) {
+  const providers = enumFromSchema(state.schema, "Refine", "provider");
+  const detail = (name) => {
+    if (name === "claude-code" || name === "codex") {
+      const path = name === "claude-code" ? data.claude_path : data.codex_path;
+      return path ? h("span", { class: "found" }, icon("check"), t("tr.refine_found", { path })) : h("span", { class: "missing" }, t("tr.refine_not_found"));
+    }
+    if (name === "openai-compatible") return t("tr.refine_api_detail");
+    return data.command ? h("code", {}, data.command[0].split(/[\\/]/).pop()) : t("tr.refine_command_detail");
+  };
+  const group = h("div", { class: "provider-grid", role: "radiogroup", "aria-label": t("tr.refine_provider") });
+  for (const name of providers) {
+    const input = h("input", { type: "radio", name: "refine-provider", value: name, checked: refine.provider === name });
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      setRefineProvider(name);
+      loadRefineInfo(); // a server picked earlier: its models
+      hooks.rerender();
+    });
+    group.append(h("label", { class: "provider-option" }, input, h("span", { class: "provider-text" }, h("span", { class: "provider-name" }, label("prov", name)), h("span", { class: "provider-detail" }, detail(name)))));
+  }
+  return h("div", { class: "field" }, h("span", { class: "field-label" }, t("tr.refine_provider")), group);
+}
+
+function modelSelect(refine, items, { placeholder } = {}) {
+  const id = nextId("refine-model");
+  const fallback = placeholder ? "" : items[0]?.id || "";
+  const current = refine.model ?? fallback;
+  const options = items.map((m) => [m.id, [m.label, m.detail && m.detail !== m.label ? m.detail : null, modelNote(m.id)].filter(Boolean).join(" · ")]);
+  if (current && !items.some((m) => m.id === current)) options.push([current, current]);
+  if (placeholder) options.unshift(["", placeholder]);
+  const picker = select(options, current, (value) => {
+    refine.model = value || null;
+    state.refineTest = null;
+    hooks.changed();
+  }, { id });
+  return field(t("tr.model"), picker);
+}
+
+function providerSettings(refine, data) {
+  const provider = refine.provider;
+  const models = (data.models || {})[provider];
+  if (provider === "claude-code" || provider === "codex") {
+    const found = provider === "claude-code" ? data.claude_path : data.codex_path;
+    const parts = [];
+    if (!found) {
+      parts.push(note("warn", "alert", h("div", {}, t("tr.refine_install", { name: label("prov", provider) })), command(INSTALL[provider], t("common.copy"), copied), h("div", { class: "field-hint" }, ...richText(t("tr.refine_install_then", { program: PROGRAM[provider] })))));
+    }
+    const fields = [modelSelect(refine, models?.items || [])];
+    if (provider === "codex") {
+      const id = nextId("effort");
+      fields.push(field(t("tr.refine_effort"), select([["low", t("tr.refine_effort_low")], ["medium", t("tr.refine_effort_medium")]], refine.effort ?? "low", (v) => { refine.effort = v; state.refineTest = null; hooks.changed(); }, { id }), { hint: t("tr.refine_effort_hint") }));
+    }
+    parts.push(h("div", { class: "field-grid" }, fields));
+    return parts;
+  }
+  if (provider === "openai-compatible") return apiSettings(refine, data, models);
+  // Own command: set in the terminal only (the page never makes the daemon run a program it chose).
+  return h(
+    "div",
+    { class: "field" },
+    h("span", { class: "field-label" }, t("tr.refine_command")),
+    data.command ? h("div", { class: "readonly-value" }, h("code", {}, data.command.join(" "))) : h("p", { class: "field-hint" }, t("tr.refine_command_none")),
+    h("span", { class: "field-hint" }, t("tr.refine_command_hint")),
+    command('pleed refine set --command "…"', t("common.copy"), copied),
+  );
+}
+
+function apiSettings(refine, data, models) {
+  const parts = [];
+  let host = data.key_host;
+  if (data.base_url) {
+    // An address set with `pleed refine set --base-url` wins over the presets, as in the daemon.
+    parts.push(h("div", { class: "field" }, h("span", { class: "field-label" }, t("tr.refine_server")), h("div", { class: "readonly-value" }, h("code", {}, data.base_url)), h("span", { class: "field-hint" }, ...richText(t("tr.refine_base_url_hint")))));
+  } else {
+    const id = nextId("preset");
+    const options = [["", t("tr.refine_pick_server")], ...data.presets.map((p) => [p.id, `${p.label} · ${p.local ? t("tr.refine_on_this_computer") : new URL(p.url).host}`])];
+    parts.push(
+      field(t("tr.refine_server"), select(options, refine.preset || "", (value) => {
+        refine.preset = value || null;
+        refine.model = null; // another server lists other models
+        state.refineTest = null;
+        hooks.changed();
+        loadRefineInfo();
+        hooks.rerender();
+      }, { id }), { hint: h("span", {}, ...richText(t("tr.refine_other_server"))) }),
+    );
+  }
+  const preset = data.presets.find((p) => p.id === refine.preset);
+  const chosen = data.base_url || preset;
+  if (!chosen) return parts;
+  // A local server (Ollama, LM Studio) needs no key; any other one gets its own, bound to its host.
+  const local = data.base_url ? refineDestination(refine, data)?.local : preset.local;
+  const loading = state.refineInfo.loading; // what is shown may still be another server's list
+  if (loading) parts.push(h("p", { class: "field-hint" }, icon("spinner", "spin"), " ", t("tr.refine_models_loading")));
+  else if (models && models.items.length) parts.push(modelSelect(refine, models.items, { placeholder: t("tr.refine_pick_model") }));
+  else if (!local && host && !data.key_set) parts.push(h("p", { class: "field-hint" }, t("tr.refine_models_after_key"))); // the server refuses to list them without one
+  else parts.push(note("bad", "alert", h("div", {}, t("tr.refine_models_failed", { error: models?.error || t("tr.refine_models_none") }))));
+  if (!local && host) {
+    const keyCommand = data.base_url ? "pleed refine key" : `pleed refine key --for ${preset.id}`;
+    parts.push(
+      h(
+        "div",
+        { class: "field" },
+        h("div", { class: "chips" }, data.key_set ? chip(t("tr.refine_key_set", { host }), "good", "key") : chip(t("tr.refine_key_missing", { host }), "bad", "key")),
+        data.key_set ? null : h("span", { class: "field-hint" }, t("tr.refine_key_hint")),
+        command(keyCommand, t("common.copy"), copied),
+      ),
+    );
+  }
+  return parts;
+}
+
+function primaryEngine() {
+  const chain = state.draft.settings.transcription.engines;
+  return resolvedName(chain[0] || "auto");
+}
+
+function secondOpinion(refine) {
+  const primary = primaryEngine();
+  const { choices, suggested } = secondEngines(state.engines, primary, state.draft.settings.general.language);
+  const on = Boolean(refine.second_engine);
+  const checkId = nextId("second");
+  const check = h("input", { type: "checkbox", id: checkId, checked: on, disabled: !on && !suggested });
+  check.addEventListener("change", () => {
+    refine.second_engine = check.checked ? suggested : null;
+    hooks.changed();
+    hooks.rerender();
+  });
+  const engineLabel = (name) => {
+    const info = engineRow(name);
+    if (!info) return name;
+    return [name, info.kind === "cloud" ? t("tr.refine_cloud_engine", { provider: info.provider || info.name }) : null, info.available ? null : t("tr.not_installed")].filter(Boolean).join(" · ");
+  };
+  const picked = refine.second_engine;
+  const list = picked && !choices.includes(picked) ? [...choices, picked] : choices;
+  const picker = select(list.map((n) => [n, engineLabel(n)]), picked || suggested || "", (v) => { refine.second_engine = v; hooks.changed(); hooks.rerender(); }, { disabled: !on, "aria-label": t("tr.refine_second_engine") });
+  const info = picked ? engineRow(picked) : null;
+  const extra = [];
+  if (on && picked === primary) extra.push(h("span", { class: "field-error" }, icon("alert"), t("tr.refine_second_same")));
+  if (on && info && !info.available && info.install_command) extra.push(h("span", { class: "field-hint" }, t("tr.install_hint")), command(info.install_command, t("common.copy"), copied));
+  if (on && info && info.key_set === false) extra.push(h("span", { class: "field-hint" }, t("tr.key_hint")), command(`pleed engines key ${info.name}`, t("common.copy"), copied));
+  return h(
+    "div",
+    { class: "field second-opinion" },
+    h("span", { class: "field-label" }, t("tr.refine_second")),
+    h("div", { class: "pair" }, h("label", { class: "check", for: checkId }, check, t("tr.refine_second_check")), picker),
+    h("span", { class: "field-hint" }, choices.length ? t("tr.refine_second_hint") : t("tr.refine_second_none")),
+    extra,
+  );
+}
+
+function privacyNote(destination, refine) {
+  const line = privacyLine(destination, refine.second_engine ? engineRow(refine.second_engine) : null);
+  if (!line) return null;
+  return note(line.kind === "good" ? "good" : "warn", line.kind === "good" ? "lock" : "cloud", t(line.key, line.args));
+}
+
+function testBlock(refine, data, destination) {
+  const test = state.refineTest || {};
+  const needsModel = refine.provider === "openai-compatible" && !refine.model;
+  const result = test.result;
+  let outcome = null;
+  if (result && result.ok) {
+    const changed = (result.lines || []).filter((l) => l.before !== l.after);
+    outcome = note(
+      "good",
+      "check",
+      h("div", {}, t("tr.refine_test_ok", { seconds: result.seconds, count: changed.length })),
+      h("ul", { class: "sample-lines" }, changed.map((l) => {
+        const parts = wordDiff(l.before, l.after);
+        return h("li", {}, h("span", { class: "sample-before" }, diffSide(parts, "before")), h("span", { class: "arrow", "aria-hidden": "true" }, " → "), h("span", {}, diffSide(parts, "after")));
+      })),
+    );
+  } else if (result) {
+    outcome = note("bad", "alert", h("div", {}, h("strong", {}, result.error || t("common.error_unknown"))), result.fix ? h("div", {}, result.fix) : null);
+  }
+  return h(
+    "div",
+    { class: "field refine-test" },
+    h(
+      "div",
+      { class: "pair" },
+      btn(t("tr.refine_test"), runRefineTest, { iconName: "play", busy: test.busy, disabled: !destination || needsModel }),
+      h("span", { class: "field-hint" }, test.busy ? t("tr.refine_testing") : destination ? t("tr.refine_test_hint", { dest: destination.label }) : t("tr.refine_test_pick")),
+    ),
+    outcome,
+  );
 }
 
 // ---- Outputs ------------------------------------------------------------------------------------

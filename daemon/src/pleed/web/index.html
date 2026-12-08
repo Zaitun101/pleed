@@ -49,6 +49,7 @@
       <section class="panel" id="panel-outputs" data-panel="outputs" hidden></section>
       <section class="panel" id="panel-calendar" data-panel="calendar" hidden></section>
       <section class="panel" id="panel-names" data-panel="names" hidden></section>
+      <section class="panel" id="panel-glossary" data-panel="glossary" hidden></section>
       <section class="panel" id="panel-hooks" data-panel="hooks" hidden></section>
       <section class="panel" id="panel-sessions" data-panel="sessions" hidden></section>
       <section class="panel" id="panel-about" data-panel="about" hidden></section>
@@ -72,6 +73,9 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- «What was corrected»: built by edits.js when opened, emptied when closed. -->
+  <dialog id="edits" class="dialog dialog-wide" aria-labelledby="edits-title"></dialog>
 
   <dialog id="confirm" class="dialog">
     <form method="dialog" class="dialog-body">

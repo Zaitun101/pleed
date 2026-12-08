@@ -151,7 +151,17 @@ CALENDAR_ERROR_CODES = (
     "bad_address", "link_rejected", "web_page", "not_ical", "unreadable", "redirects", "http_error",
     "timeout", "too_large", "network", "not_modified", "no_secret", "unexpected",
 )  # fmt: skip
-SECTIONS = ("recording", "transcription", "outputs", "calendar", "names", "hooks", "sessions", "about")
+SECTIONS = (
+    "recording",
+    "transcription",
+    "outputs",
+    "calendar",
+    "names",
+    "glossary",
+    "hooks",
+    "sessions",
+    "about",
+)
 
 
 def test_i18n_covers_the_keys_built_at_runtime():
@@ -171,6 +181,7 @@ def test_i18n_covers_the_keys_built_at_runtime():
         "engerr": ("unavailable", "model_missing", "failed", "busy", "request"),
         "ph": PLACEHOLDERS,
         "fmt": config.OUTPUT_TYPES,
+        "prov": get_args(config.RefineProvider),
     }
     source = _ui_source()
     prefixes = set(re.findall(r"\bt\(`([\w]+)\.\$\{", source))
@@ -472,7 +483,7 @@ def test_engines_never_log_the_key(memory_keyring, caplog):
 def test_web_files_exist_for_the_wheel():
     assert {p.name for p in WEB.iterdir()} >= {
         "index.html", "app.js", "i18n.js", "logic.js", "style.css", "tokens.css", "icons.js", "theme.js",
-        "favicon.svg",
+        "favicon.svg", "glossary.js", "edits.js", "page-icons.js",
     }  # fmt: skip
 
 
@@ -2168,3 +2179,255 @@ def test_put_settings_switching_provider_resets_a_foreign_model(client, auth):
     body["refine"].update(model="gpt-4.1-mini")
     assert client.put("/v1/settings", json=body, headers=auth).status_code == 200
     assert config.load().refine.model == "gpt-4.1-mini"  # same provider as stored: untouched
+
+
+# ---- logic.js: AI refine card, glossary panel, «What was corrected» (run with node) ----------------
+
+
+def test_parse_glossary_text():
+    result = _logic(
+        r"""L.parseGlossaryText("Fast Sell: фаст сел, фастсел\n\n  Supreme Values  \n# a comment\n"""
+        r""": orphan\nОк: x, , x, y\n" + "a".repeat(81))"""
+    )
+    assert result["entries"] == [
+        {"term": "Fast Sell", "variants": ["фаст сел", "фастсел"]},
+        {"term": "Supreme Values", "variants": []},
+        {"term": "Ок", "variants": ["x", "y"]},  # blanks and repeats dropped, like the daemon does
+    ]
+    assert result["problems"] == [{"line": 5, "code": "empty_term"}, {"line": 7, "code": "too_long"}]
+
+
+def test_glossary_duplicate_problem():
+    result = _logic(
+        """L.glossaryProblems([
+          {term: "Fast Sell", variants: []}, {term: " fast sell ", variants: ["x"]},
+          {term: "  ", variants: []}, {term: "Ok", variants: ["v".repeat(81)]},
+          {term: "Many", variants: Array.from({length: 21}, (_, i) => `v${i}`)},
+        ])"""
+    )
+    assert result == [
+        {"row": 1, "code": "duplicate", "first": 0},
+        {"row": 2, "code": "empty_term"},
+        {"row": 3, "code": "too_long"},
+        {"row": 4, "code": "too_many"},
+    ]
+
+
+def test_pasted_glossary_merges_into_the_draft_ignoring_case():
+    result = _logic(
+        """L.mergeGlossary(
+          [{term: "Fast Sell", variants: ["фаст сел"]}],
+          [{term: "fast sell", variants: ["фаст сел", "фастсел"]}, {term: "Дозорный", variants: []}],
+        )"""
+    )
+    assert result == {
+        "entries": [
+            {"term": "Fast Sell", "variants": ["фаст сел", "фастсел"]},
+            {"term": "Дозорный", "variants": []},
+        ],
+        "added": 1,
+        "updated": 1,
+    }
+    assert _logic('L.splitVariants(" a, b ,, a,c ")') == ["a", "b", "c"]
+
+
+def test_word_diff_marks_changed_words():
+    diff = _logic('L.wordDiff("фаст сел работает", "Fast Sell работает.")')
+    assert [(d["text"], d["kind"]) for d in diff] == [
+        ("фаст", "del"),
+        ("сел", "del"),
+        ("Fast", "ins"),
+        ("Sell", "ins"),
+        ("работает", "same"),
+        (".", "ins"),
+    ]
+    assert [d["space"] for d in diff] == [False, True, False, True, True, False]  # "работает." stays glued
+    assert _logic('L.wordDiff("", "добавлено")') == [{"text": "добавлено", "kind": "ins", "space": False}]
+    assert _logic('L.wordDiff("same text", "same text").every(d => d.kind === "same")') is True
+
+
+def test_refine_chip_states():
+    result = _logic(
+        """[
+          {state: "processing", phase: "refine", refine: null},
+          {state: "processing", phase: "stt", refine: null},
+          {state: "done", refine: null},
+          {state: "done", refinable: true, refine: {status: "refined", edits: 14, chunks: 3, chunks_done: 3}},
+          {state: "done", refinable: true,
+           refine: {status: "partial", edits: 5, chunks: 9, chunks_done: 6, reason: "лимит времени"}},
+          {state: "done", refinable: true, refine: {status: "fallback", edits: 0, reason: "ключ отклонён"}},
+          {state: "done", refinable: true, refine: {status: "reverted", edits: 14}},
+          {state: "done", refinable: false, refine: {status: "partial", edits: 5, chunks: 9, chunks_done: 6}},
+          {state: "done", excluded: true, refine: {status: "refined", edits: 1}},
+        ].map(L.refineChip)"""
+    )
+    running, stt, off, refined, partial, fallback, reverted, not_refinable, excluded = result
+    assert running["key"] == "ses.refine_running" and running["actions"] == []
+    assert stt is None and off is None and excluded is None
+    assert (
+        refined["key"] == "ses.refine_done"
+        and refined["args"]["edits"] == 14
+        and refined["args"]["count"] == 14
+    )
+    assert refined["actions"] == ["edits"]
+    assert partial["key"] == "ses.refine_partial" and partial["args"] == {"left": 3, "total": 9}
+    assert partial["actions"] == ["edits", "refine"] and partial["title"] == "лимит времени"
+    assert fallback["key"] == "ses.refine_fallback" and fallback["args"] == {"reason": "ключ отклонён"}
+    assert fallback["actions"] == ["refine"]
+    assert reverted["key"] == "ses.refine_reverted" and reverted["actions"] == ["refine_again"]
+    assert not_refinable["actions"] == ["edits"]  # the daemon would refuse a new pass: no button
+
+
+def test_privacy_line_local_and_audio():
+    anthropic = {"label": "Anthropic", "local": False, "kind": "service"}
+    local = {"label": "localhost:11434", "local": True, "kind": "api"}
+    command = {"label": "llm", "local": False, "kind": "command"}
+    deepgram = {"name": "deepgram", "kind": "cloud", "provider": "Deepgram"}
+    gigaam = {"name": "gigaam", "kind": "local"}
+    cases = json.dumps(
+        [
+            [anthropic, None],
+            [anthropic, gigaam],
+            [anthropic, deepgram],
+            [local, None],
+            [local, deepgram],
+            [command, None],
+            [command, deepgram],
+            [None, None],
+        ]  # fmt: skip
+    )
+    result = _logic(f"{cases}.map(([d, e]) => L.privacyLine(d, e))")
+    assert result[0] == {"key": "tr.refine_privacy_remote", "args": {"dest": "Anthropic"}, "kind": "warn"}
+    assert result[1] == result[0]  # a local second engine sends nothing
+    assert result[2] == {
+        "key": "tr.refine_privacy_audio",
+        "args": {"audio": "Deepgram", "dest": "Anthropic"},
+        "kind": "warn",
+    }
+    assert result[3] == {"key": "tr.refine_privacy_local", "args": {}, "kind": "good"}
+    assert result[4] == {
+        "key": "tr.refine_privacy_audio_local",
+        "args": {"audio": "Deepgram"},
+        "kind": "warn",
+    }
+    assert result[5] == {"key": "tr.refine_privacy_command", "args": {"name": "llm"}, "kind": "warn"}
+    assert result[6] == {
+        "key": "tr.refine_privacy_audio_command",
+        "args": {"audio": "Deepgram", "name": "llm"},
+        "kind": "warn",
+    }
+    assert result[7] is None
+
+
+def test_refine_destination_follows_the_draft_not_the_saved_provider():
+    info = {
+        "presets": [
+            {"id": "openai", "label": "OpenAI", "url": "https://api.openai.com/v1", "local": False},
+            {"id": "ollama", "label": "Ollama", "url": "http://localhost:11434/v1", "local": True},
+        ],
+        "command": ["llm", "••••"],
+        "base_url": None,
+    }
+    drafts = json.dumps(
+        [
+            {"provider": "claude-code"},
+            {"provider": "codex"},
+            {"provider": "openai-compatible", "preset": "openai"},
+            {"provider": "openai-compatible", "preset": "ollama"},
+            {"provider": "openai-compatible", "preset": None},
+            {"provider": "command"},
+        ]  # fmt: skip
+    )
+    result = _logic(f"{drafts}.map(d => L.refineDestination(d, {json.dumps(info)}))")
+    assert result[0] == {"label": "Anthropic", "local": False, "kind": "service"}
+    assert result[1] == {"label": "OpenAI", "local": False, "kind": "service"}
+    assert result[2] == {"label": "OpenAI (api.openai.com)", "local": False, "kind": "api"}
+    assert result[3] == {"label": "Ollama (localhost:11434)", "local": True, "kind": "api"}
+    assert result[4] is None  # nothing picked yet: nothing to name
+    assert result[5] == {"label": "llm", "local": False, "kind": "command"}
+    # An address set with `pleed refine set --base-url` wins over any preset, as in the daemon.
+    custom = {**info, "base_url": "http://***@127.0.0.1:8080/v1?***"}
+    draft = "{provider: 'openai-compatible', preset: 'openai'}"
+    assert _logic(f"L.refineDestination({draft}, {json.dumps(custom)})") == {
+        "label": "127.0.0.1:8080", "local": True, "kind": "api",
+    }  # fmt: skip
+    no_command = {**info, "command": None}
+    assert _logic(f"L.refineDestination({{provider: 'command'}}, {json.dumps(no_command)})") is None
+
+
+def test_second_engine_choices_skip_the_main_engine_and_put_installed_first():
+    engines = json.dumps(
+        [
+            {"name": "deepgram", "kind": "cloud", "available": True, "provider": "Deepgram"},
+            {"name": "faster-whisper", "kind": "local", "available": True},
+            {"name": "gigaam", "kind": "local", "available": False},
+            {"name": "mlx-whisper", "kind": "local", "available": True},
+        ]  # fmt: skip
+    )
+    result = _logic(
+        f"[L.secondEngines({engines}, 'mlx-whisper', 'ru'), L.secondEngines({engines}, 'gigaam', 'en')]"
+    )
+    assert result[0]["choices"] == [
+        "faster-whisper",
+        "deepgram",
+        "gigaam",
+    ]  # installed local, cloud, then the rest
+    assert result[0]["suggested"] == "faster-whisper"  # GigaAM is not installed: the first installed one
+    assert result[1]["choices"] == ["faster-whisper", "mlx-whisper", "deepgram"]
+    assert result[1]["suggested"] == "faster-whisper"
+    # Russian with both installed: the Whisper + GigaAM pair the bench measured, whichever is not the main.
+    installed = engines.replace('"available": false', '"available": true')
+    pair = _logic(
+        f"[L.secondEngines({installed}, 'mlx-whisper', 'ru'), L.secondEngines({installed}, 'gigaam', 'ru')]"
+    )
+    assert [p["suggested"] for p in pair] == ["gigaam", "faster-whisper"]
+    assert _logic(f"L.secondEngines({installed}, 'gigaam', 'en').suggested") == "faster-whisper"
+
+
+def test_glossary_section_sits_between_names_and_hooks():
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    order = re.findall(r'\{ id: "(\w+)", key:', app)
+    assert order[order.index("names") + 1] == "glossary" and order[order.index("glossary") + 1] == "hooks"
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    panels = re.findall(r'data-panel="(\w+)"', html)
+    assert panels == order
+    assert re.search(r'<dialog id="edits" class="dialog dialog-wide"', html)
+
+
+def test_refine_card_never_offers_to_type_a_model_or_a_program():
+    """The model is always picked from a list (the owner: nobody types it), and the command and address
+    are shown read-only with the terminal command that sets them."""
+    forms = (WEB / "forms.js").read_text(encoding="utf-8")
+    card = forms.split("// ---- Transcription › AI refine", 1)[1].split("// ---- Outputs", 1)[0]
+    assert "function refineCard" in card
+    assert "textInput(" not in card and '<input type="text"' not in card
+    assert "pleed refine set --command" in card and "pleed refine set --base-url" in (
+        WEB / "i18n.js"
+    ).read_text("utf-8")
+
+
+def test_texts_named_by_the_refine_helpers_exist_in_both_languages():
+    """``refineChip`` and ``privacyLine`` return keys the page passes to t() as values: the static key
+    check cannot see them."""
+    logic = (WEB / "logic.js").read_text(encoding="utf-8")
+    named = set(re.findall(r'key: (?:refine\.reason \? )?"((?:ses|tr)\.refine_[\w]+)"', logic))
+    named |= set(re.findall(r'\? "(ses\.refine_\w+)" : "(ses\.refine_\w+)"', logic)[0])
+    expected = {
+        "ses.refine_running", "ses.refine_done", "ses.refine_partial", "ses.refine_fallback",
+        "ses.refine_off", "ses.refine_reverted", "tr.refine_privacy_local", "tr.refine_privacy_audio_command",
+    }  # fmt: skip
+    assert expected <= named
+    keys = _i18n_keys()
+    assert named <= keys["en"] and named <= keys["ru"], named - keys["en"]
+
+
+def test_page_only_icons_stay_out_of_the_icons_the_extension_bundles():
+    """The extension bundles icons.js: an icon only the page needs goes to page-icons.js, so the
+    extension's build id (and `pleed doctor`'s reload warning) does not change with the page."""
+    shared = (WEB / "icons.js").read_text(encoding="utf-8")
+    page = (WEB / "page-icons.js").read_text(encoding="utf-8")
+    for name in re.findall(r"^  (\w+): \[", page, re.M):
+        assert f"\n  {name}: [" not in shared, name
+    for module in PAGE_SCRIPTS:
+        if module not in ("icons.js", "page-icons.js"):
+            assert 'from "./icons.js"' not in (WEB / module).read_text(encoding="utf-8"), module
