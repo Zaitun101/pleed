@@ -226,9 +226,6 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             shell=False,
             **child_options(),
         )
@@ -241,7 +238,9 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
     if pid_file is not None:  # right after the start: the shortest window a kill can fall into
         write_pid_file(pid_file, proc.pid)
     try:
-        out, err = proc.communicate(stdin, timeout=timeout_s)
+        # Bytes, not text mode: text mode on Windows turns every "\n" of the prompt into "\r\n",
+        # and the CLI's echo of the prompt then no longer matches it.
+        raw_out, raw_err = proc.communicate(stdin.encode("utf-8"), timeout=timeout_s)
     except subprocess.TimeoutExpired:
         kill_tree(proc)
         reap(proc)
@@ -252,7 +251,11 @@ def _run(argv: list[str], stdin: str, timeout_s: float, cwd: Path, name: str) ->
     finally:
         if pid_file is not None:
             pid_file.unlink(missing_ok=True)
-    return _Result(proc.returncode, out or "", err or "")
+    return _Result(proc.returncode, _decode(raw_out), _decode(raw_err))
+
+
+def _decode(data: bytes | None) -> str:
+    return (data or b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 # A line of the CLI's own log: a timestamp, "ERROR ...", "warning: ...", a reconnect notice.
