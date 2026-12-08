@@ -30,6 +30,7 @@ from pleed.browsers import Browser, Family
 
 __all__ = [
     "CHROME_STORE_URL",
+    "FIREFOX_STORE_URL",
     "online_steps",
     "BundleMissing",
     "Installed",
@@ -45,13 +46,14 @@ __all__ = [
 ]
 
 CHROME_STORE_URL = f"https://chromewebstore.google.com/detail/pleed/{CHROME_STORE_EXTENSION_ID}"
+# The addons.mozilla.org listing (gecko id extension@pleed). No locale: AMO picks the user's own.
+FIREFOX_STORE_URL = "https://addons.mozilla.org/firefox/addon/001046fe250c47e2b3ad/"
 XPI_NAME = "pleed.xpi"
 # The Firefox build signed by Mozilla (the addons.mozilla.org listing), published with every release:
 # release Firefox keeps only signed extensions across restarts. Downloaded next to the folder.
 SIGNED_XPI_NAME = "pleed-signed.xpi"
 RELEASES_URL = "https://github.com/Zaitun101/pleed/releases/download"
 GECKO_ID = "extension@pleed"
-AMO_ADDON_URL = "https://addons.mozilla.org/api/v5/addons/addon/extension%40pleed/"
 _SIGNED_MAX_BYTES = 32 * 1024 * 1024
 _SIGNATURES = ("META-INF/mozilla.rsa", "META-INF/cose.sig")
 
@@ -388,7 +390,7 @@ def launch_browser(browser: Browser, *, system: str, run: Runner, target: Path |
 
 _TEXT = {
     "en": {
-        "firefox_link": "Open this link in {name} and choose «Add» to install pleed.",
+        "firefox_link": "In {name}, open the addons.mozilla.org page and click «Add to Firefox».",
         "firefox_installed": "pleed is installed in {name}. For another profile, open this link there.",
         "chrome_store": "In Chrome, open the store page and click «Add to Chrome».",
         "chromium": [
@@ -458,7 +460,7 @@ _TEXT = {
         },
     },
     "ru": {
-        "firefox_link": "Откройте ссылку в {name} и нажмите «Добавить», чтобы установить pleed.",
+        "firefox_link": "Откройте каталог addons.mozilla.org в {name} и нажмите «Добавить в Firefox».",
         "firefox_installed": "В {name} уже есть pleed. Для другого профиля откройте ссылку в нём.",
         "chrome_store": "Откройте страницу магазина в Chrome и нажмите «Установить».",
         "chromium": [
@@ -537,22 +539,6 @@ _TEXT = {
 }
 
 
-def firefox_install_url() -> str:
-    """Prefer the public AMO file. The signed self-distributed release also works during review."""
-    try:
-        data = _download(AMO_ADDON_URL, timeout=3.0)
-        if data:
-            file = json.loads(data)["current_version"]["file"]
-            url = file["url"]
-            if file["status"] == "public" and url.startswith(
-                "https://addons.mozilla.org/firefox/downloads/file/"
-            ):
-                return url
-    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return signed_xpi_url("0.1.0")
-
-
 def online_steps(
     browser: Browser, lang: str, *, run: Runner | None = None, pair_step: bool = True
 ) -> list[str] | None:
@@ -561,7 +547,7 @@ def online_steps(
     if browser.id == "chrome":
         url, message = CHROME_STORE_URL, text["chrome_store"]
     elif browser.family == "firefox":
-        url, message = firefox_install_url(), text["firefox_link"].format(name=browser.name)
+        url, message = FIREFOX_STORE_URL, text["firefox_link"].format(name=browser.name)
     else:
         return None
 

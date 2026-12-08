@@ -70,7 +70,7 @@ On an Intel Mac, use `pleed[faster,openai]` instead of `pleed[mlx,openai]`. The 
 pleed setup
 ```
 
-It asks nothing. It checks the machine, picks the speech engine and model recommended for it and downloads the model (it shows the size first), takes the defaults (the language detected per call, transcripts in `~/pleed/transcripts` as Markdown and JSON, "ask" before every recording, no calendar), installs the background service, and opens the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome or shows installation steps for your other browser. The one thing it needs from you: load the extension and type the 6-digit pairing code it shows into the extension's toolbar popup; keep the terminal open until then. At the end it opens the settings page in your browser: the engine, model, language, your name, folders, formats, recording per platform and the calendar are changed there. `pleed setup --custom` asks about each of them in the terminal instead.
+It asks nothing. It checks the machine, picks the speech engine and model recommended for it and downloads the model (it shows the size first), takes the defaults (the language detected per call, transcripts in `~/pleed/transcripts` as Markdown and JSON, "ask" before every recording, no calendar), installs the background service, and opens the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome or [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/001046fe250c47e2b3ad/) for Firefox and Firefox-based browsers, or shows installation steps for your other browser. The one thing it needs from you: load the extension and type the 6-digit pairing code it shows into the extension's toolbar popup; keep the terminal open until then. At the end it opens the settings page in your browser: the engine, model, language, your name, folders, formats, recording per platform and the calendar are changed there. `pleed setup --custom` asks about each of them in the terminal instead.
 
 **3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), press "Record" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
 
@@ -143,7 +143,7 @@ The commands you will use most:
 | `pleed refine status` / `pleed refine test` | whether Improve with AI is on and can run / a sample through the chosen provider |
 | `pleed glossary import <file>` | adds glossary terms from a `term: variant, variant` list |
 | `pleed pair` | a code to pair another browser |
-| `pleed extension open` | opens the Chrome Web Store or the signed Firefox download for the selected browser |
+| `pleed extension open` | opens the Chrome Web Store or the addons.mozilla.org page for the selected browser |
 
 ## Privacy and consent
 
@@ -178,7 +178,7 @@ On Apple silicon, the default `mlx-whisper` (fast, local). On other machines, `f
 Press **Stop recording** in the popup. Add the meeting title or code to "Never record" (`recording.exclude`) to keep it out for good.
 
 **Is it in the Chrome Web Store or on addons.mozilla.org?**
-Install pleed from the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome. Firefox opens a direct link to the signed extension ([instructions](docs/install-macos.md#3-load-the-extension-in-your-browser)).
+Install pleed from the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) for Chrome. Install it from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/001046fe250c47e2b3ad/) for Firefox, Zen, LibreWolf and Floorp ([instructions](docs/install-macos.md#3-load-the-extension-in-your-browser)).
 
 ## Documentation
 

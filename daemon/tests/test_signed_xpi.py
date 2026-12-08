@@ -84,29 +84,23 @@ def test_the_url_is_the_release_of_this_version():
 
 
 @pytest.mark.parametrize("installed", [True, False])
-def test_firefox_link_while_awaiting_review(mac_with, monkeypatch, installed):
+def test_firefox_opens_the_mozilla_catalogue(mac_with, monkeypatch, installed):
     mac_with("firefox")
     monkeypatch.setattr(browser_profiles, "pleed_installed", lambda browser: installed)
+    store = extension_install.FIREFOX_STORE_URL
     result = runner.invoke(app, ["extension", "open", "-b", "firefox"])
     assert result.exit_code == 0, result.output
-    assert URL in result.output and "pleed pair" in result.output
+    assert store in result.output and "pleed pair" in result.output
     assert "about:addons" not in result.output and "Load Temporary" not in result.output
     assert not (paths.data_dir() / "extension").exists()
     assert len(mac_with.ran) == 1
     command = mac_with.ran[0]
     assert command[:2] == ["open", "-a"]
-    assert (URL in command) is not installed
+    assert (store in command) is not installed
 
 
-def test_public_mozilla_file_is_used_once_approved(monkeypatch):
-    url = "https://addons.mozilla.org/firefox/downloads/file/12345/pleed.xpi"
-
-    def approved(endpoint, *, timeout):
-        assert endpoint == extension_install.AMO_ADDON_URL
-        return json.dumps({"current_version": {"file": {"url": url, "status": "public"}}}).encode()
-
-    monkeypatch.setattr(extension_install, "_download", approved)
-    assert extension_install.firefox_install_url() == url
+def test_the_catalogue_link_is_the_listing_page():
+    assert extension_install.FIREFOX_STORE_URL.startswith("https://addons.mozilla.org/firefox/addon/")
 
 
 def test_release_firefox_gets_the_signed_build_installed_from_file(bundle, mac_with, published):

@@ -59,7 +59,7 @@ It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and
 2. **Transcription**: `faster-whisper` with the model that fits this PC: `large-v3-turbo` (1.6 GB) on an NVIDIA card it can really use (a driver for CUDA 12, about 4 GB of video memory, and the cuBLAS and cuDNN libraries, see [engines.md](engines.md)); otherwise on the CPU, `medium` or `small` depending on the memory. Setup names the model and its download size, then downloads it with a progress bar. A model that is already downloaded is not fetched again. If the disk has no room for the model plus 0.5 GB, setup does not start the download: it says how much space is missing, goes on with the other steps, and the summary marks the transcription as not finished.
 3. **Settings**: the defaults. The language of your calls is detected per call (`auto`), your own microphone track gets the name the call shows for you, transcripts go to `%USERPROFILE%\pleed\transcripts` as Markdown and JSON, recording starts with **Ask** on every platform (see [privacy.md](privacy.md#consent-and-start-modes)), and no calendar is connected.
 4. **Background service**: adds a task named `pleed` to the Task Scheduler that starts pleed at sign-in, without a window, and starts it again within 5 minutes if it ever stops; then checks that it answers. No administrator rights are needed.
-5. **Browser extension.** For Chrome, setup opens the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff). Click **Add to Chrome**. In Firefox, setup opens the signed extension link. Click **Add**. For other browsers, follow the terminal instructions. Setup then displays a six-digit code and waits up to 10 minutes for pairing.
+5. **Browser extension.** For Chrome, setup opens the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff). Click **Add to Chrome**. For Firefox and Firefox-based browsers, setup opens pleed on [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/001046fe250c47e2b3ad/). Click **Add to Firefox**. For other browsers, follow the terminal instructions. Setup then displays a six-digit code and waits up to 10 minutes for pairing.
 6. **All set**: the result of every check `pleed doctor` makes and how to make a test call. Then setup opens the settings page in your browser: change the engine and model, language, your name, folders, file names and formats, recording per platform, and connect a calendar there.
 
 If a step fails, setup says why and offers to try again or skip it (type the number of your choice); the run always ends with the checks.
@@ -96,7 +96,7 @@ For Chrome, run `pleed extension open --browser chrome --unpacked`.
 
 **Firefox**
 
-For Firefox or a Firefox-based browser, run `pleed extension open --browser firefox` (use `zen` for Zen). Setup opens the public Mozilla download, with the [signed 0.1.0 release](https://github.com/Zaitun101/pleed/releases/download/v0.1.0/pleed-firefox-0.1.0.xpi) as a fallback while the listing is unavailable. Confirm the installation in the browser and enter the code. If pleed is already installed, continue to pairing.
+For Firefox or a Firefox-based browser, run `pleed extension open --browser firefox` (use `zen` for Zen). It opens pleed on [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/001046fe250c47e2b3ad/): click **Add to Firefox**, confirm, and enter the code. If pleed is already installed, continue to pairing.
 
 When the extension is installed it opens its welcome page:
 

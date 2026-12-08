@@ -1923,7 +1923,7 @@ def test_real_system_prints_the_steps_for_both_families():
     assert [family for family, _ in found] == ["chromium", "firefox"]
     text = {family: "\n".join(lines) for family, lines in found}
     assert "chromewebstore.google.com" in text["chromium"]
-    assert "pleed-firefox-0.1.0.xpi" in text["firefox"]
+    assert "addons.mozilla.org/firefox/addon/" in text["firefox"]
     assert "pleed pair" not in text["chromium"]  # setup shows the code itself
 
 

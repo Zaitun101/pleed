@@ -235,7 +235,7 @@ def test_extension_takes_the_system_default_browser(bundle, ran, mac_with, monke
     monkeypatch.setattr(browsers, "default_browser_id", lambda *a, **k: "zen")
     result = runner.invoke(app, ["extension", "open"])
     assert result.exit_code == 0, result.output
-    assert extension_install.signed_xpi_url("0.1.0") in result.output
+    assert extension_install.FIREFOX_STORE_URL in result.output
     assert "chrome://extensions" not in result.output
     assert not (paths.data_dir() / "extension" / "firefox").exists()
 
