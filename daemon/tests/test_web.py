@@ -2266,19 +2266,22 @@ def test_refine_chip_states():
           {state: "done", refinable: true, refine: {status: "reverted", edits: 14}},
           {state: "done", refinable: false, refine: {status: "partial", edits: 5, chunks: 9, chunks_done: 6}},
           {state: "done", excluded: true, refine: {status: "refined", edits: 1}},
-        ].map(L.refineChip)"""
+        ].map((s) => L.refineChip(s, true))"""
     )
-    running, stt, off, refined, partial, fallback, reverted, not_refinable, excluded = result
+    running, stt, never, refined, partial, fallback, reverted, not_refinable, excluded = result
     assert running["key"] == "ses.refine_running" and running["actions"] == []
-    assert stt is None and off is None and excluded is None
+    assert stt is None and excluded is None
+    assert never["key"] == "ses.refine_offer" and never["actions"] == ["refine"]  # done before the switch
     assert (
         refined["key"] == "ses.refine_done"
         and refined["args"]["edits"] == 14
         and refined["args"]["count"] == 14
     )
     assert refined["actions"] == ["edits"]
-    assert partial["key"] == "ses.refine_partial" and partial["args"] == {"left": 3, "total": 9}
-    assert partial["actions"] == ["edits", "refine"] and partial["title"] == "лимит времени"
+    # the reason is in the chip's own text: a tooltip never shows on touch or keyboard
+    assert partial["key"] == "ses.refine_partial_reason"
+    assert partial["args"] == {"left": 3, "total": 9, "reason": "лимит времени"}
+    assert partial["actions"] == ["edits", "refine"]
     assert fallback["key"] == "ses.refine_fallback" and fallback["args"] == {"reason": "ключ отклонён"}
     assert fallback["actions"] == ["refine"]
     assert reverted["key"] == "ses.refine_reverted" and reverted["actions"] == ["refine_again"]
@@ -2458,7 +2461,8 @@ def test_texts_named_by_the_refine_helpers_exist_in_both_languages():
     check cannot see them."""
     logic = (WEB / "logic.js").read_text(encoding="utf-8")
     named = set(re.findall(r'key: (?:refine\.reason \? )?"((?:ses|tr)\.refine_[\w]+)"', logic))
-    named |= set(re.findall(r'\? "(ses\.refine_\w+)" : "(ses\.refine_\w+)"', logic)[0])
+    for pair in re.findall(r'\? "((?:ses|tr)\.refine_\w+)" : "((?:ses|tr)\.refine_\w+)"', logic):
+        named |= set(pair)
     expected = {
         "ses.refine_running", "ses.refine_done", "ses.refine_partial", "ses.refine_fallback",
         "ses.refine_off", "ses.refine_reverted", "tr.refine_privacy_local", "tr.refine_privacy_audio_command",
@@ -2478,3 +2482,166 @@ def test_page_only_icons_stay_out_of_the_icons_the_extension_bundles():
     for module in PAGE_SCRIPTS:
         if module not in ("icons.js", "page-icons.js"):
             assert 'from "./icons.js"' not in (WEB / module).read_text(encoding="utf-8"), module
+
+
+# ---- fix wave: refine offer, toggle-off, «Check» blockers, second-engine labels ------------------------
+
+
+def test_refine_chip_offers_improve_on_a_call_done_without_ai_only_while_refine_is_on():
+    result = _logic(
+        """[
+          [{state: "done", refinable: true, refine: null}, true],
+          [{state: "done", refinable: true, refine: null}, false],
+          [{state: "done", refinable: false, refine: null}, true],
+          [{state: "done", excluded: true, refinable: true, refine: null}, true],
+          [{state: "failed", refinable: true, refine: null}, true],
+        ].map(([s, on]) => L.refineChip(s, on))"""
+    )
+    offer, off, not_refinable, excluded, failed = result
+    assert offer["key"] == "ses.refine_offer" and offer["actions"] == ["refine"]
+    assert off is None and not_refinable is None and excluded is None and failed is None
+
+
+def test_refine_chip_hides_the_refine_actions_while_refine_is_off():
+    result = _logic(
+        """[
+          {state: "done", refinable: true, refine: {status: "refined", edits: 2}},
+          {state: "done", refinable: true, refine: {status: "partial", edits: 5, chunks: 9, chunks_done: 6}},
+          {state: "done", refinable: true, refine: {status: "fallback", edits: 0, reason: "x"}},
+          {state: "done", refinable: true, refine: {status: "reverted", edits: 14}},
+        ].map((s) => L.refineChip(s, false).actions)"""
+    )
+    assert result == [["edits"], ["edits"], [], []]  # «What was corrected» (and its «Undo AI») stays
+
+
+def test_edits_dialog_offers_improve_again_only_while_refine_is_on():
+    result = _logic(
+        """[
+          L.editsActions("refined", true, true), L.editsActions("partial", true, false),
+          L.editsActions("reverted", true, true), L.editsActions("reverted", true, false),
+          L.editsActions("refined", false, true), L.editsActions("fallback", true, true),
+        ]"""
+    )
+    assert result == [["revert"], ["revert"], ["refine_again"], [], [], []]
+
+
+def test_turning_refine_off_drops_the_second_engine_and_on_suggests_it_again():
+    engines = json.dumps([{"name": "mlx-whisper", "available": True}, {"name": "gigaam", "available": True}])
+    result = _logic(
+        f"""(() => {{
+          const ctx = {{engines: {engines}, primary: "mlx-whisper", language: "ru"}};
+          const refine = {{enabled: true, second_engine: "deepgram"}};
+          const off = {{...L.refineToggled(refine, false, ctx)}};
+          const on = {{...L.refineToggled(refine, true, ctx)}};
+          const kept = L.refineToggled({{enabled: false, second_engine: "faster-whisper"}}, true, ctx);
+          return [off, on, kept];
+        }})()"""
+    )
+    off, on, kept = result
+    assert off == {"enabled": False, "second_engine": None}  # a cloud one must not keep getting audio
+    assert on == {"enabled": True, "second_engine": "gigaam"}
+    assert kept["second_engine"] == "faster-whisper"  # a choice already made is kept when turning on
+
+
+def test_check_says_why_it_cannot_run_instead_of_where_the_sample_would_go():
+    api = {"label": "OpenAI (api.openai.com)", "local": False, "kind": "api"}
+    local = {"label": "Ollama (localhost:11434)", "local": True, "kind": "api"}
+    service = {"label": "Anthropic", "local": False, "kind": "service"}
+    cases = json.dumps(
+        [
+            [{"provider": "claude-code"}, {"claude_path": "/bin/claude"}, service],
+            [{"provider": "claude-code"}, {"claude_path": None}, service],
+            [{"provider": "codex"}, {"codex_path": None}, service],
+            [{"provider": "openai-compatible"}, {}, None],
+            [{"provider": "openai-compatible", "preset": "openai"}, {"key_set": True}, api],
+            [{"provider": "openai-compatible", "preset": "openai"}, {"key_set": False}, api],
+            [{"provider": "openai-compatible", "preset": "openai", "model": "m"}, {"key_set": False}, api],
+            [{"provider": "openai-compatible", "preset": "openai", "model": "m"}, {"key_set": True}, api],
+            [{"provider": "openai-compatible", "preset": "ollama", "model": "m"}, {"key_set": False}, local],
+            [{"provider": "command"}, {"command": None}, None],
+        ]
+    )
+    result = _logic(f"{cases}.map(([r, d, dest]) => L.refineTestBlocker(r, d, dest))")
+    assert result == [
+        None,
+        {"key": "tr.refine_test_need_program", "args": {"program": "claude"}},
+        {"key": "tr.refine_test_need_program", "args": {"program": "codex"}},
+        {"key": "tr.refine_test_pick", "args": {}},
+        {"key": "tr.refine_test_need_model", "args": {}},
+        {"key": "tr.refine_test_need_key", "args": {}},  # the key first: without it no model is listed
+        {"key": "tr.refine_test_need_key", "args": {}},
+        None,
+        None,  # a local server needs no key
+        {"key": "tr.refine_test_need_command", "args": {}},
+    ]
+
+
+def test_check_time_under_a_second_reads_less_than_one():
+    assert _logic("[0, 0.4, 0.96, 1.2, 12.6].map(L.testSeconds)") == ["<1", "<1", "1", "1", "13"]
+
+
+def test_second_engine_options_use_names_people_know():
+    rows = json.dumps(
+        [
+            {"name": "gigaam", "kind": "local", "available": True},
+            {"name": "mlx-whisper", "kind": "local", "available": False},
+            {
+                "name": "deepgram",
+                "kind": "cloud",
+                "provider": "Deepgram",
+                "available": False,
+                "key_set": False,
+            },
+            {"name": "groq", "kind": "cloud", "provider": "Groq", "available": True, "key_set": True},
+            {"name": "openai", "kind": "cloud", "provider": "OpenAI", "available": False, "key_set": True},
+            {"name": "custom", "kind": "local", "available": True},
+        ]
+    )
+    result = _logic(f"{rows}.map(L.secondEngineOption)")
+    assert result == [
+        {"label": "GigaAM v4", "tags": []},
+        {"label": "Whisper (MLX)", "tags": ["tr.not_installed"]},
+        # a cloud engine without its key: "no key", not "not installed"
+        {"label": "Deepgram", "tags": ["tr.refine_second_cloud", "tr.refine_second_no_key"]},
+        {"label": "Groq", "tags": ["tr.refine_second_cloud"]},
+        {"label": "OpenAI", "tags": ["tr.refine_second_cloud", "tr.unavailable"]},
+        {"label": "custom", "tags": []},
+    ]
+    hints = _logic(
+        "[{name: 'gigaam', kind: 'local'}, {name: 'groq', kind: 'cloud', provider: 'Groq'}, null]"
+        ".map(L.secondEngineHint)"
+    )
+    assert hints == [
+        {"key": "tr.refine_second_hint", "args": {}},
+        {"key": "tr.refine_second_hint_cloud", "args": {"provider": "Groq"}},
+        {"key": "tr.refine_second_hint", "args": {}},
+    ]
+
+
+def test_a_call_title_falls_back_to_its_meeting_code_as_in_the_files():
+    result = _logic(
+        """[{title: "Weekly", meeting_code: "abc"}, {title: "  ", meeting_code: "abc-defg-hij"},
+            {title: "", meeting_code: ""}].map(L.sessionTitle)"""
+    )
+    assert result == ["Weekly", "abc-defg-hij", None]
+
+
+def test_fix_wave_texts_exist_in_both_languages():
+    keys = _i18n_keys()
+    wanted = {
+        "ses.refine_offer", "ses.refine_partial_reason", "tr.refine_test_need_program",
+        "tr.refine_test_need_model", "tr.refine_test_need_key", "tr.refine_test_need_command",
+        "tr.refine_second_cloud", "tr.refine_second_no_key", "tr.refine_second_hint_cloud",
+        "tr.unavailable", "gl.suggestions_done",
+    }  # fmt: skip
+    assert wanted <= keys["en"] and wanted <= keys["ru"], wanted - (keys["en"] & keys["ru"])
+
+
+def test_check_shows_the_providers_own_words_only_for_errors_without_a_plain_fix():
+    from pleed.refine.reasons import FIXES
+
+    forms = (WEB / "forms.js").read_text(encoding="utf-8")
+    known = re.search(r"const KNOWN_TEST_ERRORS = new Set\(\[([^\]]*)\]\)", forms)
+    assert known, "KNOWN_TEST_ERRORS moved? update this test"
+    assert set(re.findall(r'"(\w+)"', known.group(1))) == set(FIXES)
+    assert "result.detail" in forms

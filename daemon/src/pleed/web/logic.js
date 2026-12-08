@@ -457,23 +457,26 @@ export function wordDiff(before, after) {
 
 // ---- AI refine: sessions and the Transcription card -----------------------------------------------
 
-// The refine chip of a sessions row: {key, kind, args, actions, title?} or null when refine never ran.
+// The refine chip of a sessions row: {key, kind, args, actions} or null when there is nothing to say.
 // `actions`: "edits" («What was corrected»), "refine" («Improve»), "refine_again" («Improve again»);
-// the last two only when the daemon would accept a new pass (`refinable`).
-export function refineChip(session) {
+// the last two only when the daemon would accept a new pass (`refinable`) and refine is on in the saved
+// settings (`refineOn`): a pass sends the call's text to the provider the refine card names, which is
+// folded away while the switch is off. A call done without any pass gets «Improve» then too.
+export function refineChip(session, refineOn) {
   if (!session || session.excluded) return null;
   if (session.state === "processing" && session.phase === "refine") return { key: "ses.refine_running", kind: "accent", args: {}, actions: [] };
-  const refine = session.state === "done" ? session.refine : null;
-  if (!refine) return null;
-  const canRefine = session.refinable !== false;
+  if (session.state !== "done") return null;
+  const canRefine = session.refinable !== false && Boolean(refineOn);
+  const refine = session.refine;
+  if (!refine) return canRefine ? { key: "ses.refine_offer", kind: "outline", args: {}, actions: ["refine"] } : null;
+  const left = Math.max(0, (refine.chunks ?? 0) - (refine.chunks_done ?? 0));
   const chips = {
     refined: () => ({ key: "ses.refine_done", kind: "good", args: { edits: refine.edits ?? 0, count: refine.edits ?? 0 }, actions: ["edits"] }),
     partial: () => ({
-      key: "ses.refine_partial",
+      key: refine.reason ? "ses.refine_partial_reason" : "ses.refine_partial",
       kind: "warn",
-      args: { left: Math.max(0, (refine.chunks ?? 0) - (refine.chunks_done ?? 0)), total: refine.chunks ?? 0 },
+      args: { left, total: refine.chunks ?? 0, ...(refine.reason ? { reason: refine.reason } : {}) },
       actions: ["edits", ...(canRefine ? ["refine"] : [])],
-      ...(refine.reason ? { title: refine.reason } : {}),
     }),
     fallback: () => ({
       key: refine.reason ? "ses.refine_fallback" : "ses.refine_off",
@@ -484,6 +487,78 @@ export function refineChip(session) {
     reverted: () => ({ key: "ses.refine_reverted", kind: "outline", args: {}, actions: canRefine ? ["refine_again"] : [] }),
   };
   return chips[refine.status] ? chips[refine.status]() : null;
+}
+
+// The buttons of «What was corrected»: «Undo AI» while the refinement is in the transcript (always:
+// it sends nothing anywhere), «Improve again» once it was taken back and only while refine is on.
+export function editsActions(status, refinable, refineOn) {
+  if (refinable === false) return [];
+  if (status === "refined" || status === "partial") return ["revert"];
+  if (status === "reverted" && refineOn) return ["refine_again"];
+  return [];
+}
+
+// The title a call is shown under: as the transcript files name it (the title, else the meeting code);
+// null when it has neither (the page then says «untitled»).
+export function sessionTitle(session) {
+  const title = String(session?.title || "").trim();
+  return title || session?.meeting_code || null;
+}
+
+// Turning the refine switch: on, the second opinion is preselected where the bench measured it (unless one
+// is already chosen); off, it is dropped, or every call would still be recognised twice (and, with a cloud
+// engine, sent there) while the card that says so is folded. `ctx`: {engines, primary, language}.
+export function refineToggled(refine, on, ctx) {
+  refine.enabled = on;
+  if (!on) refine.second_engine = null;
+  else if (!refine.second_engine && ctx && ctx.engines) refine.second_engine = recommendedSecondEngine(ctx.engines, ctx.primary, ctx.language);
+  return refine;
+}
+
+const PROGRAMS = { "claude-code": "claude", codex: "codex" };
+
+// Why «Check» cannot run with the refine settings being edited: {key, args} or null when it can.
+// `data` is GET /v1/refine (programs found, key stored), `destination` refineDestination's answer.
+export function refineTestBlocker(refine, data, destination) {
+  const provider = refine && refine.provider;
+  const info = data || {};
+  if (PROGRAMS[provider]) {
+    const found = provider === "claude-code" ? info.claude_path : info.codex_path;
+    return found ? null : { key: "tr.refine_test_need_program", args: { program: PROGRAMS[provider] } };
+  }
+  if (provider === "command") return destination ? null : { key: "tr.refine_test_need_command", args: {} };
+  if (!destination) return { key: "tr.refine_test_pick", args: {} };
+  if (!destination.local && !info.key_set) return { key: "tr.refine_test_need_key", args: {} }; // no key, no model list
+  if (!refine.model) return { key: "tr.refine_test_need_model", args: {} };
+  return null;
+}
+
+// «Done in N s» of «Check»: whole seconds, "<1" below one (never «0 s»).
+export function testSeconds(seconds) {
+  const value = Number(seconds) || 0;
+  return value < 0.95 ? "<1" : String(Math.round(value));
+}
+
+// Engine names as people know them, for the second-opinion select (a cloud engine goes by its provider).
+const ENGINE_NAMES = { gigaam: "GigaAM v4", "mlx-whisper": "Whisper (MLX)", "faster-whisper": "Whisper (faster-whisper)" };
+
+// One option of the second-opinion select: {label, tags} (tags are text keys, in this order).
+export function secondEngineOption(row) {
+  const label = (row.kind === "cloud" && row.provider) || ENGINE_NAMES[row.name] || row.name;
+  const tags = [];
+  if (row.kind === "cloud") {
+    tags.push("tr.refine_second_cloud");
+    if (row.key_set === false) tags.push("tr.refine_second_no_key");
+    else if (!row.available) tags.push("tr.unavailable");
+  } else if (!row.available) tags.push("tr.not_installed");
+  return { label, tags };
+}
+
+// The line under the second-opinion select: a local engine doubles the recognition time here; a cloud
+// one recognises every line again at its provider.
+export function secondEngineHint(row) {
+  if (row && row.kind === "cloud") return { key: "tr.refine_second_hint_cloud", args: { provider: row.provider || row.name } };
+  return { key: "tr.refine_second_hint", args: {} };
 }
 
 const SERVICE_DESTINATIONS = { "claude-code": "Anthropic", codex: "OpenAI" };

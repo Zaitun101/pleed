@@ -5,7 +5,7 @@
 import { ApiError, api, describeError } from "./api.js";
 import { openEdits } from "./edits.js";
 import { has } from "./i18n.js";
-import { coverageLevel, formatDuration, refineChip } from "./logic.js";
+import { coverageLevel, formatDuration, refineChip, sessionTitle } from "./logic.js";
 import { icon } from "./page-icons.js";
 import { hooks, state, t } from "./state.js";
 import { btn, card, chip, command, copyText, empty, field, h, iconBtn, note, panelHead, richText, textInput, toggle } from "./ui.js";
@@ -334,6 +334,11 @@ async function retrySession(s) {
 
 // «Improve», «Improve again» (mode "refine") and «Undo AI» (mode "revert"): the daemon rewrites the
 // outputs and runs the hooks again.
+// Whether refine is on in the saved settings (what the daemon runs with), not in the unsaved draft.
+export function savedRefineOn() {
+  return Boolean(state.baseline?.settings?.refine?.enabled);
+}
+
 export async function refineSession(s, mode) {
   const id = `refine:${s.id}`;
   if (state.busy.has(id)) return false;
@@ -389,10 +394,10 @@ function sessionRow(s) {
   // The daemon says whether «Process again» would be accepted (a done call whose audio is gone cannot).
   const retryable = s.retryable ?? (!s.excluded && (s.state === "failed" || s.state === "done"));
   const hasOutput = !s.excluded && s.outputs && s.outputs.length > 0;
-  const title = s.excluded ? t("ses.excluded_call") : s.title || t("ses.untitled");
+  const title = s.excluded ? t("ses.excluded_call") : sessionTitle(s) || t("ses.untitled");
   const platform = has(state.lang, `platform.${s.platform}`) ? t(`platform.${s.platform}`) : s.platform;
   const duration = typeof s.ended_at === "number" ? formatDuration(s.ended_at - s.created_at) : "";
-  const refine = refineChip(s);
+  const refine = refineChip(s, savedRefineOn());
   const running = refine?.key === "ses.refine_running";
   // A call in its refine pass shows «Improving…» instead of «Processing»: the transcript is not out yet.
   const stateChip = s.excluded
@@ -446,7 +451,7 @@ function refineButtons(s, actions) {
   return h(
     "div",
     { class: "refine-actions" },
-    actions.includes("edits") ? small(t("ses.edits"), () => openEdits(s, refineSession), "sparkle") : null,
+    actions.includes("edits") ? small(t("ses.edits"), () => openEdits(s, refineSession, savedRefineOn()), "sparkle") : null,
     actions.includes("refine") ? small(t("ses.refine"), () => refineSession(s, "refine"), "refresh") : null,
     actions.includes("refine_again") ? small(t("ses.refine_again"), () => refineSession(s, "refine"), "refresh") : null,
   );

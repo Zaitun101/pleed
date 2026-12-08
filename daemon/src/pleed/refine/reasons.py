@@ -37,7 +37,12 @@ FIXES: dict[str, tuple[str, str]] = {
     "timeout": ("Повтори или выбери модель побыстрее.", "Try again or pick a faster model."),
     "bad_output": ("Выбери другую модель.", "Pick another model."),
 }
-GENERIC_FIX = ("Повтори; подробности в журнале pleed.", "Try again; details are in the pleed log.")
+# «Check» shows the provider's own message above this line (the page and `pleed refine test` both), so it
+# points there; for a call, that message is in the session's refine.log.
+GENERIC_FIX = (
+    "Повтори; что ответила программа или сервис — выше.",
+    "Try again; what the program or service said is shown above.",
+)
 
 
 def is_russian(language: str | None) -> bool:

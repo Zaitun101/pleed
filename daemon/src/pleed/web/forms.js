@@ -23,11 +23,15 @@ import {
   OTHER,
   previewFilename,
   privacyLine,
-  recommendedSecondEngine,
   refineDestination,
+  refineTestBlocker,
+  refineToggled,
+  secondEngineHint,
+  secondEngineOption,
   secondEngines,
   schemaProperty,
   SPOKEN_LANGUAGES,
+  testSeconds,
   toggleType,
   uniqueChain,
   wordDiff,
@@ -468,13 +472,13 @@ function modelNote(id) {
 function refineCard() {
   const refine = state.draft.settings.refine;
   const onToggle = (on) => {
-    refine.enabled = on;
+    // On: the second opinion is «recommended on» where the bench measured it (an installed engine only).
+    // Off: it goes too, or every call would still be recognised twice, by a cloud one sent there.
+    refineToggled(refine, on, { engines: state.engines, primary: primaryEngine(), language: state.draft.settings.general.language });
     hooks.changed();
     if (on) {
       preferFoundProvider(); // the program that is installed, when the info is already here
       loadRefineInfo(); // otherwise when it arrives
-      // Second opinion is «recommended on» where the bench measured it, and only with an installed engine.
-      if (!refine.second_engine && state.engines) refine.second_engine = recommendedSecondEngine(state.engines, primaryEngine(), state.draft.settings.general.language);
     }
     hooks.rerender();
   };
@@ -599,23 +603,26 @@ function apiSettings(refine, data, models) {
   if (!chosen) return parts;
   // A local server (Ollama, LM Studio) needs no key; any other one gets its own, bound to its host.
   const local = data.base_url ? refineDestination(refine, data)?.local : preset.local;
-  const loading = state.refineInfo.loading; // what is shown may still be another server's list
-  if (loading) parts.push(h("p", { class: "field-hint" }, icon("spinner", "spin"), " ", t("tr.refine_models_loading")));
-  else if (models && models.items.length) parts.push(modelSelect(refine, models.items, { placeholder: t("tr.refine_pick_model") }));
-  else if (!local && host && !data.key_set) parts.push(h("p", { class: "field-hint" }, t("tr.refine_models_after_key"))); // the server refuses to list them without one
-  else parts.push(note("bad", "alert", h("div", {}, t("tr.refine_models_failed", { error: models?.error || t("tr.refine_models_none") }))));
+  // The key first: a cloud service lists its models only once it has one.
   if (!local && host) {
     const keyCommand = data.base_url ? "pleed refine key" : `pleed refine key --for ${preset.id}`;
     parts.push(
       h(
         "div",
         { class: "field" },
+        h("span", { class: "field-label" }, t("tr.refine_key")),
         h("div", { class: "chips" }, data.key_set ? chip(t("tr.refine_key_set", { host }), "good", "key") : chip(t("tr.refine_key_missing", { host }), "bad", "key")),
         data.key_set ? null : h("span", { class: "field-hint" }, t("tr.refine_key_hint")),
         command(keyCommand, t("common.copy"), copied),
       ),
     );
   }
+  const loading = state.refineInfo.loading; // what is shown may still be another server's list
+  const modelField = (content) => h("div", { class: "field" }, h("span", { class: "field-label" }, t("tr.model")), content);
+  if (loading) parts.push(modelField(h("span", { class: "field-hint" }, icon("spinner", "spin"), " ", t("tr.refine_models_loading"))));
+  else if (models && models.items.length) parts.push(modelSelect(refine, models.items, { placeholder: t("tr.refine_pick_model") }));
+  else if (!local && host && !data.key_set) parts.push(modelField(h("span", { class: "field-hint" }, t("tr.refine_models_after_key")))); // the server refuses to list them without one
+  else parts.push(modelField(note("bad", "alert", h("div", {}, t("tr.refine_models_failed", { error: models?.error || t("tr.refine_models_none") })))));
   return parts;
 }
 
@@ -638,7 +645,8 @@ function secondOpinion(refine) {
   const engineLabel = (name) => {
     const info = engineRow(name);
     if (!info) return name;
-    return [name, info.kind === "cloud" ? t("tr.refine_cloud_engine", { provider: info.provider || info.name }) : null, info.available ? null : t("tr.not_installed")].filter(Boolean).join(" · ");
+    const option = secondEngineOption(info);
+    return [option.label, ...option.tags.map((key) => t(key))].join(" · ");
   };
   const picked = refine.second_engine;
   const list = picked && !choices.includes(picked) ? [...choices, picked] : choices;
@@ -647,13 +655,14 @@ function secondOpinion(refine) {
   const extra = [];
   if (on && picked === primary) extra.push(h("span", { class: "field-error" }, icon("alert"), t("tr.refine_second_same")));
   if (on && info && !info.available && info.install_command) extra.push(h("span", { class: "field-hint" }, t("tr.install_hint")), command(info.install_command, t("common.copy"), copied));
+  const hint = secondEngineHint(info);
   if (on && info && info.key_set === false) extra.push(h("span", { class: "field-hint" }, t("tr.key_hint")), command(`pleed engines key ${info.name}`, t("common.copy"), copied));
   return h(
     "div",
     { class: "field second-opinion" },
     h("span", { class: "field-label" }, t("tr.refine_second")),
     h("div", { class: "pair" }, h("label", { class: "check", for: checkId }, check, t("tr.refine_second_check")), picker),
-    h("span", { class: "field-hint" }, choices.length ? t("tr.refine_second_hint") : t("tr.refine_second_none")),
+    h("span", { class: "field-hint" }, choices.length ? t(hint.key, hint.args) : t("tr.refine_second_none")),
     extra,
   );
 }
@@ -664,9 +673,13 @@ function privacyNote(destination, refine) {
   return note(line.kind === "good" ? "good" : "warn", line.kind === "good" ? "lock" : "cloud", t(line.key, line.args));
 }
 
+// Errors «Check» words with a fix of their own (refine/reasons.py FIXES); any other shows the provider's text.
+const KNOWN_TEST_ERRORS = new Set(["not_logged_in", "auth", "quota", "not_found", "network", "timeout", "bad_output"]);
+
 function testBlock(refine, data, destination) {
   const test = state.refineTest || {};
-  const needsModel = refine.provider === "openai-compatible" && !refine.model;
+  // Disabled with the reason in its place; where the sample goes is the privacy line's job.
+  const blocker = refineTestBlocker(refine, data, destination);
   const result = test.result;
   let outcome = null;
   if (result && result.ok) {
@@ -674,14 +687,16 @@ function testBlock(refine, data, destination) {
     outcome = note(
       "good",
       "check",
-      h("div", {}, t("tr.refine_test_ok", { seconds: result.seconds, count: changed.length })),
+      h("div", {}, t("tr.refine_test_ok", { seconds: testSeconds(result.seconds), count: changed.length })),
       h("ul", { class: "sample-lines" }, changed.map((l) => {
         const parts = wordDiff(l.before, l.after);
         return h("li", {}, h("span", { class: "sample-before" }, diffSide(parts, "before")), h("span", { class: "arrow", "aria-hidden": "true" }, " → "), h("span", {}, diffSide(parts, "after")));
       })),
     );
   } else if (result) {
-    outcome = note("bad", "alert", h("div", {}, h("strong", {}, result.error || t("common.error_unknown"))), result.fix ? h("div", {}, result.fix) : null);
+    // The provider's own words only for an error pleed has no plain fix for (the fix then points to them).
+    const detail = result.detail && !KNOWN_TEST_ERRORS.has(result.error_code) ? h("div", { class: "mono" }, result.detail) : null;
+    outcome = note("bad", "alert", h("div", {}, h("strong", {}, result.error || t("common.error_unknown"))), detail, result.fix ? h("div", {}, result.fix) : null);
   }
   return h(
     "div",
@@ -689,8 +704,8 @@ function testBlock(refine, data, destination) {
     h(
       "div",
       { class: "pair" },
-      btn(t("tr.refine_test"), runRefineTest, { iconName: "play", busy: test.busy, disabled: !destination || needsModel }),
-      h("span", { class: "field-hint" }, test.busy ? t("tr.refine_testing") : destination ? t("tr.refine_test_hint", { dest: destination.label }) : t("tr.refine_test_pick")),
+      btn(t("tr.refine_test"), runRefineTest, { iconName: "play", busy: test.busy, disabled: Boolean(blocker) }),
+      h("span", { class: "field-hint" }, test.busy ? t("tr.refine_testing") : blocker ? t(blocker.key, blocker.args) : t("tr.refine_test_hint")),
     ),
     outcome,
   );

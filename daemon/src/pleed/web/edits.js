@@ -3,7 +3,7 @@
 // the refinement can be taken back («Undo AI») or run again («Improve again»).
 
 import { api, describeError } from "./api.js";
-import { formatDuration, wordDiff } from "./logic.js";
+import { editsActions, formatDuration, sessionTitle, wordDiff } from "./logic.js";
 import { state, t } from "./state.js";
 import { btn, chip, diffSide, empty, h, iconBtn, note } from "./ui.js";
 
@@ -38,10 +38,11 @@ function summary(data) {
   return [who, count, data.status === "partial" && data.reason ? t("ses.edits_partial", { reason: data.reason }) : null].filter(Boolean).join(" · ");
 }
 
-// `refineSession(session, mode)` runs «Undo AI» / «Improve again» (panels.js) and refreshes the list.
-export async function openEdits(session, refineSession) {
+// `refineSession(session, mode)` runs «Undo AI» / «Improve again» (panels.js) and refreshes the list;
+// `refineOn` says whether refine is on in the saved settings («Improve again» only then).
+export async function openEdits(session, refineSession, refineOn) {
   const dialog = document.getElementById("edits");
-  const title = session.title || t("ses.untitled");
+  const title = sessionTitle(session) || t("ses.untitled");
   let busy = false;
   const close = () => dialog.close();
 
@@ -88,12 +89,12 @@ export async function openEdits(session, refineSession) {
     );
   };
   // «Undo AI» while the refinement is in the transcript; «Improve again» once it was taken back.
-  const actionButtons = () => {
-    if (session.refinable === false) return [];
-    if (data.status === "refined" || data.status === "partial") return [btn(t("ses.revert"), () => act("revert"), { iconName: "undo", busy, kind: "ghost" })];
-    if (data.status === "reverted") return [btn(t("ses.refine_again"), () => act("refine"), { iconName: "refresh", busy, kind: "ghost" })];
-    return [];
-  };
+  const actionButtons = () =>
+    editsActions(data.status, session.refinable, refineOn).map((action) =>
+      action === "revert"
+        ? btn(t("ses.revert"), () => act("revert"), { iconName: "undo", busy, kind: "ghost" })
+        : btn(t("ses.refine_again"), () => act("refine"), { iconName: "refresh", busy, kind: "ghost" }),
+    );
 
   paint(h("div", { class: "edits-loading" }, h("div", { class: "sk sk-line" }), h("div", { class: "sk sk-line" }), h("div", { class: "sk sk-line" })));
   if (!dialog.open) dialog.showModal();

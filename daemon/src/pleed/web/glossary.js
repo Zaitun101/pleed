@@ -20,8 +20,9 @@ export async function loadGlossarySuggestions() {
     const answer = await api("/v1/glossary/suggestions");
     state.glossarySuggestions = { pending: answer.pending || [], dismissed: answer.dismissed || [], loading: false };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) return; // the access banner says it
-    state.glossarySuggestions = { pending: [], dismissed: [], loading: false, error: describeError(error) };
+    // A refused token: the access banner says so; the card shows nothing instead of «Loading…» for good.
+    const refused = error instanceof ApiError && error.status === 401;
+    state.glossarySuggestions = { pending: [], dismissed: [], loading: false, refused, error: refused ? null : describeError(error) };
   }
   if (state.section === "glossary") hooks.rerender();
 }
@@ -94,9 +95,15 @@ function suggestionsCard(settings) {
     hooks.changed();
     hooks.rerender();
   };
-  let list;
-  if (loaded.error) list = note("bad", "alert", t("gl.suggestions_failed", { error: loaded.error }));
-  else if (!items.length) list = h("p", { class: "field-hint" }, loaded.loading ? t("app.loading") : t("gl.suggestions_none"));
+  let list = null;
+  if (loaded.refused) list = null;
+  else if (loaded.error) list = note("bad", "alert", t("gl.suggestions_failed", { error: loaded.error }));
+  else if (loaded.loading && !items.length) list = h("p", { class: "field-hint" }, t("app.loading"));
+  else if (!items.length) {
+    // Some were offered and all are accepted or deleted by now: not «nothing yet».
+    const handled = (loaded.pending || []).length > 0 || settings.glossary_dismissed.length > 0;
+    list = h("p", { class: "field-hint" }, handled ? t("gl.suggestions_done") : t("gl.suggestions_none"));
+  }
   else {
     list = h(
       "ul",
