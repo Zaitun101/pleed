@@ -227,7 +227,19 @@ Host in Chrome (the owner creates the Telemost call and copies its `/j/<digits>`
 |---|---|---|---|---|---|---|---|---|
 | 2026-12-04 (run 1) | Zen | not recorded | not graded (speakers attributed right when read) | not graded | not graded | not measured | not recorded | Leaving and rejoining the call merged into one transcript. |
 | 2026-12-04 18:58–19:02 (run 2) | Zen | not recorded | 16/16 guest phrases (100 %), bot guests Anna and Boris | 0 | 1.0 | not measured | not recorded | A page reload mid-call merged into one transcript. The first ~70 s were missing: recording started late because the extension's host permissions were not granted after an update (fixed since: the popup shows a card asking for them). Recall not graded. |
-| not run | Chrome | | | | | | | |
+| 2026-12-05 | Chrome 158.0.8127.38 on Windows 11 | manual | 12/12 with the longer pause before Stop | not graded (recorder mic off) | 1.0 in the longer-pause run | not measured | T3 checked in a separate call | Limited run with two scripted Russian-speaking guests and local GigaAM v4 RNN-T. In the overlap check, a shared segment listed both names, and the text mixed the two voices. See [manual stop timing](#telemost-manual-stop-on-windows). |
+
+#### Telemost manual stop on Windows
+
+On Windows 11 25H2 with Chrome 158.0.8127.38 and pleed 0.1.1 at `668bf49`, two guests played scripted Russian speech with virtual microphones. The recorder joined with its microphone off. Each run ended with the same synthetic sentence, «Отчёт будет готов к семи часам.» An independent recording of the same receiving WebRTC track continued for about eight seconds after Stop. The speech times below are estimates relative to the click, measured against the synthetic WAV.
+
+| Wait after the sender finished playing the final WAV | Final speech on the receiving track relative to Stop | Saved pleed WebM | Local GigaAM v4 RNN-T |
+| --- | --- | --- | --- |
+| 0 s (about 20 ms in this run) | +1.08 to +3.09 s | Absent | Absent |
+| 1.2 s | −0.14 to +1.86 s | About 0.11 s of the onset | Absent |
+| 8.5 s | −7.40 to −5.40 s | Complete | «Отчёт будет готов к 7 часам.» under the correct speaker |
+
+pleed stored the last chunk in all three runs. At 1.2 s, the last 100 ms of the saved WebM matched the same interval on the independently recorded track with a waveform correlation of 0.990. The rest of the sentence arrived after the click. GigaAM transcribed the complete independently captured utterance with the expected words. The source of the sender-to-receiver delay was outside the scope of this measurement.
 
 ### Discord
 
