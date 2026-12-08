@@ -141,9 +141,11 @@ def test_claude_code_runs_without_tools_in_empty_dir(claude, record):
     assert provider.complete("the prompt\nsecond line · кириллица", 30) == "REFINED answer"
     seen = read(record)
     # No built-in tools, and no MCP servers: --tools leaves MCP tools on, so the user's own servers
-    # are skipped (--strict-mcp-config without --mcp-config) and any MCP tool is denied by name.
+    # are skipped (--strict-mcp-config without --mcp-config) and any MCP tool is denied by name;
+    # the session is not saved, so the call's text stays out of the user's Claude history.
     assert seen["argv"] == [
         "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*",
+        "--no-session-persistence",
     ]  # fmt: skip
     assert seen["cwd_files"] == []
     assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
