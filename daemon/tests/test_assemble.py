@@ -220,3 +220,50 @@ def test_overlap_and_unattributed_are_not_resolved():
     parts = people()
     assert not assemble.is_resolved(parts[OVERLAP_ID]) and not assemble.is_resolved(parts[UNATTRIBUTED_ID])
     assert assemble.is_resolved(parts["anna"])
+
+
+def utt(speaker: str, start_s: float, dur_s: float, text: str) -> Utterance:
+    w0 = T0 + start_s * 1000
+    u = Utterance(speaker, w0, w0 + dur_s * 1000, [(0, Span.of(np.zeros(1, np.float32)))], dur_s)
+    u.text = text
+    return u
+
+
+def texts(utts) -> list[str]:
+    return [seg.text for seg, _ in assemble.segments_of(utts, T0, "ru")[0]]
+
+
+def test_a_reaction_under_someone_elses_speech_is_dropped():
+    utts = [
+        utt("a", 0, 10, "Длинная мысль первого человека."),
+        utt("b", 3, 0.8, "Спасибо."),
+        utt("b", 6, 1, "Угу."),
+    ]
+    pairs, dropped = assemble.segments_of(utts, T0, "ru")
+    assert [seg.text for seg, _ in pairs] == ["Длинная мысль первого человека."]
+    assert dropped == {"hallucinations": 0, "reactions": 2}
+
+
+def test_a_reaction_on_its_own_is_kept():
+    utts = [utt("a", 0, 3, "Ты придёшь?"), utt("b", 3.5, 0.6, "Да.")]
+    assert texts(utts) == ["Ты придёшь?", "Да."]
+
+
+def test_a_reaction_only_partly_under_speech_is_kept():
+    utts = [utt("a", 0, 3, "Ты придёшь?"), utt("b", 2.7, 1.0, "Да.")]  # 0.3 s of 1 s covered
+    assert texts(utts) == ["Ты придёшь?", "Да."]
+
+
+def test_words_and_long_reactions_under_speech_are_kept():
+    utts = [utt("a", 0, 10, "Говорю."), utt("b", 2, 1, "Нет."), utt("b", 4, 3, "Угу.")]
+    assert texts(utts) == ["Говорю.", "Нет.", "Угу."]
+
+
+def test_a_reaction_is_judged_against_speech_not_against_a_dropped_line():
+    utts = [utt("a", 0, 5, "Продолжение следует..."), utt("b", 1, 1, "Угу.")]
+    assert texts(utts) == ["Угу."]
+
+
+def test_a_long_earlier_utterance_still_covers_a_late_reaction():
+    utts = [utt("a", 0, 27, "Монолог."), utt("c", 1, 1, "Кстати."), utt("b", 25, 1, "Ага.")]
+    assert texts(utts) == ["Монолог.", "Кстати."]

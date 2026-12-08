@@ -128,7 +128,7 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
     starts = [s.recorder_start for s in tl.streams.values() if s.recorder_start > 0]
     origin = min([meta["started_at"], *starts])
     origin = 0.0 if origin == float("inf") else origin  # no start event and no stream
-    pairs, hallucinations = segments_of(utts, origin, stt_language)
+    pairs, dropped = segments_of(utts, origin, stt_language)
     segments = [seg for seg, _ in pairs]
     own_name = settings.general.own_name.strip()
     speakers = build_speakers(segments, tl.participants, own_name=own_name, language=language)
@@ -143,7 +143,8 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         "speech_s": {pid: round(s, 1) for pid, s in speech.items()},
         "echo_dropped_s": round(echo_dropped, 1),
         "utterances": len(utts),
-        "hallucinations_dropped": hallucinations,
+        "hallucinations_dropped": dropped["hallucinations"],
+        "reactions_dropped": dropped["reactions"],
     }
     # Mixed-lane speech the signal named several people (or nobody) for: reported apart, and it
     # counts as unresolved in the coverage above.

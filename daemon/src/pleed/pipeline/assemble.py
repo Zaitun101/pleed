@@ -11,6 +11,7 @@ members, who are listed as speakers too; speech nobody is named for is ``Unattri
 
 from __future__ import annotations
 
+import bisect
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
@@ -18,12 +19,14 @@ from typing import Protocol
 import numpy as np
 
 from pleed.model import Segment, Speaker
-from pleed.pipeline.cleanup import clean_counted
+from pleed.pipeline.cleanup import clean_counted, is_reaction
 from pleed.pipeline.timeline import UNATTRIBUTED_ID, Participant
 
 __all__ = [
+    "MAX_REACTION_S",
     "MAX_UTT_S",
     "MERGE_GAP_S",
+    "MIN_REACTION_COVER",
     "MIN_UTT_S",
     "SR",
     "UNATTRIBUTED_LABELS",
@@ -42,6 +45,8 @@ SR = 16_000
 MERGE_GAP_S = 1.2  # same speaker, closer than this -> one utterance
 MAX_UTT_S = 28.0
 MIN_UTT_S = 0.35
+MAX_REACTION_S = 2.5  # a reaction («угу») under someone else's speech: shorter than this ...
+MIN_REACTION_COVER = 0.5  # ... and covered by their speech for at least this share of its length
 SPLIT_SEARCH_S = 5.0  # a long piece is cut at its quietest moment within this much before the cap
 SPLIT_FRAME = SR // 20  # 50 ms frames for finding that moment
 UNATTRIBUTED_LABELS = {"en": "Unattributed", "ru": "Не определён"}  # by output language
@@ -171,28 +176,61 @@ def group(pieces: Iterable[Piece], speaker_id: str) -> list[Utterance]:
     return [u for u in utts if u.n_samples >= MIN_UTT_S * SR]
 
 
+def _covered_by_others(u: Utterance, spoken: list[Utterance], starts: list[float]) -> float:
+    """Longest stretch of ``u`` (ms) that one utterance of another speaker covers. ``spoken`` is
+    ordered by start (``starts``); an utterance is shorter than ``MAX_UTT_S``, so only those that
+    start within that much before ``u`` can reach it."""
+    longest = 0.0
+    lo = bisect.bisect_left(starts, u.w0 - MAX_UTT_S * 1000)
+    hi = bisect.bisect_left(starts, u.w1)
+    for other in spoken[lo:hi]:
+        if other.speaker_id != u.speaker_id:
+            longest = max(longest, min(other.w1, u.w1) - max(other.w0, u.w0))
+    return longest
+
+
 def segments_of(
     utts: Iterable[Utterance], origin_ms: float, language: str | None
-) -> tuple[list[tuple[Segment, float]], int]:
-    """Cleaned segments (ordered by time) with the speech seconds behind each, and how many
-    hallucinated sentences were dropped; text that is empty after clean-up is dropped.
+) -> tuple[list[tuple[Segment, float]], dict[str, int]]:
+    """Cleaned segments (ordered by time) with the speech seconds behind each, and what was dropped
+    (``hallucinations``: sentences, ``reactions``: utterances); text that is empty after clean-up
+    is dropped.
+
+    A reaction (``cleanup.is_reaction``: «Угу.», «Да-да.») shorter than ``MAX_REACTION_S`` that
+    another speaker's speech covers for at least half its length is dropped: it would cut that
+    speaker's sentence in two, and Whisper writes such an «угу» as «Спасибо.». A reaction on its own
+    («Да.» as an answer) stays.
 
     Times are milliseconds since ``origin_ms``.
     """
-    out = []
     hallucinations = 0
+    cleaned: list[tuple[Utterance, str]] = []
     for u in sorted(utts, key=lambda u: (u.w0, u.w1)):
         text, dropped = clean_counted(u.text, language)
         hallucinations += dropped
         if text:
-            segment = Segment(
-                speaker_id=u.speaker_id,
-                start_ms=round(u.w0 - origin_ms),
-                end_ms=round(u.w1 - origin_ms),
-                text=text,
-            )
-            out.append((segment, u.speech_s))
-    return out, hallucinations
+            cleaned.append((u, text))
+    spoken = [u for u, _ in cleaned]  # a reaction must lie under real speech, not under a dropped line
+    starts = [u.w0 for u in spoken]
+    out = []
+    reactions = 0
+    for u, text in cleaned:
+        length = u.w1 - u.w0
+        if (
+            length < MAX_REACTION_S * 1000
+            and is_reaction(text)
+            and _covered_by_others(u, spoken, starts) >= MIN_REACTION_COVER * length
+        ):
+            reactions += 1
+            continue
+        segment = Segment(
+            speaker_id=u.speaker_id,
+            start_ms=round(u.w0 - origin_ms),
+            end_ms=round(u.w1 - origin_ms),
+            text=text,
+        )
+        out.append((segment, u.speech_s))
+    return out, {"hallucinations": hallucinations, "reactions": reactions}
 
 
 def is_resolved(p: Participant | None) -> bool:
