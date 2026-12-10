@@ -57,7 +57,12 @@ Rules:
   are wrong in an obvious way (a garbled term from the glossary), restore the term. Do not paraphrase,
   summarize, reorder or add anything that neither A nor B supports. Keep colloquial forms and fillers
   as heard{literal}.
-- {norms}; English product names in Latin as in the glossary.
+- A recogniser often silently skips part of a line: a name or address, the start or the end, a
+  repetition, a false start or a self-correction. Words that one hypothesis has and the other lacks
+  were most likely said: keep them. Leave a word out only when it is plainly recognition garbage
+  ({garbage}).
+- {numbers}
+- {norms}. {terms}
 - {reaction} stays as such{sign_off_rule}.
 - If neither hypothesis contains real speech, return "".
 {extra}
@@ -74,8 +79,10 @@ audio track.
 Rules:
 - Output the words the speaker most likely actually said. Correct obvious recognition errors (a garbled
   term from the glossary: restore the term). Do not paraphrase, summarize, reorder or add anything that
-  A does not support. Keep colloquial forms and fillers as heard.
-- {norms}; English product names in Latin as in the glossary.
+  A does not support. Keep colloquial forms and fillers as heard, and every word that makes sense:
+  names and address, repetitions, false starts and self-corrections.
+- {numbers}
+- {norms}. {terms}
 - {reaction} stays as such, never turned into a sign-off like {sign_off}.
 - If A contains no real speech, return "".
 {extra}
@@ -83,6 +90,36 @@ Return ONLY a JSON array of objects {{"i": <id>, "t": "<text>"}}, one per input 
 
 Utterances (id | speaker | A):
 {lines}"""
+
+
+# Verbatim rules measured on real calls (pleed-bench regression set): the model must not follow one
+# recogniser's omissions, must not do arithmetic on numbers it was given, and must keep each word in
+# the language and form the speaker used (a glossary is a spelling hint, not a style to impose).
+_GARBAGE = "a word in another language that makes no sense in the line, like «Ohh.» or «The.»"
+_GARBAGE_RU = "an English word like «The.», «Ohh.» or «She.» inside a Russian line"
+_NUMBERS = (
+    "Write numbers exactly as said: never compute, join, round or reconcile them. When the speaker"
+    " corrects a number, keep both («63, sorry, 67»); when one hypothesis splits a number another"
+    " heard whole («60. 7» vs «67»), take the whole one."
+)
+_NUMBERS_RU = (
+    "Write numbers exactly as said: never compute, join, round or reconcile them. When the speaker"
+    " corrects a number, keep both («63%, ой, 67%»); when one hypothesis splits a number another"
+    " heard whole («60. 7%» vs «67%»), take the whole one."
+)
+_TERMS = (
+    "Keep every word in the language and form the speaker used. A name said in English stays in"
+    " Latin exactly as said, never translated or adapted; a name said as a word of the call's"
+    " language keeps that language's spelling and grammar. Never expand a short name into a longer"
+    " glossary term."
+)
+_TERMS_RU = (
+    "Keep every word in the language and form the speaker used. A product or name said as a Russian"
+    " word stays in Cyrillic with its case ending as heard («на свопе», «в маркете», «для Адопта»,"
+    " «со Супримом»), not turned into a Latin glossary term. English jargon said in English stays in"
+    " Latin exactly as said, never translated or russified («cv bots preparation», not «CV боты"
+    " препарейшн»). Never expand a short name into a longer glossary term."
+)
 
 
 @dataclass
@@ -116,7 +153,11 @@ def _glossary_block(glossary: list[GlossaryEntry], context: list[str]) -> str:
     names = [n for n in map(_flat, context) if n]
     if not entries and not names:
         return ""
-    block = "Glossary (context, do not inject terms that were not said):\n"
+    block = (
+        "Glossary (how these terms are written and what they sound like: use it to restore a garbled"
+        " term; never inject a term that was not said, never replace a word the speaker said in another"
+        " form or language):\n"
+    )
     block += "".join(f"{e}\n" for e in entries)
     if names:
         block += f"Также в этом звонке: {', '.join(names)}\n"
@@ -154,6 +195,9 @@ def build_prompt(
         if russian
         else "A reaction («yeah», «uh-huh», «mm»)",
         sign_off=sign_off,
+        garbage=_GARBAGE_RU if russian else _GARBAGE,
+        numbers=_NUMBERS_RU if russian else _NUMBERS,
+        terms=_TERMS_RU if russian else _TERMS,
         # The bench's rules for a Whisper A and a literal B; any other pair gets the plain merge rules.
         literal=f" (prefer B's literal wording when it is plausible {spoken})" if whisper_a else "",
         sign_off_rule=f"; {sign_off} in A with a reaction in B is the reaction"

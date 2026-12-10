@@ -175,3 +175,31 @@ def test_whisper_family(name):
 
     assert name in WHISPER_FAMILY
     assert "gigaam" not in WHISPER_FAMILY and "deepgram" not in WHISPER_FAMILY
+
+
+@pytest.mark.parametrize("lines", [TWO, ONE])
+def test_prompt_keeps_said_words_numbers_and_word_forms(lines):
+    p = build_prompt(lines, ["mlx-whisper", "gigaam"], "ru", [], [])
+    assert "self-correction" in p
+    assert "never compute, join, round or reconcile" in p and "«63%, ой, 67%»" in p
+    assert "stays in Cyrillic with its case ending" in p and "«на свопе»" in p
+    assert "never translated or russified" in p
+    assert "Never expand a short name" in p
+    assert "English product names in Latin" not in p
+
+
+def test_prompt_two_hypotheses_says_one_recogniser_skips_words():
+    p = build_prompt(TWO, ["mlx-whisper", "gigaam"], "ru", [], [])
+    assert "Words that one hypothesis has and the other lacks" in p
+    assert "«The.»" in p  # what may still be dropped, in the call's terms
+
+
+def test_prompt_rules_for_other_languages_have_no_russian_examples():
+    p = build_prompt(TWO, ["mlx-whisper", "gigaam"], "en", [], [])
+    assert "«63, sorry, 67»" in p and "keeps that language's spelling and grammar" in p
+    assert "Cyrillic" not in p and "свопе" not in p and "ой" not in p
+
+
+def test_prompt_glossary_is_a_spelling_hint_not_a_style():
+    p = build_prompt(TWO, ["mlx-whisper", "gigaam"], "ru", [GlossaryEntry(term="Swap")], [])
+    assert "never replace a word the speaker said in another form or language" in p
