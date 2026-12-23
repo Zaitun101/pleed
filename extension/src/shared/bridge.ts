@@ -18,8 +18,9 @@ export const RECORDER_STOP_TIMEOUT_MS = 1500;
 export const MAX_CHUNK_BASE64 = 2 * 1024 * 1024;
 
 export type PageToRelay =
-  /** An adapter matched this page: the relay may answer the popup's status request. */
-  | { type: "hello"; platform: string }
+  /** An adapter matched this page: the relay may answer the popup's status request. `session`: the
+   *  session the core is recording right now, so a relay that came later can take it over. */
+  | { type: "hello"; platform: string; session?: string }
   | { type: "event"; event: ProtocolEvent }
   | { type: "chunk"; session: string; stream: string; seq: number; t: number; data: string }
   /** The page core stopped its recorders on request (every final chunk was posted before this). */
@@ -32,6 +33,9 @@ export type RelayToPage =
   | { cmd: "probe" }
   /** Answer to `session_start`: may recorders run for this session? */
   | { cmd: "allow"; session: string; allow: boolean }
+  /** This relay does not know the session (the extension was reloaded mid-call, and the relay that did
+   *  is gone): record the same tracks under a new session that `continues` it. */
+  | { cmd: "restart"; session: string }
   /** Stop all recorders of the session; the page answers `stopped`. */
   | { cmd: "stop"; session: string };
 
@@ -54,7 +58,7 @@ export function parsePageMessage(data: unknown): PageToRelay | null {
   switch (data.type) {
     case "hello":
       return typeof data.platform === "string" && /^[a-z][a-z0-9]*$/.test(data.platform)
-        ? { type: "hello", platform: data.platform }
+        ? { type: "hello", platform: data.platform, ...(isSession(data.session) ? { session: data.session } : {}) }
         : null;
     case "event": {
       if (!isObj(data.event) || data.event.type === "consent") return null;
@@ -98,6 +102,8 @@ export function parseRelayMessage(data: unknown): RelayToPage | null {
       return isSession(data.session) && typeof data.allow === "boolean"
         ? { cmd: "allow", session: data.session, allow: data.allow }
         : null;
+    case "restart":
+      return isSession(data.session) ? { cmd: "restart", session: data.session } : null;
     case "stop":
       return isSession(data.session) ? { cmd: "stop", session: data.session } : null;
     default:

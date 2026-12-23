@@ -77,6 +77,9 @@ class SessionStart(_Base):
     started_at: Millis
     ext_version: StrictStr
     browser: StrictStr
+    # Optional, additive: the session of this same page that this one goes on with (the extension was
+    # reloaded mid-call). Daemons that predate it keep it as an extra field.
+    continues: StrictStr | None = None
 
     @field_validator("session")
     @classmethod

@@ -30,6 +30,10 @@ refine:
 {{ meta.refine_line | md_escape }}
 
 {% endif %}
+{% for line in meta.warnings %}
+> {{ line | md_escape }}
+
+{% endfor %}
 {% for block in blocks %}
 **{{ block.name | md_escape }}**
 {{ block.text }}

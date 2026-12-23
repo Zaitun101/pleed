@@ -171,6 +171,14 @@ A dev install can keep the old manifest: when the extension is installed through
 - The page was open before the extension was installed or reloaded: reload the call page.
 - After answering "No" on the banner, that page does not ask again; reload the page to be asked again.
 
+### A notification says the recording stopped
+
+**What it means.** The call was being recorded and no audio has reached pleed for 45 seconds. An open call sends audio data every 2 seconds even when nobody speaks, so this is not about silence.
+
+**Fix.** If the call is still on, reload its page and join again: the recording goes on in the same transcript (within 15 minutes), and the transcript says which part is missing. If the call is over, ignore it. The usual cause was the browser updating the extension in the middle of a call; now the update waits until no call is being recorded.
+
+macOS shows it under the name «Script Editor»; if you never see it, allow notifications for Script Editor in System Settings → Notifications. A Focus mode hides the banner. On Linux `notify-send` is needed. On Windows the message is only written to the daemon's log.
+
 ### The transcript does not appear
 
 A call is processed after 2 quiet minutes, or 15 minutes after the browser stopped sending (a crash): `pleed sessions` shows the state. `queued` and `processing` mean it is on its way; long calls on slow machines take a while. `failed`: see [last_session](#last_session). `done`: the file is in your output folder (`pleed settings` → **Sessions** → show the file).
@@ -181,6 +189,9 @@ The platform never said who that participant was (for example someone who joined
 
 ### Some lines say "Anna + Boris" or "Unattributed"
 
+**One stream per speaker (Google Meet, Zoom in its other modes).** Meet sometimes stops telling who is speaking for seconds or minutes while the voice goes on. pleed keeps that speech as `Unattributed` instead of dropping it or guessing; the line under the title says how much there is. Scraps shorter than a second are not transcribed, only counted.
+
+**One mixed stream.**
 On platforms that mix everyone into one audio stream (Telemost always, Zoom in some modes) pleed tells people apart only by the platform's own "who is speaking" signal, never by voice. When the signal names several people at once, the line carries all their names (`Anna + Boris`); on Zoom, whose signal names one person at a time, quick back-and-forth between two people is shown the same way. When the signal names nobody, the line is `Unattributed` (`Не определён` in Russian transcripts). Telemost has no speaking slot for everyone when more than 12 people are in the call, or in a narrow window while someone shares the screen: those people are `Unattributed`. Both labels count as unnamed in `attribution_coverage`, and neither is listed in `participants` (the people inside an `A + B` line are). The mixed recording stays in the session folder for the usual retention, so a later version can look at these stretches again.
 
 ### Discord: the popup says the tab was disconnected

@@ -6,7 +6,8 @@ aliases), ``blocks`` (consecutive segments of one speaker merged: ``speaker_id``
 ``start``, ``end`` as ``HH:MM:SS`` since the call started, ``text``) and ``meta`` (the frontmatter
 fields plus ``title``; ``meta.calendar`` is ``{label, event_title, invitees, agenda}`` or None;
 ``meta.refine`` is ``{status, provider, model, edits}`` or None, ``meta.refine_line`` the sentence
-that says what the refine pass did, or None).
+that says what the refine pass did, or None; ``meta.warnings`` the sentences that say what is missing
+from the transcript: speech without a name, holes in the recording).
 The template runs in an immutable sandbox (it cannot change the transcript) and an undefined name
 is an error. Filters: ``yaml`` (frontmatter values), ``md_escape`` (names and
 titles in the text).
@@ -31,7 +32,7 @@ from pleed.model import Transcript
 from pleed.outputs.base import OutputError, display_names, is_pseudo
 from pleed.outputs.cues import hms
 
-__all__ = ["MarkdownWriter", "build_blocks", "build_meta", "refine_line"]
+__all__ = ["MarkdownWriter", "build_blocks", "build_meta", "refine_line", "warning_lines"]
 
 _DEFAULT_TEMPLATE = "default.md.j2"
 _PLAIN = re.compile(r"^[^\W_][\w ./'()-]*$")  # only characters that are never special in YAML
@@ -131,6 +132,65 @@ def refine_line(transcript: Transcript) -> str | None:
     return f"Без ИИ{reason}" if ru else f"Without AI{reason}"
 
 
+MIN_WARN_S = 5.0  # less unnamed speech than this is not worth a sentence
+
+
+def _length(seconds: float, ru: bool) -> str:
+    total = max(1, round(seconds))
+    minutes, rest = divmod(total, 60)
+    parts = [f"{minutes} {'мин' if ru else 'min'}"] if minutes else []
+    if rest or not minutes:
+        parts.append(f"{rest} {'с' if ru else 's'}")
+    return " ".join(parts)
+
+
+def _number(value: Any) -> float:
+    ok = isinstance(value, int | float) and not isinstance(value, bool)
+    return float(value) if ok else 0.0
+
+
+def warning_lines(transcript: Transcript) -> list[str]:
+    """Sentences under the title on what the transcript lacks, in the call's language (Russian or
+    English): speech the platform named nobody for, and stretches that were never recorded."""
+    stats = transcript.stats
+    ru = (transcript.language or "").lower().startswith("ru")
+    out = []
+    kept, dropped = _number(stats.get("unattributed_s")), _number(stats.get("unattributed_dropped_s"))
+    if kept + dropped >= MIN_WARN_S:
+        length = _length(kept + dropped, ru)
+        percent = max(0, min(99, int(transcript.coverage * 100)))
+        if ru:
+            line = f"Внимание: {length} речи без имени, площадка не сообщила, кто говорит"
+            line += f" (подписано {percent}% речи)"
+            if kept:
+                line += ". В тексте это «Не определён»"
+            if dropped >= 1:
+                line += f". Обрывки короче секунды в текст не вошли: {_length(dropped, ru)}"
+        else:
+            line = f"Warning: {length} of speech has no name, the platform did not say who spoke"
+            line += f" ({percent}% of the speech is named)"
+            if kept:
+                line += '. It is marked "Unattributed" in the text'
+            if dropped >= 1:
+                line += f". Scraps shorter than a second were left out: {_length(dropped, ru)}"
+        out.append(line)
+    gaps = stats.get("recording_gaps")
+    for gap in gaps if isinstance(gaps, list) else []:
+        a, b = gap
+        length = _length((b - a) / 1000, ru)
+        if ru:
+            out.append(f"Внимание: с {hms(a)} до {hms(b)} запись прерывалась, {length} разговора нет")
+        else:
+            out.append(f"Warning: the recording broke off from {hms(a)} to {hms(b)}, {length} is missing")
+    if "cut_off_ms" in stats:
+        at = hms(int(_number(stats["cut_off_ms"])))
+        if ru:
+            out.append(f"Внимание: запись оборвалась на {at}, разговор мог продолжаться дальше")
+        else:
+            out.append(f"Warning: the recording broke off at {at}, the call may have gone on")
+    return out
+
+
 def build_meta(transcript: Transcript, names: Mapping[str, str]) -> dict[str, Any]:
     started = datetime.fromtimestamp(transcript.started_at / 1000)  # the machine's local zone
     participants = list(dict.fromkeys(names[s.id] for s in transcript.speakers if not is_pseudo(s)))
@@ -153,6 +213,7 @@ def build_meta(transcript: Transcript, names: Mapping[str, str]) -> dict[str, An
         if transcript.refine
         else None,
         "refine_line": refine_line(transcript),
+        "warnings": warning_lines(transcript),
         "title": title,
     }
 

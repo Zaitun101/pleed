@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GIVE_UP_MS, JoinOffGuard, SETTLE_MS, meetPage, telemostPage, callPageOf, type CallPage } from "../src/content/join-off";
+import { GIVE_UP_MS, JoinOffGuard, SETTLE_MS, meetPage, startJoinOff, telemostPage, callPageOf, type CallPage } from "../src/content/join-off";
 import { loadJoinOff, saveJoinOff, type Device } from "../src/shared/join-off";
 
 const BOTH = { camera: true, mic: true };
@@ -354,5 +354,36 @@ describe("where and what", () => {
     await Promise.all([saveJoinOff(store, "camera", true), saveJoinOff(store, "mic", true)]);
     await saveJoinOff(store, "mic", false);
     expect(await loadJoinOff(store)).toEqual({ camera: true, mic: false });
+  });
+});
+
+describe("started by the browser (startJoinOff)", () => {
+  afterEach(() => void (vi.unstubAllGlobals(), vi.restoreAllMocks()));
+
+  const inject = async (readyState: DocumentReadyState) => {
+    vi.spyOn(document, "readyState", "get").mockReturnValue(readyState);
+    const local = { get: async () => ({ joinOffCamera: true, joinOffMic: true }) };
+    vi.stubGlobal("chrome", { storage: { local, onChanged: { addListener: () => undefined } } });
+    const location = { hostname: "meet.google.com", pathname: "/abc-defg-hij" };
+    startJoinOff({ location, document, navigator: { userAgent: "Firefox/161" } } as unknown as Window);
+    await flush();
+  };
+
+  it("into a call that is already on (the extension was updated): nothing is pressed", async () => {
+    const mic = meetButton("mic");
+    const camera = meetButton("camera");
+    document.body.append(mic, camera, tile());
+    await inject("complete");
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect([mic.presses, camera.presses]).toEqual([0, 0]);
+  });
+
+  it("into the screen before a call, or a page that is loading: both go off", async () => {
+    for (const state of ["complete", "loading"] as const) {
+      const mic = meetButton("mic");
+      document.body.replaceChildren(mic);
+      await inject(state);
+      expect(mic.dataset.isMuted).toBe("true");
+    }
   });
 });

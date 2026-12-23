@@ -94,7 +94,7 @@ interface Rig {
 }
 
 async function rig(
-  options: { paired?: boolean; capBytes?: number; askTab?: (tabId: number, frameId: number) => Promise<unknown>; missingOrigins?: () => Promise<string[]> } = {},
+  options: { paired?: boolean; capBytes?: number; askTab?: (tabId: number, frameId: number) => Promise<unknown>; missingOrigins?: () => Promise<string[]>; applyUpdate?: () => void } = {},
   shared?: Partial<Rig>,
 ): Promise<Rig> {
   const daemon = shared?.daemon ?? new FakeDaemon();
@@ -117,6 +117,7 @@ async function rig(
     schedule: (run, ms) => void timers.push({ ms, run }),
     askTab: options.askTab,
     missingOrigins: options.missingOrigins,
+    applyUpdate: options.applyUpdate,
   });
   return { controller, daemon, badges, local, session, clock, timers, outbox, dbName };
 }
@@ -921,5 +922,32 @@ describe("missing host permissions", () => {
     const r = await rig({ missingOrigins: async () => Promise.reject(new Error("boom")) });
     expect(lastBadge(r).text).toBe("");
     expect(r.controller.status().missingOrigins).toEqual([]);
+  });
+});
+
+describe("a newer version of the extension is ready", () => {
+  it("is installed at once when nothing is being recorded", async () => {
+    const applyUpdate = vi.fn();
+    const r = await rig({ applyUpdate });
+    await r.controller.updateAvailable();
+    expect(applyUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the call to end, also across a background restart", async () => {
+    const applyUpdate = vi.fn();
+    const first = await rig({ applyUpdate });
+    await first.controller.handle({ kind: "events", session: SID, events: [start] }, 7, 0);
+    await first.controller.handle({ kind: "tab_state", state: "recording" }, 7, 0);
+    await first.controller.updateAvailable();
+    await first.controller.tick();
+    expect(applyUpdate).not.toHaveBeenCalled();
+
+    const r = await rig({ applyUpdate }, first); // the event page was put to sleep and woke up
+    await r.controller.tick();
+    expect(applyUpdate).not.toHaveBeenCalled();
+    await r.controller.handle({ kind: "events", session: SID, events: [{ type: "session_end", t: 2000, reason: "left" }] }, 7, 0);
+    await r.controller.handle({ kind: "tab_state", state: null }, 7, 0);
+    await r.controller.tick();
+    expect(applyUpdate).toHaveBeenCalledTimes(1);
   });
 });

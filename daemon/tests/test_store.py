@@ -1085,3 +1085,37 @@ def test_session_dir_rejects_unknown_and_invalid_ids(started):
         started.session_dir(SID2)
     with pytest.raises(ValueError):
         started.session_dir("../etc")
+
+
+# --- a session that goes on by itself after the extension was reloaded (``continues``) -------
+
+
+def test_continues_joins_at_once_without_looking_stalled(store):
+    append(store, SID, [start_event()], now_ms=NOW)
+    put(store, SID, "lane0", 0, T0 + 2000, b"A", now_ms=NOW + 2000)
+    again = {**start_event(sid=SID2, started_at=T0 + 3000), "continues": SID}
+    append(store, SID2, [again], now_ms=NOW + 3000)
+    assert store.get(SID2).id == SID
+    put(store, SID2, "lane0", 0, T0 + 5000, b"B", now_ms=NOW + 5000)
+    assert (store.session_dir(SID) / "streams" / "lane0~1.webm").read_bytes() == b"B"
+
+
+@pytest.mark.parametrize("claim", [SID3, "../../etc", ""])
+def test_continues_of_an_unknown_session_is_ignored(store, claim):
+    append(store, SID2, [{**start_event(sid=SID2), "continues": claim}])
+    assert store.get(SID2).id == SID2
+
+
+def test_continues_never_joins_another_call(store):
+    append(store, SID, [start_event()], now_ms=NOW)
+    other = {**start_event(sid=SID2, code="xyz-defg-hij", started_at=T0 + 1000), "continues": SID}
+    append(store, SID2, [other], now_ms=NOW + 1000)
+    assert store.get(SID2).id == SID2
+
+
+def test_a_recording_that_died_can_be_resumed_until_it_is_closed_as_finished(store):
+    append(store, SID, [start_event()], now_ms=NOW)
+    put(store, SID, "lane0", 0, T0 + 2000, b"A", now_ms=NOW + 2000)
+    late = (QUIET_NO_END_S - 60) * 1000
+    append(store, SID2, [start_event(sid=SID2, started_at=T0 + late)], now_ms=NOW + late)
+    assert store.get(SID2).id == SID

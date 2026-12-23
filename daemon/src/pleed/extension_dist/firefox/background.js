@@ -29,6 +29,7 @@
       for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
         if (!isStr(e[key])) return `${key} must be a string`;
       }
+      if (!optional(e.continues, isStr)) return "continues must be a string";
       return isMillis(e.started_at) ? null : "started_at must be epoch ms";
     },
     stream_added: (e) => {
@@ -80,7 +81,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-282c61ba6655" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-45031d02c6da" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -633,6 +634,7 @@
   var isStartMode = (value) => value === "always" || value === "ask" || value === "manual";
   var TAB_STATES = "tabStates";
   var DAEMON_STATE = "daemonState";
+  var UPDATE_READY = "updateReady";
   var OPEN_SESSIONS = "openSessions";
   var ENDED_SESSIONS = "endedSessions";
   var ENDED_SESSIONS_MAX = 50;
@@ -666,6 +668,7 @@
     sessionFrames;
     missing;
     reload;
+    updateReady = false;
     permSeq = 0;
     notBefore = 0;
     // no upload attempt before this time (backoff)
@@ -679,7 +682,7 @@
       const [auth, config, stored] = await Promise.all([
         loadAuth(deps.local),
         loadConfig(deps.local),
-        deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS])
+        deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY])
       ]);
       const tabs = stored[TAB_STATES] ?? {};
       const open = stored[OPEN_SESSIONS] ?? {};
@@ -688,6 +691,7 @@
       const frames = stored[SESSION_FRAMES] ?? {};
       const strings2 = (value) => Array.isArray(value) ? value.filter((x) => typeof x === "string") : [];
       const controller = new _Controller(deps, auth, config, tabs, daemon, open, ended, frames, strings2(stored[MISSING_ORIGINS]), strings2(stored[RELOAD_ORIGINS]));
+      controller.updateReady = stored[UPDATE_READY] === true;
       await controller.refreshPermissions(false);
       await controller.render();
       return controller;
@@ -849,8 +853,23 @@
         if (state.kind === "unreachable" || state.kind === "error") this.scheduleRetry(delay);
       }
     }
+    /** A newer version is ready. Installing it restarts the extension, and a content script of a running
+     *  call would lose its background in mid-sentence, so it waits until no call is being recorded. (With
+     *  no listener for the event Firefox installs at once, call or no call.) */
+    async updateAvailable() {
+      this.updateReady = true;
+      await this.deps.session.set({ [UPDATE_READY]: true });
+      await this.updateWhenIdle();
+    }
+    async updateWhenIdle() {
+      if (!this.updateReady || Object.keys(this.tabs).length > 0 || Object.keys(this.openSessions).length > 0) return;
+      this.updateReady = false;
+      await this.deps.session.set({ [UPDATE_READY]: false });
+      this.deps.applyUpdate?.();
+    }
     /** Every minute (alarm): a service worker may have been asleep through the backoff timer. */
     async tick() {
+      await this.updateWhenIdle();
       if (this.daemon.kind !== "ok" || this.deps.outbox.pendingCount() > 0) {
         this.notBefore = 0;
         await this.checkDaemon();
@@ -1486,6 +1505,7 @@
       lang: uiLang(),
       // The relay of the frame that owns the session answers (the top frame for Meet, an iframe for
       // Telemost and Zoom); it takes commands from the extension itself only.
+      applyUpdate: () => chrome.runtime.reload(),
       askTab: (tabId, frameId) => chrome.tabs.sendMessage(tabId, { kind: "page_session" }, { frameId })
     });
     if (!await chrome.alarms.get(ALARM)) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
@@ -1508,6 +1528,7 @@
     if (changeInfo.status === "loading") void ready.then((controller) => controller.tabLoading(tabId));
     else if (changeInfo.status === "complete") void ready.then((controller) => controller.tabComplete(tabId));
   });
+  chrome.runtime.onUpdateAvailable.addListener(() => void ready.then((controller) => controller.updateAvailable()));
   chrome.runtime.onStartup.addListener(() => void ready);
   chrome.runtime.onInstalled.addListener((details) => {
     void ready;

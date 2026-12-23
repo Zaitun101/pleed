@@ -304,7 +304,9 @@ export function startJoinOff(win: Window): void {
       (settings) => guard.configure(settings, late),
       (error: unknown) => console.warn("[pleed] could not read the camera and microphone switches", error),
     );
-  void read(false);
+  // Firefox puts a new version's scripts into pages that are open already: a call that is on by then was
+  // joined long ago, and its microphone must not go off in mid-sentence.
+  void read(win.document.readyState !== "loading");
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && Object.values(JOIN_OFF_KEYS).some((key) => key in changes)) void read(true);
   });

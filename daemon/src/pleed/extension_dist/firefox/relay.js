@@ -35,6 +35,7 @@
       for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
         if (!isStr(e[key])) return `${key} must be a string`;
       }
+      if (!optional(e.continues, isStr)) return "continues must be a string";
       return isMillis(e.started_at) ? null : "started_at must be epoch ms";
     },
     stream_added: (e) => {
@@ -98,7 +99,7 @@
     if (!isObj2(data) || data.__ct !== BRIDGE_TAG || data.from !== "page") return null;
     switch (data.type) {
       case "hello":
-        return typeof data.platform === "string" && /^[a-z][a-z0-9]*$/.test(data.platform) ? { type: "hello", platform: data.platform } : null;
+        return typeof data.platform === "string" && /^[a-z][a-z0-9]*$/.test(data.platform) ? { type: "hello", platform: data.platform, ...isSession(data.session) ? { session: data.session } : {} } : null;
       case "event": {
         if (!isObj2(data.event) || data.event.type === "consent") return null;
         return validateEvent(data.event) === null ? { type: "event", event: data.event } : null;
@@ -372,7 +373,7 @@
       (settings) => guard.configure(settings, late),
       (error) => console.warn("[pleed] could not read the camera and microphone switches", error)
     );
-    void read(false);
+    void read(win.document.readyState !== "loading");
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === "local" && Object.values(JOIN_OFF_KEYS).some((key) => key in changes)) void read(true);
     });
@@ -807,6 +808,7 @@
       switch (message.type) {
         case "hello":
           this.platform = message.platform;
+          if (message.session !== void 0 && this.session === null) this.toPage({ cmd: "restart", session: message.session });
           return;
         case "event":
           return message.event.type === "session_start" ? this.onSessionStart(message.event) : this.onEvent(message.event);
