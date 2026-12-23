@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-5d6c16e367ee" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-f7ad6d53c028" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
