@@ -65,8 +65,13 @@ There is no stored key: nothing to leak or renew. GitHub signs a short-lived ide
 
 Set it up once:
 
-1. In [Cloud Shell](https://shell.cloud.google.com/?show=terminal) run `bash <(curl -fsSL https://raw.githubusercontent.com/Zaitun101/pleed/main/scripts/chrome-store-access.sh)`. It prints an email and two values, none of them secret.
-2. In the [developer dashboard](https://chrome.google.com/webstore/devconsole), **Account** section, add that email as the service account (a publisher can have one). The publisher ID is under **Publisher → Settings**. The Google account that publishes needs 2-step verification.
+1. In [Cloud Shell](https://shell.cloud.google.com/?show=terminal) run `bash <(curl -fsSL https://raw.githubusercontent.com/Zaitun101/pleed/main/scripts/chrome-store-access.sh)`. It prints an email and two values, none of them secret. On a new project the workload identity pool step can stop with `PERMISSION_DENIED`: give your account the role that manages pools, wait a minute and run the script again (it continues in the same project, `gcloud projects list` shows its id):
+
+   ```sh
+   gcloud projects add-iam-policy-binding <project-id> \
+     --member="user:$(gcloud config get-value account)" --role=roles/iam.workloadIdentityPoolAdmin
+   ```
+2. In the [developer dashboard](https://chrome.google.com/webstore/devconsole), **Account** section, add that email as the service account (a publisher can have one). The publisher ID is under **Publisher → Settings** (in the Russian dashboard: **Настройки → Идентификатор издателя**). The Google account that publishes needs 2-step verification.
 3. In the repository, **Settings → Secrets and variables → Actions → Variables**, add `CWS_SERVICE_ACCOUNT` and `CWS_IDENTITY_PROVIDER` (printed by the script) and `CWS_PUBLISHER_ID`.
 
 To turn it off, delete the three variables; to revoke it, remove the service account in the dashboard.
