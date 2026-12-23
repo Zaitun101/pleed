@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadAuth } from "../src/background/settings";
+import { loadJoinOff } from "../src/shared/join-off";
 import { mountPopup, type Popup } from "../src/popup/popup";
 import { codeField } from "../src/ui/code-field";
 import { EXT_ORIGIN, fakeEnv, paste, session, settle, text, type FakeEnv } from "./ui-helpers";
@@ -288,6 +289,20 @@ describe("popup renders each daemon state", () => {
     env.background = { lostAudio: true };
     const root = await open(env);
     expect(root.querySelector(".note.warn")).not.toBeNull();
+  });
+
+  it("camera and microphone switches: off at first, stored apart, there even with the daemon off", async () => {
+    const env = fakeEnv({ paired: false });
+    env.daemon.up = false;
+    const root = await open(env);
+    const [camera, mic] = [...root.querySelectorAll<HTMLInputElement>(".join-off input[type=checkbox]")];
+    expect([camera!.checked, mic!.checked]).toEqual([false, false]);
+    camera!.checked = true;
+    camera!.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle(vi);
+    expect(await loadJoinOff(env.store)).toEqual({ camera: true, mic: false });
+    await popup!.refresh();
+    expect(root.querySelector<HTMLInputElement>(".join-off input")!.checked).toBe(true);
   });
 
   it("platform toggles and the last 5 sessions with state chips", async () => {

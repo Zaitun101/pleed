@@ -126,6 +126,7 @@ extension/
   src/page/adapters/common/mic.ts                   the microphone follower shared by the adapters (`mic`, `mic2`, ...)
   src/page/ws.ts                                    read-only WebSocket hook (rosters and speaking signals of Telemost, Discord, Zoom)
   src/content/relay.ts  consent.ts                  relay (isolated world), consent banner
+  src/content/join-off.ts                           turns the camera / microphone off when a Meet or Telemost call is joined (independent of recording)
   src/background/                                   controller, outbox, api client, badge, settings store
   src/popup/                                        toolbar popup (state, pairing, record/stop, recent calls), i18n
   src/onboarding/                                   welcome page opened on install (install, pair, test call)

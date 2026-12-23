@@ -84,6 +84,10 @@ const en = {
   platform_telemost: "Yandex Telemost",
   platform_discord: "Discord",
   platform_zoom: "Zoom",
+  join_off_title: "Turn off when joining",
+  join_off_camera: "Camera",
+  join_off_mic: "Microphone",
+  join_off_hint: "Google Meet and Telemost. Turn it back on in the call at any time.",
   settings_failed: "Could not change the setting: {reason}",
 
   sessions_title: "Recent calls",
@@ -190,6 +194,10 @@ const ru: Record<StringKey, string> = {
   platform_telemost: "Яндекс Телемост",
   platform_discord: "Discord",
   platform_zoom: "Zoom",
+  join_off_title: "Выключать при входе",
+  join_off_camera: "Камера",
+  join_off_mic: "Микрофон",
+  join_off_hint: "Google Meet и Телемост. Включить обратно можно в любой момент.",
   settings_failed: "Не удалось изменить настройку: {reason}",
 
   sessions_title: "Последние созвоны",

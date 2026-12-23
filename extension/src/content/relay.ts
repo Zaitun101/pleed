@@ -33,6 +33,7 @@ import {
 } from "../shared/messages";
 import { platformHasTitle, type Consent, type EndReason, type ProtocolEvent, type SessionStart, type StartMode } from "../shared/protocol";
 import { splitBySize } from "../shared/batches";
+import { startJoinOff } from "./join-off";
 import { showConsentBanner, type Banner, type BannerOptions } from "./consent";
 
 /** How long audio and events may wait for a decision. */
@@ -726,6 +727,7 @@ function isConfigReply(value: unknown): value is ConfigReply {
 
 // Entry of relay.js. Not started under test (no extension runtime there).
 if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+  startJoinOff(window); // independent of the recording: works unpaired and with the daemon off
   new Relay({
     win: window,
     runtime: {

@@ -36,7 +36,7 @@ What the store's developer dashboard asks for, ready to paste. The package is `p
 
 | Permission | Why |
 |---|---|
-| `storage` | Keeps the pairing with the local pleed program, the settings (which platforms to record without asking) and the state of the current recording. |
+| `storage` | Keeps the pairing with the local pleed program, the settings (which platforms to record without asking, whether to turn the camera or microphone off when joining a call) and the state of the current recording. |
 | `unlimitedStorage` | Buffers recorded audio on this computer while the local pleed program is briefly unreachable (restarting, the computer waking up), so a call is not lost; the buffer is capped at 500 MB and emptied as soon as the program takes it. |
 | `alarms` | A one-minute timer that checks whether the local pleed program is reachable and retries handing it buffered audio, also after the browser has put the extension to sleep. |
 | Host `http://127.0.0.1:47811/*` | The pleed program on this computer listens there; the extension sends it the audio and asks it for its status. Nothing is sent to any other server. |
