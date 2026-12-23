@@ -40,7 +40,10 @@ export class FakeTrack extends Emitter {
 export class FakeReceiver {
   csrcs: { source: number; timestamp: number; audioLevel?: number }[] = [];
   throwOnCsrc = false;
-  constructor(public track: FakeTrack) {}
+  readonly transceiver: { mid: string; currentDirection: RTCRtpTransceiverDirection | null };
+  constructor(public track: FakeTrack, mid = "") {
+    this.transceiver = { mid, currentDirection: "recvonly" };
+  }
   getContributingSources() {
     if (this.throwOnCsrc) throw new Error("receiver gone");
     return this.csrcs;
@@ -71,8 +74,8 @@ export class FakePC extends Emitter {
   /** Meet receives a remote track. */
   addRemoteTrack(id: string, mid: string, kind: "audio" | "video" = "audio", streamIds: string[] = []): FakeReceiver {
     const track = new FakeTrack(id, kind);
-    const receiver = new FakeReceiver(track);
-    this.dispatch("track", { track, receiver, transceiver: { mid }, streams: streamIds.map((streamId) => ({ id: streamId })) });
+    const receiver = new FakeReceiver(track, mid);
+    this.dispatch("track", { track, receiver, transceiver: receiver.transceiver, streams: streamIds.map((streamId) => ({ id: streamId })) });
     return receiver;
   }
   remoteChannel(label: string): FakeChannel {
