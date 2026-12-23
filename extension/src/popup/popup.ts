@@ -7,6 +7,7 @@
 
 import { stateFromError, stateFromHealth, type DaemonClient, type DaemonState, type ExtensionConfig, type SessionSummary } from "../background/api";
 import { clearToken, withPlatformEnabled } from "../background/settings";
+import { loadJoinOff, saveJoinOff, type Device, type JoinOff } from "../shared/join-off";
 import { ONBOARDING_PAGE } from "../background/welcome";
 import { DAEMON_KIND, kindsOf, platformOfUrl } from "../shared/permissions";
 import { SERVE_COMMAND, SETUP_COMMAND } from "../shared/install";
@@ -52,6 +53,7 @@ interface View {
   /** The browser hides the active tab's URL (it has no host permission for the site). */
   tabUrlHidden: boolean;
   platforms: ExtensionConfig["platforms"] | null;
+  joinOff: JoinOff;
   /** Null: could not be loaded. */
   sessions: SessionSummary[] | null;
 }
@@ -133,18 +135,19 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       daemon = stateFromError(error);
     }
     const ready = daemon.kind === "ok" && config !== null;
-    const [page, background, sessions, tabUrl] = await Promise.all([
+    const [page, background, sessions, tabUrl, joinOff] = await Promise.all([
       // The page records whatever the daemon's state: with a token, a running call is shown (and can be
       // stopped) even offline or when the daemon has just refused the token.
       client.paired ? pageStatus() : null,
       env.send<StatusReply>({ kind: "get_status" }).catch(() => null),
       ready ? client.api.sessions(5).catch(() => null) : null,
       env.activeTabUrl().catch(() => undefined),
+      loadJoinOff(env.store),
     ]);
     const missing = background?.missingOrigins ?? [];
     const reload = background?.reloadOrigins ?? [];
     const stale = buildStale(env.buildId ?? BUILD_ID, config?.bundled_builds);
-    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions };
+    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, joinOff, sessions };
   }
 
   async function refresh(): Promise<void> {
@@ -372,6 +375,38 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     return h("section", { class: "card platforms" }, h("h2", { class: "section-title" }, tr("platforms_title")), ...rows, error);
   }
 
+  /** Kept in the extension's storage, so it works unpaired and with the daemon off. */
+  function joinOffCard(joinOff: JoinOff): HTMLElement {
+    const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
+    const row = (device: Device, iconName: IconName, label: string) => {
+      const box = h("input", { type: "checkbox", checked: joinOff[device], attrs: { role: "switch" } });
+      box.addEventListener("change", () => {
+        error.hidden = true;
+        saveJoinOff(env.store, device, box.checked).catch((e: unknown) => {
+          box.checked = !box.checked;
+          error.textContent = tr("settings_failed", { reason: reasonOf(e) });
+          error.hidden = false;
+        });
+      });
+      return h(
+        "label",
+        { class: "toggle-row" },
+        h("span", { class: "platform-logo", attrs: { "aria-hidden": "true" } }, icon(iconName)),
+        h("span", { class: "toggle-label" }, label),
+        h("span", { class: "switch" }, box, h("span", { class: "track" })),
+      );
+    };
+    return h(
+      "section",
+      { class: "card join-off" },
+      h("h2", { class: "section-title" }, tr("join_off_title")),
+      row("camera", "video", tr("join_off_camera")),
+      row("mic", "mic", tr("join_off_mic")),
+      h("p", { class: "join-off-hint" }, tr("join_off_hint")),
+      error,
+    );
+  }
+
   function when(ms: number): string {
     const date = new Date(ms);
     const today = new Date().toDateString() === date.toDateString();
@@ -455,6 +490,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env.extensionVersion }) : tr("note_build_stale"))) : null] },
       { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
       { id: "platforms", key: ready ? v.platforms : null, build: () => [ready ? platformsCard(v.platforms!) : null] },
+      { id: "join-off", key: v.joinOff, build: () => [joinOffCard(v.joinOff)] },
       { id: "sessions", key: ready ? v.sessions : null, build: () => [ready ? sessionsCard(v.sessions) : null] },
       { id: "footer", key: [ready, v.paired], build: () => [footerError, footer(v)] },
     ];

@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-dc8b88ab7413" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-baf6c043dad7" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -304,6 +304,10 @@
     platform_telemost: "Yandex Telemost",
     platform_discord: "Discord",
     platform_zoom: "Zoom",
+    join_off_title: "Turn off when joining",
+    join_off_camera: "Camera",
+    join_off_mic: "Microphone",
+    join_off_hint: "Google Meet and Telemost. Turn it back on in the call at any time.",
     settings_failed: "Could not change the setting: {reason}",
     sessions_title: "Recent calls",
     sessions_none: "No calls yet. Join a call in Google Meet, Telemost, Discord or Zoom and it shows up here.",
@@ -391,6 +395,10 @@
     platform_telemost: "\u042F\u043D\u0434\u0435\u043A\u0441 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442",
     platform_discord: "Discord",
     platform_zoom: "Zoom",
+    join_off_title: "\u0412\u044B\u043A\u043B\u044E\u0447\u0430\u0442\u044C \u043F\u0440\u0438 \u0432\u0445\u043E\u0434\u0435",
+    join_off_camera: "\u041A\u0430\u043C\u0435\u0440\u0430",
+    join_off_mic: "\u041C\u0438\u043A\u0440\u043E\u0444\u043E\u043D",
+    join_off_hint: "Google Meet \u0438 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442. \u0412\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u043E\u0431\u0440\u0430\u0442\u043D\u043E \u043C\u043E\u0436\u043D\u043E \u0432 \u043B\u044E\u0431\u043E\u0439 \u043C\u043E\u043C\u0435\u043D\u0442.",
     settings_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0438\u0437\u043C\u0435\u043D\u0438\u0442\u044C \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0443: {reason}",
     sessions_title: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0435 \u0441\u043E\u0437\u0432\u043E\u043D\u044B",
     sessions_none: "\u0417\u0432\u043E\u043D\u043A\u043E\u0432 \u043F\u043E\u043A\u0430 \u043D\u0435\u0442. \u0417\u0430\u0439\u0434\u0438\u0442\u0435 \u0432 \u0437\u0432\u043E\u043D\u043E\u043A \u0432 Google Meet, \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0435, Discord \u0438\u043B\u0438 Zoom, \u0438 \u043E\u043D \u043F\u043E\u044F\u0432\u0438\u0442\u0441\u044F \u0437\u0434\u0435\u0441\u044C.",
@@ -485,6 +493,14 @@
     return { api: new DaemonClient(auth.baseUrl, auth.token, env2.fetch), paired: auth.token !== null };
   }
 
+  // src/shared/join-off.ts
+  var JOIN_OFF_KEYS = { camera: "joinOffCamera", mic: "joinOffMic" };
+  async function loadJoinOff(store) {
+    const stored = await store.get(Object.values(JOIN_OFF_KEYS));
+    return { camera: stored[JOIN_OFF_KEYS.camera] === true, mic: stored[JOIN_OFF_KEYS.mic] === true };
+  }
+  var saveJoinOff = (store, device, on) => store.set({ [JOIN_OFF_KEYS[device]]: on });
+
   // src/background/welcome.ts
   var ONBOARDING_PAGE = "onboarding.html";
 
@@ -542,6 +558,11 @@
     recording: [
       ["circle", { cx: 12, cy: 12, r: 9 }],
       ["circle", { cx: 12, cy: 12, r: 3.5, fill: "currentColor" }]
+    ],
+    mic: [
+      ["rect", { x: 9, y: 3, width: 6, height: 11, rx: 3 }],
+      ["path", { d: "M5.5 11.5a6.5 6.5 0 0 0 13 0" }],
+      ["path", { d: "M12 18v3" }]
     ],
     transcription: [
       ["path", { d: "M4 6h10" }],
@@ -922,18 +943,19 @@
         daemon = stateFromError(error);
       }
       const ready = daemon.kind === "ok" && config !== null;
-      const [page, background, sessions, tabUrl] = await Promise.all([
+      const [page, background, sessions, tabUrl, joinOff] = await Promise.all([
         // The page records whatever the daemon's state: with a token, a running call is shown (and can be
         // stopped) even offline or when the daemon has just refused the token.
         client.paired ? pageStatus() : null,
         env2.send({ kind: "get_status" }).catch(() => null),
         ready ? client.api.sessions(5).catch(() => null) : null,
-        env2.activeTabUrl().catch(() => void 0)
+        env2.activeTabUrl().catch(() => void 0),
+        loadJoinOff(env2.store)
       ]);
       const missing = background?.missingOrigins ?? [];
       const reload = background?.reloadOrigins ?? [];
       const stale = buildStale(env2.buildId ?? BUILD_ID, config?.bundled_builds);
-      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions };
+      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, joinOff, sessions };
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -1130,6 +1152,36 @@
       });
       return h("section", { class: "card platforms" }, h("h2", { class: "section-title" }, tr("platforms_title")), ...rows, error);
     }
+    function joinOffCard(joinOff) {
+      const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
+      const row = (device, iconName, label) => {
+        const box = h("input", { type: "checkbox", checked: joinOff[device], attrs: { role: "switch" } });
+        box.addEventListener("change", () => {
+          error.hidden = true;
+          saveJoinOff(env2.store, device, box.checked).catch((e) => {
+            box.checked = !box.checked;
+            error.textContent = tr("settings_failed", { reason: reasonOf(e) });
+            error.hidden = false;
+          });
+        });
+        return h(
+          "label",
+          { class: "toggle-row" },
+          h("span", { class: "platform-logo", attrs: { "aria-hidden": "true" } }, icon2(iconName)),
+          h("span", { class: "toggle-label" }, label),
+          h("span", { class: "switch" }, box, h("span", { class: "track" }))
+        );
+      };
+      return h(
+        "section",
+        { class: "card join-off" },
+        h("h2", { class: "section-title" }, tr("join_off_title")),
+        row("camera", "video", tr("join_off_camera")),
+        row("mic", "mic", tr("join_off_mic")),
+        h("p", { class: "join-off-hint" }, tr("join_off_hint")),
+        error
+      );
+    }
     function when(ms) {
       const date = new Date(ms);
       const today = (/* @__PURE__ */ new Date()).toDateString() === date.toDateString();
@@ -1190,6 +1242,7 @@
         { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env2.extensionVersion }) : tr("note_build_stale"))) : null] },
         { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
         { id: "platforms", key: ready ? v.platforms : null, build: () => [ready ? platformsCard(v.platforms) : null] },
+        { id: "join-off", key: v.joinOff, build: () => [joinOffCard(v.joinOff)] },
         { id: "sessions", key: ready ? v.sessions : null, build: () => [ready ? sessionsCard(v.sessions) : null] },
         { id: "footer", key: [ready, v.paired], build: () => [footerError, footer(v)] }
       ];
