@@ -1,6 +1,6 @@
 {
   "name": "pleed-extension",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "Browser extension for pleed: records each call participant separately and hands the audio to the local daemon.",
   "license": "MIT",
