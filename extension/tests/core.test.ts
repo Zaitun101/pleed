@@ -124,6 +124,40 @@ describe("RTCPeerConnection hook", () => {
 });
 
 describe("session", () => {
+  it("notifies audio probes only after the relay allows capture, and releases them on stop or end", async () => {
+    const win = new FakeWindow();
+    const recorders = new FakeRecorders();
+    const recordingStateChanged = vi.fn();
+    const page = testAdapter({ recordingStateChanged });
+    new Core({ win, adapters: [page.adapter], recorders: () => recorders }).start();
+    const begin = () => {
+      const session = page.ctx().startSession({ meeting_code: "abc-defg-hij" });
+      page.ctx().recordTrack("lane0", "lane", track());
+      return session;
+    };
+    const denied = begin();
+    expect(recordingStateChanged).not.toHaveBeenCalled();
+    win.postMessage(toPage({ cmd: "allow", session: denied, allow: false }));
+    expect(recordingStateChanged).not.toHaveBeenCalled();
+    expect(recorders.started).toHaveLength(0);
+    page.ctx().endSession("left");
+    await vi.advanceTimersByTimeAsync(0);
+
+    const stopped = begin();
+    win.postMessage(toPage({ cmd: "allow", session: stopped, allow: true }));
+    expect(recordingStateChanged.mock.calls).toEqual([[true]]);
+    win.postMessage(toPage({ cmd: "stop", session: stopped }));
+    expect(recordingStateChanged.mock.calls).toEqual([[true], [false]]);
+    await vi.advanceTimersByTimeAsync(0);
+    page.ctx().endSession("left");
+    await vi.advanceTimersByTimeAsync(0);
+
+    const ended = begin();
+    win.postMessage(toPage({ cmd: "allow", session: ended, allow: true }));
+    page.ctx().endSession("left");
+    expect(recordingStateChanged.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
   it("starts with a protocol-valid id and a valid session_start", () => {
     const rig = makeRig();
     const id = rig.page.ctx().startSession({ meeting_code: "abc-defg-hij", title: "Weekly" });

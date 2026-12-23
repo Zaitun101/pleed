@@ -49,6 +49,8 @@ export interface Adapter {
   platform: string;
   matches(loc: Location): boolean;
   attach(ctx: AdapterContext): void;
+  /** Called when the relay allows page capture (including its configured buffer) or stops it. */
+  recordingStateChanged?(recording: boolean): void;
   /** True: the core installs the encoded-frame tap (`ctx.audioTap`) before the page script runs.
    *  Only for a platform whose page takes the receivers' encoded audio and leaves the tracks
    *  silent (Meet); the tap puts a stream between the page and its frames, so an adapter whose

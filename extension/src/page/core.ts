@@ -94,6 +94,7 @@ export class Core {
   private recorderInstance: Recorders | null = null;
   private session: Session | null = null;
   private platform: string | null = null;
+  private adapter: Adapter | null = null;
   private audioTap: AudioTap | null = null;
   private readonly callbacks: Set<PeerCallback>;
 
@@ -120,6 +121,7 @@ export class Core {
       }
     });
     if (!adapter) return;
+    this.adapter = adapter;
     this.platform = adapter.platform;
     this.hookPeerConnection();
     // Next to the hook, before the page script runs: Meet takes a receiver's encoded audio right
@@ -239,6 +241,7 @@ export class Core {
    *  chunk numbers from 0. The daemon joins the two (`continues`). The adapter notices nothing. */
   private restart(old: Session): void {
     this.session = null; // from here on nothing of the old session is sent
+    if (old.phase === "live") this.notifyRecordingState(false); // until the new relay allows it
     const tracks = [...old.tracks];
     void this.stopAll(old);
     this.startSession(old.platform, old.meta, old.id);
@@ -369,6 +372,7 @@ export class Core {
       return;
     }
     session.phase = "stopping"; // a final chunk is still sent, nothing else
+    this.notifyRecordingState(false);
     await this.stopAll(session);
     if (this.session !== session) return;
     this.send({ type: "event", event: { type: "session_end", t, reason } });
@@ -424,14 +428,24 @@ export class Core {
       }
       session.phase = "live";
       for (const [stream, entry] of [...session.tracks]) this.startRecording(session, stream, entry);
+      this.notifyRecordingState(true);
       return;
     }
     // stop: recorders end, their last chunks go out, then the relay is told.
     if (session.phase === "stopped" || session.phase === "stopping") return;
     session.phase = "stopping";
+    this.notifyRecordingState(false);
     await this.stopAll(session);
     session.phase = "stopped";
     this.send({ type: "stopped", session: session.id });
     if (session.endRequested && this.session === session) this.session = null;
+  }
+
+  private notifyRecordingState(recording: boolean): void {
+    try {
+      this.adapter?.recordingStateChanged?.(recording);
+    } catch (error) {
+      this.log("adapter recording state callback failed", error);
+    }
   }
 }

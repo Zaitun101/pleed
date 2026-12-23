@@ -951,6 +951,84 @@
     return HookedWebSocket;
   }
 
+  // src/page/adapters/telemost/levels.ts
+  var FFT_SIZE = 8192;
+  function createMixLevels(win) {
+    const context = new win.AudioContext();
+    const resume = () => {
+      if (context.state === "suspended") void context.resume().catch(() => void 0);
+    };
+    resume();
+    const probes = /* @__PURE__ */ new Map();
+    const unavailable = /* @__PURE__ */ new Set();
+    const samples = new Float32Array(FFT_SIZE);
+    const remove = (track, probe) => {
+      probes.delete(track);
+      probe.source.disconnect();
+      if (probe.sink) {
+        probe.sink.pause();
+        probe.sink.srcObject = null;
+      }
+    };
+    const add = (track) => {
+      const stream = new win.MediaStream([track]);
+      const source = context.createMediaStreamSource(stream);
+      let sink = null;
+      try {
+        const analyser = context.createAnalyser();
+        analyser.fftSize = FFT_SIZE;
+        source.connect(analyser);
+        sink = win.Audio ? new win.Audio() : null;
+        if (sink) {
+          sink.muted = true;
+          sink.srcObject = stream;
+          void sink.play().catch(() => void 0);
+        }
+        probes.set(track, { source, analyser, sink });
+      } catch (error) {
+        source.disconnect();
+        if (sink) {
+          sink.pause();
+          sink.srcObject = null;
+        }
+        throw error;
+      }
+    };
+    return {
+      sample(tracks) {
+        resume();
+        const live = new Set(tracks);
+        for (const [track, probe] of probes) if (!live.has(track)) remove(track, probe);
+        for (const track of unavailable) if (!live.has(track)) unavailable.delete(track);
+        for (const track of live) {
+          if (probes.has(track) || unavailable.has(track)) continue;
+          try {
+            add(track);
+          } catch {
+            unavailable.add(track);
+          }
+        }
+        const levels = /* @__PURE__ */ new Map();
+        if (context.state !== "running") return levels;
+        try {
+          for (const [track, probe] of probes) {
+            probe.analyser.getFloatTimeDomainData(samples);
+            let energy = 0;
+            for (const sample of samples) energy += sample * sample;
+            levels.set(track, Math.sqrt(energy / samples.length));
+          }
+        } finally {
+          samples.fill(0);
+        }
+        return levels;
+      },
+      close() {
+        for (const [track, probe] of probes) remove(track, probe);
+        void context.close().catch(() => void 0);
+      }
+    };
+  }
+
   // src/page/adapters/telemost/goloom.ts
   var TELEMOST_HOSTS = ["telemost.yandex.ru", "telemost.360.yandex.ru"];
   var TELEMOST_MIX = { signal: "multi", on_lag_ms: 350, off_lag_ms: 1200 };
@@ -1030,6 +1108,13 @@
 
   // src/page/adapters/telemost/index.ts
   var MIC_POLL_MS2 = 1e3;
+  var MIX_POLL_MS = 250;
+  var QUIET_RMS = 5e-4;
+  var AUDIBLE_RMS = 3e-3;
+  var SWITCH_CONFIRMATIONS = 2;
+  var EXTRA_QUIET_MS = 2e3;
+  var MIX_SILENT_MS = 3e3;
+  var PROBE_RETRY_MS = 5e3;
   var NO_MEDIA_MS2 = 5e3;
   var END_WAIT_MS2 = 5e3;
   var EXTRA_AUDIO_MID = /^audio_A[B-Z]$/;
@@ -1042,8 +1127,23 @@
       attach: (ctx) => {
         session = new TelemostSession(env ?? { win: window }, ctx);
         session.attach();
-      }
+      },
+      recordingStateChanged: (recording) => session?.recordingStateChanged(recording)
     };
+  }
+  function extra(candidate) {
+    return EXTRA_AUDIO_MID.test(candidate.transceiver?.mid ?? "");
+  }
+  function available(candidate) {
+    const { pc, track, transceiver } = candidate;
+    const direction = transceiver?.currentDirection;
+    return track.readyState === "live" && track.enabled && pc.connectionState !== "closed" && pc.connectionState !== "failed" && direction !== "sendonly" && direction !== "inactive" && direction !== "stopped";
+  }
+  var receiving = (candidate) => available(candidate) && !candidate.track.muted;
+  var preferred = (candidates) => candidates.find((candidate) => candidate.transceiver?.mid === "audio_AA") ?? candidates.find((candidate) => !extra(candidate)) ?? candidates[0];
+  function audioMid(candidate) {
+    const mid = candidate.transceiver?.mid;
+    return mid && /^audio_A[A-Z]$/.test(mid) ? mid : "other";
   }
   var TelemostSession = class {
     constructor(env, ctx) {
@@ -1051,6 +1151,7 @@
       this.win = env.win;
       this.log = env.log ?? ((...args) => console.warn("[pleed]", ...args));
       this.mic = new MicFollower(ctx);
+      this.makeMixLevels = env.mixLevels ?? (() => createMixLevels(window));
     }
     ctx;
     win;
@@ -1058,6 +1159,7 @@
     logged = /* @__PURE__ */ new Set();
     pcs = /* @__PURE__ */ new Set();
     mic;
+    makeMixLevels;
     report = (kind, error) => {
       if (this.logged.has(kind)) return;
       this.logged.add(kind);
@@ -1078,8 +1180,14 @@
     slotsReported = null;
     mix = null;
     mixCount = 0;
-    /** A live remote audio track that arrived while the mix was live: it takes over if the mix ends. */
-    standby = null;
+    candidates = /* @__PURE__ */ new Map();
+    recording = false;
+    mixTimer = null;
+    levels = null;
+    pendingSwitch = null;
+    /** Since when remote speech has been reported over a silent mix, and whether that was noted. */
+    silent = null;
+    probeRetryAt = 0;
     extraSeen = /* @__PURE__ */ new Set();
     backlog = [];
     quietSince = null;
@@ -1114,6 +1222,10 @@
       };
     }
     forgetCall(room) {
+      if (this.room && this.room !== room) {
+        this.candidates.clear();
+        this.extraSeen.clear();
+      }
       this.room = room;
       this.roster.clear();
       this.self = null;
@@ -1155,12 +1267,28 @@
       pc.addEventListener(
         "track",
         (event) => this.guard("track", () => {
-          if (event.track?.kind === "audio") this.onRemoteAudio(event.track, event.transceiver?.mid ?? null);
+          if (event.track?.kind === "audio") this.onRemoteAudio({ track: event.track, pc, transceiver: event.transceiver });
         })
       );
     }
-    onRemoteAudio(track, mid) {
-      if (mid !== null && EXTRA_AUDIO_MID.test(mid)) {
+    onRemoteAudio(candidate) {
+      const { track, transceiver } = candidate;
+      const mid = transceiver?.mid ?? null;
+      if (this.ctx.sessionId() !== null && !this.active && this.waitingSince !== null) {
+        this.waiting.push(candidate);
+        this.waitForCore();
+        return;
+      }
+      const known = this.candidates.get(track);
+      if (known) {
+        known.transceiver = transceiver;
+        known.pc = candidate.pc;
+        candidate = known;
+      } else {
+        this.candidates.set(track, candidate);
+        track.addEventListener("ended", () => this.guard("mix", () => this.adoptStandby()));
+      }
+      if (mid !== null && extra(candidate)) {
         if (!this.extraSeen.has(mid)) {
           this.extraSeen.add(mid);
           this.raw("telemost.extra_audio", { mid });
@@ -1168,17 +1296,10 @@
         return;
       }
       if (!this.active) {
-        if (this.ctx.sessionId() !== null && this.waitingSince !== null) {
-          this.waiting.push(track);
-          this.waitForCore();
-          return;
-        }
-        this.begin(track);
+        this.begin(candidate);
         return;
       }
-      if (this.mix?.track === track) return;
-      if (this.mix && this.mix.track.readyState !== "live") this.replaceMix(track);
-      else this.standby = track;
+      this.adoptStandby();
     }
     /** Starts the new call once the core has closed the previous one (or after a bound). */
     waitForCore() {
@@ -1191,25 +1312,25 @@
           this.waitingSince = null;
           const tracks = this.waiting;
           this.waiting = [];
-          for (const track of tracks) if (track.readyState === "live") this.onRemoteAudio(track, null);
+          for (const candidate of tracks) if (candidate.track.readyState === "live") this.onRemoteAudio(candidate);
         }),
         100
       );
     }
     // ---- session -------------------------------------------------------------------------
-    begin(track) {
+    begin(candidate) {
       this.active = true;
       this.quietSince = null;
       this.waitingSince = null;
       this.mic.reset();
       this.mix = null;
       this.mixCount = 0;
-      this.standby = null;
+      this.pendingSwitch = null;
       this.told = [];
       this.slotsReported = null;
       this.sent.clear();
       this.ctx.startSession({ meeting_code: roomOf(this.win.location.pathname), title: "" });
-      this.startMix(track);
+      this.startMix(candidate);
       this.flushDirectory();
       for (const raw of this.backlog) this.ctx.emit({ type: "raw", t: raw.t, kind: raw.kind, data: raw.data });
       this.backlog = [];
@@ -1217,12 +1338,31 @@
       this.publishActivity();
       this.mic.follow(senderAudioTrack(this.pcs, this.report));
     }
+    recordingStateChanged(recording) {
+      this.recording = recording;
+      this.pendingSwitch = null;
+      this.silent = null;
+      if (recording) {
+        this.probeRetryAt = 0;
+        this.mixTimer ??= setInterval(() => this.guard("mix poll", () => this.pollMix()), MIX_POLL_MS);
+        return;
+      }
+      if (this.mixTimer !== null) clearInterval(this.mixTimer);
+      this.mixTimer = null;
+      this.closeLevels();
+    }
+    closeLevels() {
+      const levels = this.levels;
+      this.levels = null;
+      if (levels) this.guard("mix probe close", () => levels.close());
+    }
     end(reason) {
       if (!this.active) return;
       this.active = false;
       this.mic.reset();
       this.mix = null;
-      this.standby = null;
+      this.candidates.clear();
+      this.recordingStateChanged(false);
       this.speaking = [];
       this.told = [];
       this.extraSeen.clear();
@@ -1230,28 +1370,89 @@
       this.ctx.endSession(reason);
     }
     // ---- the mix lane --------------------------------------------------------------------
-    startMix(track) {
+    startMix(candidate) {
       this.mixCount++;
       const stream = this.mixCount === 1 ? "mix" : `mix${this.mixCount}`;
-      this.mix = { stream, track };
-      this.ctx.recordTrack(stream, "lane", track, void 0, TELEMOST_MIX);
-      track.addEventListener("ended", () => this.guard("mix", () => this.adoptStandby()));
+      this.mix = { stream, candidate };
+      this.ctx.recordTrack(stream, "lane", candidate.track, void 0, TELEMOST_MIX);
     }
     /** The mix track ended and the page already has another one: record that as the next mix. */
     adoptStandby() {
-      const standby = this.standby;
-      if (!this.active || !this.mix || this.mix.track.readyState === "live" || !standby || standby.readyState !== "live") return;
-      this.standby = null;
-      this.replaceMix(standby);
+      if (!this.active || !this.mix || available(this.mix.candidate)) return;
+      const standby = preferred([...this.candidates.values()].filter((candidate) => candidate !== this.mix?.candidate && !extra(candidate) && receiving(candidate)));
+      if (standby) this.replaceMix(standby, "receiver_unavailable");
     }
-    replaceMix(track) {
+    /** One audible lane at a time: an alternative must be receiving and demonstrably louder than
+     *  a quiet incumbent. Keep the incumbent through ordinary pauses and whenever both have signal,
+     *  except that a regular mix with sound always wins over an extra receiver.
+     *  The measurements are private, instantaneous, and only made while recording is permitted. */
+    pollMix() {
+      if (!this.active || !this.mix) return;
+      this.adoptStandby();
+      const current = this.mix.candidate;
+      const candidates = [...this.candidates.values()];
+      const mixConnections = new Set(candidates.filter((candidate) => !extra(candidate)).map((candidate) => candidate.pc));
+      const options = candidates.filter((candidate) => available(candidate) && (!extra(candidate) || candidate.pc === current.pc || mixConnections.has(candidate.pc)));
+      if (!this.recording || this.ctx.now() < this.probeRetryAt) {
+        this.closeLevels();
+        this.pendingSwitch = null;
+        this.silent = null;
+        return;
+      }
+      let levels;
+      try {
+        this.levels ??= this.makeMixLevels();
+        levels = this.levels.sample(options.map((candidate) => candidate.track));
+      } catch (error) {
+        this.probeRetryAt = this.ctx.now() + PROBE_RETRY_MS;
+        this.closeLevels();
+        this.report("mix probe", error);
+        return;
+      }
+      const ownLevel = levels.get(current.track);
+      const currentQuiet = !receiving(current) || ownLevel !== void 0 && ownLevel <= QUIET_RMS;
+      const remoteSpeaking = this.speaking.some((id) => id !== this.self?.id);
+      const audible = options.filter((candidate) => candidate !== current && receiving(candidate) && (!extra(candidate) || remoteSpeaking) && (levels.get(candidate.track) ?? 0) >= AUDIBLE_RMS);
+      this.noteSilentMix(current, currentQuiet && remoteSpeaking, options.length, audible.length);
+      const regular = extra(current) ? preferred(audible.filter((candidate) => !extra(candidate))) : void 0;
+      if (regular) {
+        this.replaceMix(regular, "mix_returned");
+        return;
+      }
+      const next = currentQuiet ? preferred(audible) : void 0;
+      if (!next) {
+        this.pendingSwitch = null;
+        return;
+      }
+      if (this.pendingSwitch?.candidate !== next) this.pendingSwitch = { candidate: next, confirmations: 0, since: this.ctx.now() };
+      const pending = this.pendingSwitch;
+      pending.confirmations++;
+      const quietLongEnough = !extra(next) || this.ctx.now() - pending.since >= EXTRA_QUIET_MS;
+      if (pending.confirmations >= SWITCH_CONFIRMATIONS && quietLongEnough) this.replaceMix(next, "quiet_mix");
+    }
+    /** Raw `telemost.mix_silent`, once per episode: the server says someone else is speaking, but the
+     *  selected mix has no sound. Also when there is no receiver to switch to. Technical values only. */
+    noteSilentMix(current, silent, receivers, audible) {
+      if (!silent || !this.self) {
+        this.silent = null;
+        return;
+      }
+      this.silent ??= { since: this.ctx.now(), noted: false };
+      if (this.silent.noted || this.ctx.now() - this.silent.since < MIX_SILENT_MS) return;
+      this.silent.noted = true;
+      this.raw("telemost.mix_silent", { mid: audioMid(current), receiving: receiving(current), receivers, audible });
+    }
+    replaceMix(candidate, reason) {
       const old = this.mix;
       if (old) this.ctx.stopTrack(old.stream);
-      const changes = old && this.told.length > 0 ? [{ stream: old.stream, sources: [] }] : [];
       this.told = [];
-      this.startMix(track);
-      if (changes.length) this.ctx.emit({ type: "activity", t: this.ctx.now(), changes });
+      this.pendingSwitch = null;
+      this.silent = null;
+      this.startMix(candidate);
       this.publishActivity();
+      if (old && this.recording) {
+        this.raw("telemost.mix_switch", { from: audioMid(old.candidate), to: audioMid(candidate), reason });
+      }
     }
     /** The speaking set the mix lane has not been told yet (only on change, stamped on arrival). */
     publishActivity() {
@@ -1302,6 +1503,11 @@
     // ---- pollers -------------------------------------------------------------------------
     everySecond() {
       for (const pc of this.pcs) if (pc.connectionState === "closed") this.pcs.delete(pc);
+      for (const [track, candidate] of this.candidates) {
+        if (candidate !== this.mix?.candidate && (track.readyState !== "live" || candidate.pc.connectionState === "closed")) {
+          this.candidates.delete(track);
+        }
+      }
       if (!this.active) return;
       this.adoptStandby();
       this.mic.follow(senderAudioTrack(this.pcs, this.report));
@@ -1310,7 +1516,7 @@
     /** Over when the mix is gone and no peer connection is (being) connected for a few seconds. */
     checkMedia() {
       const alive = (state) => state === "connected" || state === "connecting";
-      if (this.mix?.track.readyState === "live" || [...this.pcs].some((pc) => alive(pc.connectionState))) {
+      if (this.mix?.candidate.track.readyState === "live" || [...this.pcs].some((pc) => alive(pc.connectionState))) {
         this.quietSince = null;
         return;
       }
@@ -3351,6 +3557,7 @@
     recorderInstance = null;
     session = null;
     platform = null;
+    adapter = null;
     audioTap = null;
     callbacks;
     /** Hook the page and attach the adapter that matches it. Never throws. */
@@ -3365,6 +3572,7 @@
         }
       });
       if (!adapter) return;
+      this.adapter = adapter;
       this.platform = adapter.platform;
       this.hookPeerConnection();
       this.audioTap = adapter.encodedTap ? installAudioTap(this.win, this.log) : null;
@@ -3466,6 +3674,7 @@
      *  chunk numbers from 0. The daemon joins the two (`continues`). The adapter notices nothing. */
     restart(old) {
       this.session = null;
+      if (old.phase === "live") this.notifyRecordingState(false);
       const tracks = [...old.tracks];
       void this.stopAll(old);
       this.startSession(old.platform, old.meta, old.id);
@@ -3580,6 +3789,7 @@
         return;
       }
       session.phase = "stopping";
+      this.notifyRecordingState(false);
       await this.stopAll(session);
       if (this.session !== session) return;
       this.send({ type: "event", event: { type: "session_end", t, reason } });
@@ -3630,14 +3840,23 @@
         }
         session.phase = "live";
         for (const [stream, entry] of [...session.tracks]) this.startRecording(session, stream, entry);
+        this.notifyRecordingState(true);
         return;
       }
       if (session.phase === "stopped" || session.phase === "stopping") return;
       session.phase = "stopping";
+      this.notifyRecordingState(false);
       await this.stopAll(session);
       session.phase = "stopped";
       this.send({ type: "stopped", session: session.id });
       if (session.endRequested && this.session === session) this.session = null;
+    }
+    notifyRecordingState(recording) {
+      try {
+        this.adapter?.recordingStateChanged?.(recording);
+      } catch (error) {
+        this.log("adapter recording state callback failed", error);
+      }
     }
   };
 
