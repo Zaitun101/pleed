@@ -6,7 +6,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-b22a9b1be7dc" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-282c61ba6655" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {

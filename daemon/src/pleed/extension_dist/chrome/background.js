@@ -80,7 +80,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-baf6c043dad7" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-f3abc4daee17" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {

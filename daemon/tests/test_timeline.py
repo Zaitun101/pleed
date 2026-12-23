@@ -520,6 +520,23 @@ def test_speech_running_when_a_mixed_lane_is_removed_keeps_its_last_second():
     assert tl.intervals[timeline.UNATTRIBUTED_ID] == [("lane0", 0, 400)]  # the lane ends at its removal
 
 
+def test_telemost_mix_handover_keeps_the_same_speaker_to_both_recording_boundaries():
+    mixed = {"signal": "multi", "on_lag_ms": 350, "off_lag_ms": 1200}
+    tl = build(
+        [
+            added(mixed=mixed),
+            directory(0, ANNA),
+            activity(1000, sources=["A"]),
+            {"type": "stream_removed", "t": 5000, "stream": "lane0"},
+            activity(5000, stream="lane1", sources=["A"]),
+            added("lane1", t=5060, mixed=mixed),
+            end(9000),
+        ]
+    )
+    assert tl.intervals["anna"] == [("lane0", 400, 5000), ("lane1", 5060, 9000)]
+    assert tl.intervals[timeline.UNATTRIBUTED_ID] == [("lane0", 0, 400)]
+
+
 def test_single_signal_mixed_lane_switches_speakers():
     tl = build(
         [
