@@ -1,7 +1,7 @@
 name: firefox-attach
 
 # Adds the signed Firefox file to a release whose listed version addons.mozilla.org approved after
-# the release workflow stopped waiting (see release.yml). Reads AMO's public API, so it needs no AMO
+# the release workflow stopped waiting (see release.yml; re-running its firefox job does the same). Reads AMO's public API, so it needs no AMO
 # secrets and works only once the version is approved (public). Run it from Actions with the tag.
 on:
   workflow_dispatch:

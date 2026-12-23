@@ -1,28 +1,35 @@
 name: release
 
 # Push a tag `v<version>` (the version in extension/package.json, daemon/pyproject.toml and
-# pleed.__version__) to: submit the Firefox build to the addons.mozilla.org catalogue (listed, the
-# listing from extension/amo-metadata.json), pack the Chrome Web Store zip and the source, and
-# publish a GitHub Release. `pleed setup` downloads the signed .xpi of its own version from there.
+# pleed.__version__). `build` checks and packs it, then three jobs run side by side, so that one
+# store's delay or refusal does not hold the other or the release:
+#   github   publishes the GitHub Release with the Chrome Web Store zip and the source;
+#   chrome   uploads the zip to the Chrome Web Store and submits it for review (skipped with a
+#            warning until access is configured, see docs/release.md);
+#   firefox  submits the build to the addons.mozilla.org catalogue (listed, the listing from
+#            extension/amo-metadata.json) and adds the signed .xpi to the release once approved.
+#            `pleed setup` downloads the signed .xpi of its own version from there.
+# Every job can be re-run on its own (Re-run failed jobs): what a store already has is not sent again.
 #
 # A listed version is signed once Mozilla approves it: minutes after an automatic review, days when
-# it is held for a manual one (likely for a first listed version). If it is not approved within 30
-# minutes the release is published without the .xpi and this run fails with a notice: do not re-run
-# it; once AMO shows the version approved, run the `firefox-attach` workflow for the tag.
+# it is held for a manual one. If it is not approved within 30 minutes the firefox job fails with a
+# notice: once AMO shows the version approved, re-run it, or run the `firefox-attach` workflow.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false  # the release step gets its token by env; nothing else needs git auth
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -33,6 +40,7 @@ jobs:
         run: npm ci
 
       - name: The tag is the version
+        id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
           ext=$(node -p "require('./extension/package.json').version")
@@ -44,7 +52,7 @@ jobs:
             echo "::error::the tag, extension/package.json, daemon/pyproject.toml, pleed.__version__ and the bundle VERSION differ"
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: The committed bundle is a fresh build
         working-directory: extension
@@ -59,17 +67,109 @@ jobs:
       - name: Chrome Web Store zip and source
         run: node extension/scripts/release-packages.mjs --out release
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: release/*.zip
+          if-no-files-found: error
+          overwrite: true  # a re-run of the whole workflow
+
+  github:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=("release/pleed-chrome-$VERSION.zip" "release/pleed-source-$VERSION.zip")
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "pleed $VERSION" --generate-notes "${assets[@]}"
+          fi
+
+  chrome:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # the job's identity, which Google exchanges for access: there is no stored key
+    concurrency:
+      group: chrome-web-store
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: release
+      # No npm install here: nothing but this script runs next to the store access.
+      - name: Submit the Chrome build (Chrome Web Store)
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_SERVICE_ACCOUNT: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          CWS_IDENTITY_PROVIDER: ${{ vars.CWS_IDENTITY_PROVIDER }}
+        run: node extension/scripts/publish-chrome.mjs "release/pleed-chrome-$VERSION.zip" "$VERSION"
+
+  firefox:
+    needs: [build, github]  # the signed file goes into the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the last step gets its token by env; nothing else needs git auth
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: release
+
+      - name: Take the signed file if Mozilla has already approved this version (a re-run)
+        id: approved
+        run: |
+          api="https://addons.mozilla.org/api/v5/addons/addon/extension%40pleed/versions/$VERSION/"
+          if curl -fsS "$api" -o release/version.json && [ "$(jq -r '.file.status' release/version.json)" = "public" ]; then
+            mkdir -p release/signed
+            curl -fsSL "$(jq -r '.file.url' release/version.json)" -o "release/signed/pleed-$VERSION.xpi"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "not approved yet, or not submitted: a 404 above is normal on the first run"
+          fi
+
       - name: Submit the Firefox build (addons.mozilla.org, listed)
         id: sign
+        if: steps.approved.outputs.signed != 'true'
         working-directory: extension
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           # Pinned: this step holds the AMO secrets. Bump it on purpose.
-          # Only a version AMO accepted but has not approved within the wait is let through (the
-          # release goes out without the .xpi, the last step fails the run). Anything else (a rejected
-          # upload or listing) stops here with no release, so the same tag can be pushed again.
+          # Only a version AMO has but did not approve within the wait is let through (the last step
+          # fails the job with what to do). Anything else (a rejected upload or listing) stops here.
           set +e
           npx --yes web-ext@10.9.0 sign \
             --source-dir ../daemon/src/pleed/extension_dist/firefox \
@@ -84,14 +184,14 @@ jobs:
           set -e
           if [ "$code" -eq 0 ]; then
             echo "signed=true" >> "$GITHUB_OUTPUT"
-          elif grep -q "Approval: timeout exceeded" ../release/sign.log; then
+          elif grep -qE "Approval: timeout exceeded|Version $VERSION already exists" ../release/sign.log; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
           else
             exit "$code"
           fi
 
       - name: The signed file is this build
-        if: steps.sign.outputs.signed == 'true'
+        if: steps.approved.outputs.signed == 'true' || steps.sign.outputs.signed == 'true'
         run: |
           signed=$(ls release/signed/*.xpi)
           test "$(echo "$signed" | wc -l)" -eq 1
@@ -99,16 +199,15 @@ jobs:
           unzip -l "$signed" | grep -qE "META-INF/(mozilla.rsa|cose.sig)"
           mv "$signed" "release/pleed-firefox-$VERSION.xpi"
 
-      - name: Publish the release
+      - name: Add the signed file to the release
+        if: steps.approved.outputs.signed == 'true' || steps.sign.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          assets=("release/pleed-chrome-$VERSION.zip" "release/pleed-source-$VERSION.zip")
-          if [ -f "release/pleed-firefox-$VERSION.xpi" ]; then assets=("release/pleed-firefox-$VERSION.xpi" "${assets[@]}"); fi
-          gh release create "$GITHUB_REF_NAME" --title "pleed $VERSION" --generate-notes "${assets[@]}"
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" "release/pleed-firefox-$VERSION.xpi" --clobber
 
       - name: The Firefox file is still to come
-        if: steps.sign.outputs.signed != 'true'
+        if: steps.approved.outputs.signed != 'true' && steps.sign.outputs.signed != 'true'
         run: |
-          echo "::error::addons.mozilla.org accepted version $VERSION but has not approved it yet: the release has no .xpi. Do not re-run this job; once AMO shows the version approved, run the firefox-attach workflow for $GITHUB_REF_NAME."
+          echo "::error::addons.mozilla.org has version $VERSION but has not approved it yet: the release has no .xpi. Once AMO shows the version approved, re-run this job or run the firefox-attach workflow for $GITHUB_REF_NAME."
           exit 1
