@@ -106,6 +106,12 @@ retention_days = 14
 exclude = ["1:1 with HR", "abc-defg-hij"]
 ```
 
+## Turn off when joining (extension)
+
+Two switches in the extension popup, **Camera** and **Microphone**, both off by default. When one is on, pleed presses that device's own button in Google Meet and Telemost as soon as the page shows it, before you join. It happens once per join: turn the device back on whenever you like, and pleed leaves it alone until the next call. It does not depend on recording: it also works in calls that are not recorded, unpaired and with the pleed program stopped.
+
+The switches live in the extension's own storage, not in the settings file, so each browser has its own. If the browser has not given the site access to the camera or the microphone yet, pleed waits until it does. Meet opened in a background tab draws its buttons only when you switch to it, so that is when the devices go off.
+
 ## platforms
 
 One table per call platform: `meet`, `telemost`, `discord`, `zoom`. All four platforms have an adapter, each tested live in at least one browser (see the [README](../README.md#platform-limits) for what works where).

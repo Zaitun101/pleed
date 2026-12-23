@@ -119,7 +119,7 @@ Sorry, joined late. Is the demo still on Friday?
 
 ## Configuration
 
-Everything is in one TOML file, and almost everything is also on the settings page (`pleed settings`, or **Settings** in the extension popup), in English or Russian, light or dark.
+Everything is in one TOML file, and almost everything is also on the settings page (`pleed settings`, or **Settings** in the extension popup), in English or Russian, light or dark. The extension popup also has two switches of its own: turn the camera and / or the microphone off whenever you join a Google Meet or Telemost call ([details](docs/settings.md#turn-off-when-joining-extension)).
 
 | What | Where to read |
 |---|---|

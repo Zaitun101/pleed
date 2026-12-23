@@ -66,6 +66,8 @@ body { width: 360px; font-size: var(--ct-text-sm); }
 .toggle-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px 10px; cursor: pointer; }
 .toggle-label { flex: 1; font-weight: var(--ct-weight-medium); }
 .platform-logo { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--ct-surface-2); color: var(--ct-fg-muted); }
+.join-off-hint { margin: 0; padding: 0 12px 10px; font-size: var(--ct-text-xs); color: var(--ct-fg-muted); }
+.join-off .field-error,
 .platforms .field-error { padding: 0 12px 10px; }
 
 .sessions ul { list-style: none; margin: 0; padding: 0 0 4px; }

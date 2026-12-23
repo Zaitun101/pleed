@@ -141,6 +141,243 @@
     return groups;
   }
 
+  // src/shared/join-off.ts
+  var DEVICES = ["camera", "mic"];
+  var JOIN_OFF_KEYS = { camera: "joinOffCamera", mic: "joinOffMic" };
+  var JOIN_OFF_DEFAULT = { camera: false, mic: false };
+  async function loadJoinOff(store) {
+    const stored = await store.get(Object.values(JOIN_OFF_KEYS));
+    return { camera: stored[JOIN_OFF_KEYS.camera] === true, mic: stored[JOIN_OFF_KEYS.mic] === true };
+  }
+
+  // src/page/adapters/meet/protobuf.ts
+  var decoder = new TextDecoder("utf-8", { fatal: true });
+
+  // src/page/adapters/meet/dom.ts
+  var CODE_RE = /^\/([a-z]{3,4}-[a-z]{4}-[a-z]{3,4})(?:\/|$)/;
+  var meetingCode = (pathname) => CODE_RE.exec(pathname)?.[1] ?? "";
+
+  // src/content/join-off.ts
+  var SETTLE_MS = 3e3;
+  var KEY_MS = 1e3;
+  var GIVE_UP_MS = 15e3;
+  var MAX_PRESSES = 12;
+  var MEET_BUTTONS = 'button[data-is-muted], [role="button"][data-is-muted]';
+  var MEET_JSNAME = { mic: "hw0c9", camera: "psRWwc" };
+  var MEET_ICON = { mic: /^mic(_|$)/, camera: /^videocam(_|$)/ };
+  function meetPage(doc, path) {
+    let code = meetingCode(path());
+    return {
+      // Loaded, Meet answers in about 20 ms. While it loads it may act on a press up to 0.3 s later, or lose it.
+      retryMs: 500,
+      control(device) {
+        const all = [...doc.querySelectorAll(MEET_BUTTONS)];
+        const el = all.find((e) => e.getAttribute("jsname") === MEET_JSNAME[device]) ?? all.find((e) => MEET_ICON[device].test((e.textContent ?? "").trim()));
+        if (!el) return null;
+        return { el, off: el.getAttribute("data-is-muted") === "true", ready: el.querySelector("svg") === null };
+      },
+      // Tiles are there only once we are in; the hang-up button alone also exists in the waiting room.
+      inCall: () => doc.querySelector("[data-participant-id]") !== null,
+      newJoin() {
+        const now = meetingCode(path());
+        const left = code !== "" && now !== code;
+        code = now;
+        return left;
+      }
+    };
+  }
+  var testId = (id) => `[data-testid="${id}"]`;
+  function telemostPage(doc) {
+    const inCall = () => doc.querySelector(testId("join-call-screen")) === null && doc.querySelector(testId("call-toolbar")) !== null;
+    let wasIn = false;
+    return {
+      // The camera button changes only after the devices were reopened (0.6 s with a fast one): a press before that would undo the first.
+      retryMs: 5e3,
+      control(device) {
+        const name = device === "mic" ? "mic" : "camera";
+        const on = doc.querySelector(testId(`turn-off-${name}-button`));
+        const el = on ?? doc.querySelector(testId(`turn-on-${name}-button`));
+        return el && { el, off: on === null, ready: !el.hasAttribute("disabled") && el.getAttribute("aria-disabled") !== "true" };
+      },
+      inCall,
+      newJoin() {
+        if (inCall()) wasIn = true;
+        else if (wasIn && doc.querySelector(testId("join-call-screen")) !== null) {
+          wasIn = false;
+          return true;
+        }
+        return false;
+      }
+    };
+  }
+  var fresh = () => ({ armed: true, presses: 0, pressingSince: null, pressedAt: null, waitMs: 0, frame: "none", offSince: null, wasOff: false });
+  var JoinOffGuard = class {
+    constructor(deps) {
+      this.deps = deps;
+      this.now = deps.now ?? (() => performance.now());
+      this.nextFrame = deps.nextFrame ?? ((callback) => void requestAnimationFrame(callback));
+    }
+    deps;
+    settings = { ...JOIN_OFF_DEFAULT };
+    state = { camera: fresh(), mic: fresh() };
+    observer = null;
+    timer = null;
+    keyAt = -Infinity;
+    now;
+    nextFrame;
+    /** The stored switches; called again when the user changes them. A page with both off is not watched. */
+    configure(settings, late = false) {
+      this.followJoin();
+      if (late && this.deps.page.inCall()) {
+        for (const d of DEVICES) if (settings[d] && !this.settings[d]) this.state[d].armed = false;
+      }
+      this.settings = settings;
+      if (settings.camera || settings.mic) this.watch();
+      else this.unwatch();
+    }
+    watch() {
+      if (!this.observer) {
+        this.observer = new MutationObserver(() => this.check());
+        this.observer.observe(this.deps.doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-is-muted", "data-testid", "disabled", "aria-disabled"] });
+        this.deps.doc.addEventListener("click", this.onClick, true);
+        this.deps.doc.addEventListener("keydown", this.onKey, true);
+      }
+      this.check();
+    }
+    unwatch() {
+      this.observer?.disconnect();
+      this.observer = null;
+      this.deps.doc.removeEventListener("click", this.onClick, true);
+      this.deps.doc.removeEventListener("keydown", this.onKey, true);
+      if (this.timer !== null) clearTimeout(this.timer);
+      this.timer = null;
+    }
+    /** The user's own press on a device that is off: it is theirs from now on. */
+    onClick = (event) => {
+      if (!event.isTrusted) return;
+      for (const device of DEVICES) {
+        const control = this.deps.page.control(device);
+        if (control?.off && event.composedPath().includes(control.el)) this.state[device].armed = false;
+      }
+    };
+    onKey = (event) => {
+      if (!event.isTrusted || event.key === "Enter") return;
+      const target = event.target;
+      const typing = target?.isContentEditable === true || /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
+      if (!typing || event.ctrlKey || event.metaKey) this.keyAt = this.now();
+    };
+    followJoin() {
+      if (this.deps.page.newJoin()) this.state = { camera: fresh(), mic: fresh() };
+    }
+    /** Looks at the page and presses what has to be pressed. Cheap: it runs on every page change. */
+    check() {
+      this.followJoin();
+      let next = Infinity;
+      for (const device of DEVICES) if (this.settings[device] && this.state[device].armed) next = Math.min(next, this.checkDevice(device, this.state[device]));
+      if (this.timer !== null) clearTimeout(this.timer);
+      this.timer = Number.isFinite(next) ? setTimeout(() => this.check(), next) : null;
+    }
+    /** Returns in how many ms to look again even if the page does not change. */
+    checkDevice(device, state) {
+      const { page, allowed } = this.deps;
+      const control = page.control(device);
+      if (!control) return Infinity;
+      const now = this.now();
+      if (control.off) {
+        state.wasOff = true;
+        state.pressedAt = null;
+        state.pressingSince = null;
+      }
+      if (control.off || !control.ready || allowed?.(device) === false) {
+        if (!page.inCall()) {
+          state.offSince = null;
+          return Infinity;
+        }
+        state.offSince ??= now;
+        const left = SETTLE_MS - (now - state.offSince);
+        if (left > 0) return left;
+        state.armed = false;
+        return Infinity;
+      }
+      state.offSince = null;
+      if (state.wasOff && now - this.keyAt < KEY_MS) {
+        state.armed = false;
+        return Infinity;
+      }
+      state.wasOff = false;
+      if (state.pressedAt !== null) {
+        const left = state.waitMs - (now - state.pressedAt);
+        if (left > 0) return left;
+        if (state.frame === "none") this.askFrame(state);
+        if (state.frame !== "drawn") return Infinity;
+      }
+      state.pressingSince ??= now;
+      if (state.presses >= MAX_PRESSES || now - state.pressingSince >= GIVE_UP_MS) {
+        state.armed = false;
+        return Infinity;
+      }
+      state.presses++;
+      state.waitMs = state.pressedAt === null ? page.retryMs : state.waitMs * 2;
+      state.pressedAt = now;
+      state.frame = "none";
+      control.el.click();
+      return state.waitMs;
+    }
+    /** Two frames: the page's own update may be queued behind our callback in the first one. */
+    askFrame(state) {
+      state.frame = "asked";
+      const press = state.pressedAt;
+      this.nextFrame(
+        () => this.nextFrame(() => {
+          if (state.pressedAt !== press) return;
+          state.frame = "drawn";
+          this.check();
+        })
+      );
+    }
+  };
+  function callPageOf(win) {
+    const { hostname, pathname } = win.location;
+    if (hostname === "meet.google.com") return meetPage(win.document, () => win.location.pathname);
+    if (/^telemost\.(360\.)?yandex\.ru$/.test(hostname) && pathname.startsWith("/private-join/")) return telemostPage(win.document);
+    return null;
+  }
+  function startJoinOff(win) {
+    const page = callPageOf(win);
+    if (!page) return;
+    const asksBrowser = !/Firefox\//.test(win.navigator.userAgent);
+    const granted = { camera: !asksBrowser, mic: !asksBrowser };
+    const guard = new JoinOffGuard({ doc: win.document, page, allowed: (device) => granted[device] });
+    if (asksBrowser) {
+      for (const device of DEVICES) {
+        const name = device === "mic" ? "microphone" : "camera";
+        win.navigator.permissions.query({ name }).then(
+          (status) => {
+            const update = () => {
+              granted[device] = status.state === "granted";
+              guard.check();
+            };
+            status.addEventListener("change", update);
+            update();
+          },
+          () => {
+            granted[device] = true;
+            guard.check();
+          }
+        );
+      }
+    }
+    const store = chrome.storage.local;
+    const read = (late) => loadJoinOff(store).then(
+      (settings) => guard.configure(settings, late),
+      (error) => console.warn("[pleed] could not read the camera and microphone switches", error)
+    );
+    void read(false);
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && Object.values(JOIN_OFF_KEYS).some((key) => key in changes)) void read(true);
+    });
+  }
+
   // src/shared/lang.ts
   function pickLang(tag) {
     return tag?.toLowerCase().startsWith("ru") ? "ru" : "en";
@@ -946,6 +1183,7 @@
     return typeof reply.paired === "boolean" && typeof reply.platforms === "object" && reply.platforms !== null && Array.isArray(reply.exclude);
   }
   if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+    startJoinOff(window);
     new Relay({
       win: window,
       runtime: {
