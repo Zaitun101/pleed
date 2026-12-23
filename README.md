@@ -139,6 +139,7 @@ The commands you will use most:
 | `pleed settings` | opens the settings page |
 | `pleed sessions` | recorded calls and their state |
 | `pleed retry <id>` / `pleed process <id>` | process a failed call again / transcribe a call again from its audio |
+| `pleed rebuild <id> --out <folder>` | transcribe a call again into another folder, leaving its own files alone (`--all` for every call that has audio) |
 | `pleed engines list` | which engines can run here and which one is in use |
 | `pleed refine status` / `pleed refine test` | whether Improve with AI is on and can run / a sample through the chosen provider |
 | `pleed glossary import <file>` | adds glossary terms from a `term: variant, variant` list |

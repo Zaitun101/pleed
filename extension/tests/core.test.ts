@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BRIDGE_TAG, parsePageMessage, toPage, toRelay } from "../src/shared/bridge";
-import { SESSION_ID_RE, validateEvent } from "../src/shared/protocol";
+import { SESSION_ID_RE, isValidEvent, validateEvent } from "../src/shared/protocol";
 import { Core, browserOf, type CoreWindow } from "../src/page/core";
-import { FakeRTC, FakeRecorders, FakeWindow, makeRig, testAdapter, track } from "./page-helpers";
+import { Relay } from "../src/content/relay";
+import { FakeRTC, FakeRecorders, FakeRuntime, FakeWindow, makeRig, testAdapter, track } from "./page-helpers";
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_796_292_930_000 });
@@ -414,5 +415,100 @@ describe("page notices", () => {
       { type: "notice", kind: "discord_dropped", code: 4006 },
     ]);
     expect(win.fromPage("notice").every((m) => parsePageMessage(m) !== null)).toBe(true);
+  });
+});
+
+describe("the extension is reloaded mid-call", () => {
+  /** A second relay in the same page, as Firefox injects one: the first is gone without a word. */
+  const reload = (rig: ReturnType<typeof makeRig>, config = rig.runtime.config) => {
+    const old = rig.win.listeners.message!.splice(0, 1); // the relay registered first, then the core
+    expect(old).toHaveLength(1);
+    const runtime = new FakeRuntime();
+    runtime.config = config;
+    const banners: unknown[] = [];
+    const relay = new Relay({
+      win: rig.win,
+      runtime,
+      log: () => undefined,
+      showBanner: (options) => (banners.push(options), { host: {} as HTMLElement, root: {} as ShadowRoot, close: () => undefined }),
+    });
+    relay.start();
+    return { runtime, relay, banners };
+  };
+
+  it("records the same tracks on, as a new session that continues the old one", async () => {
+    const rig = makeRig();
+    const first = await rig.join("Weekly", "abc-defg-hij");
+    await rig.addStream("s0");
+    const ctx = rig.page.ctx();
+    ctx.emit({ type: "title", t: 1, title: "Weekly sync" });
+    ctx.emit({ type: "directory", t: 1, entries: [{ participant: "p1", name: "Ann", sources: ["7"] }] });
+    ctx.emit({ type: "directory", t: 2, entries: [{ participant: "p1", sources: ["8"] }] });
+    ctx.emit({ type: "activity", t: 2, changes: [{ stream: "s0", sources: ["8"] }] });
+    rig.recorders.chunk(0);
+    await rig.flush();
+
+    const { runtime } = reload(rig);
+    await rig.flush();
+    const events = runtime.forwarded.flatMap((m) => (m.kind === "events" ? m.events : [])) as Record<string, unknown>[];
+    const start = events[0]!;
+    expect(start).toMatchObject({ type: "session_start", continues: first, title: "Weekly sync", meeting_code: "abc-defg-hij" });
+    expect(start.session).not.toBe(first);
+    expect(events.map((e) => e.type)).toEqual(["session_start", "directory", "activity", "stream_added"]);
+    expect(events[1]!.entries).toEqual([{ participant: "p1", name: "Ann", sources: ["7", "8"] }]);
+    expect(events[2]!.changes).toEqual([{ stream: "s0", sources: ["8"] }]);
+    for (const event of events) expect(isValidEvent(event)).toBe(true);
+
+    expect(rig.recorders.started.map((r) => r.stopped)).toEqual([true, false]); // one recorder, a new header
+    rig.recorders.chunk(1);
+    await rig.flush();
+    const chunks = runtime.forwarded.filter((m) => m.kind === "chunk");
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toMatchObject({ session: start.session, stream: "s0", seq: 0 });
+
+    ctx.endSession("left"); // the adapter knows nothing of the change
+    await rig.flush();
+    expect(runtime.eventTypes.at(-1)).toBe("session_end");
+  });
+
+  it("asks again where the user is asked, and records nothing where the call is excluded", async () => {
+    const asked = makeRig({ mode: "ask" });
+    await asked.join("Weekly");
+    await asked.addStream("s0");
+    asked.relay.recordStart();
+    const second = reload(asked);
+    await asked.flush();
+    expect(second.banners).toHaveLength(1);
+    expect(second.runtime.eventTypes).toEqual([]);
+
+    const rig = makeRig();
+    await rig.join("Weekly");
+    await rig.addStream("s0");
+    const excluded = reload(rig, { paired: true, platforms: { meet: { enabled: true, start: "always" } }, exclude: ["weekly"] });
+    await rig.flush();
+    expect(excluded.runtime.forwarded).toEqual([]);
+    expect(rig.recorders.started.every((r) => r.stopped)).toBe(true);
+  });
+
+  it("a call the user stopped or declined stays stopped", async () => {
+    const rig = makeRig();
+    await rig.join("Weekly");
+    await rig.addStream("s0");
+    rig.relay.recordStop();
+    await rig.flush();
+    const { runtime } = reload(rig);
+    await rig.flush();
+    expect(runtime.forwarded).toEqual([]);
+    expect(rig.win.fromRelay("restart")).toEqual([]);
+  });
+
+  it("the relay that knows the session never restarts it", async () => {
+    const rig = makeRig();
+    await rig.join("Weekly");
+    await rig.addStream("s0");
+    rig.win.postMessage(toPage({ cmd: "probe" }));
+    await rig.flush();
+    expect(rig.win.fromRelay("restart")).toEqual([]);
+    expect(rig.recorders.started).toHaveLength(1);
   });
 });

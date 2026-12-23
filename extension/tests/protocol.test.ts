@@ -22,6 +22,12 @@ describe("protocol fixtures validate", () => {
     }
   });
 
+  it("every event of a session that continues another passes the guards", () => {
+    const events = load("valid_continues.json") as unknown[];
+    for (const event of events) expect(validateEvent(event), JSON.stringify(event)).toBeNull();
+    expect(validateEvent({ ...(events[0] as object), continues: 5 })).toMatch(/continues/);
+  });
+
   const invalid = readdirSync(FIXTURES).filter((n) => n.startsWith("invalid_"));
 
   it("finds the shared invalid fixtures", () => {

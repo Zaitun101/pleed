@@ -38,6 +38,7 @@ from pleed import (
     retention,
     secrets,
     service,
+    watchdog,
     wizard,
 )
 from pleed.cli_calendar import calendar_app
@@ -251,7 +252,7 @@ def serve(
     home: Annotated[str | None, typer.Option("--home", hidden=True, help="Use this PLEED_HOME.")] = None,
 ) -> None:
     """Run the daemon in the foreground: HTTP server, processing queue, hourly retention sweep,
-    calendar sync every 10 minutes."""
+    calendar sync every 10 minutes, and a watch for recordings whose audio stops arriving."""
     # Both are for the Windows service, which has no environment of its own to carry them.
     if home:
         os.environ["PLEED_HOME"] = home
@@ -280,12 +281,14 @@ def serve(
     forget_pid: list[Callable[[], None]] = []
     stop_sweeper: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the sweeper runs
     stop_calendars: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the refresher runs
+    stop_watchdog: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the watchdog runs
 
     def shutdown() -> None:
         if not stopped.acquire(blocking=False):  # runs once: signal path and the finally below
             return
         stop_sweeper()
         stop_calendars()
+        stop_watchdog()
         queue.stop()
         log.info("queue stopped")
         for forget in forget_pid:
@@ -301,6 +304,7 @@ def serve(
     queue.start()
     stop_sweeper = _start_sweeper(store)
     stop_calendars = calendar.start_refresher(config.load).stop
+    stop_watchdog = watchdog.start(store, _alert_language)
 
     def stop_requested() -> None:  # Windows: the service manager's stop event (there is no SIGTERM)
         log.info("stop requested")
@@ -735,6 +739,59 @@ def process(sid: str, as_json: JsonOpt = False) -> None:
         raise typer.Exit(1)
 
 
+@app.command()
+def rebuild(
+    out: Annotated[Path, typer.Option("--out", help="Folder for the new transcripts.", file_okay=False)],
+    sids: Annotated[list[str] | None, typer.Argument(help="Session ids (see `pleed sessions`).")] = None,
+    every: Annotated[bool, typer.Option("--all", help="Every finished session that has audio.")] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Transcribe finished calls again with the current version, into a separate folder.
+
+    The session, its transcript and the files it wrote stay as they are; no hook runs and AI refine is
+    not applied. To replace a call's own files, use `pleed process`.
+    """
+    store = _store()
+    if bool(sids) == every:
+        raise _fail("name the sessions, or use --all")
+    busy = ("recording", "processing")
+    if every:
+        wanted = [s.id for s in store.list(1_000_000) if s.state not in busy]
+        wanted = [sid for sid in wanted if has_audio(store.session_dir(sid))]
+    else:
+        wanted = list(dict.fromkeys(sids or []))
+        for sid in wanted:
+            if (state := _lookup(store, sid)) in busy:
+                raise _fail(f"session {sid} is {state}; try again when it has finished")
+            if not has_audio(store.session_dir(sid)):
+                raise _fail(f"session {sid} has no audio any more (retention removed it)")
+    from pleed.pipeline.rebuild import rebuild as rebuild_session  # heavy: only when it is used
+
+    settings = _load_settings()
+    results: list[dict[str, Any]] = []
+    for sid in wanted:
+        row: dict[str, Any] = {"session": sid, "outputs": [], "coverage": None, "error": None}
+        results.append(row)
+        if not as_json:
+            typer.echo(f"{sid}: transcribing, this can take a while...", err=True)
+        try:
+            transcript, written = rebuild_session(store.session_dir(sid), settings, out)
+        except Exception as exc:  # one bad session must not stop the others
+            row["error"] = str(exc) or type(exc).__name__
+            if not as_json:
+                typer.echo(f"{sid}: failed: {row['error']}", err=True)
+            continue
+        row["outputs"], row["coverage"] = [str(p) for p in written], transcript.coverage
+        if not as_json:
+            typer.echo(f"{sid}: done")
+            for path in written:
+                typer.echo(f"  {path}")
+    if as_json:
+        _emit(results)
+    if any(row["error"] for row in results):
+        raise typer.Exit(1)
+
+
 @hooks_app.command("test")
 def hooks_test(
     session: Annotated[
@@ -876,6 +933,17 @@ def _ui_language_setting() -> str:
         return config.load().general.ui_language
     except Exception:
         return "auto"
+
+
+def _alert_language() -> str:
+    """The language of the daemon's own notifications. A background service often has no locale in its
+    environment; then «auto» follows the language the calls are in."""
+    setting = _ui_language_setting()
+    if setting == "auto" and not any(os.environ.get(k) for k in ("LC_ALL", "LC_MESSAGES", "LANG")):
+        with contextlib.suppress(Exception):
+            if config.load().general.language.lower().startswith("ru"):
+                return "ru"
+    return pick_language(setting)
 
 
 def _checked_for_removal(path: Path) -> Path:

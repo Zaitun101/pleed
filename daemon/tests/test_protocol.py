@@ -56,6 +56,13 @@ def test_valid_fixture_fields_and_extras_kept():
     assert activity.changes[0].sources == ["1234567890"]
 
 
+def test_continues_fixture_parses_and_the_field_is_optional():
+    events = [parse_event(d) for d in load("valid_continues.json")]
+    assert not any(isinstance(e, UnknownEvent) for e in events)
+    assert events[0].continues == "meet-20261203T101530-k3x7"
+    assert parse_event(load("valid_session.json")[0]).continues is None
+
+
 def test_mixed_lane_fixture_parses_and_keeps_the_spec():
     events = [parse_event(d) for d in load("valid_mixed_lanes.json")]
     assert not any(isinstance(e, UnknownEvent) for e in events)

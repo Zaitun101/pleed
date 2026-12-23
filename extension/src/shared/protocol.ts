@@ -45,6 +45,8 @@ export interface SessionStart {
   started_at: number;
   ext_version: string;
   browser: string;
+  /** The session of this same page this one goes on with (the extension was reloaded mid-call). Additive. */
+  continues?: string;
 }
 /** A lane that mixes several people: how its activity signal behaves. Lags are 0..10000 ms. */
 export interface MixedSpec {
@@ -165,6 +167,7 @@ const RULES: Record<string, (e: Obj) => string | null> = {
     for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
       if (!isStr(e[key])) return `${key} must be a string`;
     }
+    if (!optional(e.continues, isStr)) return "continues must be a string";
     return isMillis(e.started_at) ? null : "started_at must be epoch ms";
   },
   stream_added: (e) => {

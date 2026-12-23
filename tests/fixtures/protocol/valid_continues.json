@@ -1,0 +1,7 @@
+[
+  {"type": "session_start", "protocol": 1, "session": "meet-20261203T103000-c4x2", "platform": "meet", "meeting_code": "abc-defg-hij", "title": "Weekly sync", "url": "https://meet.google.com/abc-defg-hij", "started_at": 1796293800000, "ext_version": "0.1.3", "browser": "firefox/161", "continues": "meet-20261203T101530-k3x7"},
+  {"type": "directory", "t": 1796293800000, "entries": [{"participant": "p-alice", "name": "Alice", "sources": ["1234567890"]}]},
+  {"type": "stream_added", "t": 1796293800200, "stream": "s0", "kind": "lane", "recorder_start": 1796293800150},
+  {"type": "activity", "t": 1796293800200, "changes": [{"stream": "s0", "sources": ["1234567890"]}]},
+  {"type": "session_end", "t": 1796293900000, "reason": "left"}
+]

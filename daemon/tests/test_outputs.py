@@ -652,3 +652,50 @@ def test_no_refine_line_or_frontmatter_without_refine(tmp_path):
     [path] = write_all(make_transcript(), settings(tmp_path))
     text = path.read_text(encoding="utf-8")
     assert "refine" not in text and "ИИ" not in text and "AI" not in text
+
+
+# --- what the transcript lacks ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        (
+            "ru",
+            [
+                "> Внимание: 2 мин 34 с речи без имени, площадка не сообщила, кто говорит "
+                "(подписано 84% речи). В тексте это «Не определён». "
+                "Обрывки короче секунды в текст не вошли: 14 с",
+                "> Внимание: с 00:11:00 до 00:15:00 запись прерывалась, 4 мин разговора нет",
+                "> Внимание: запись оборвалась на 00:20:00, разговор мог продолжаться дальше",
+            ],
+        ),
+        (
+            "en",
+            [
+                "> Warning: 2 min 34 s of speech has no name, the platform did not say who spoke "
+                '(84% of the speech is named). It is marked "Unattributed" in the text. '
+                "Scraps shorter than a second were left out: 14 s",
+                "> Warning: the recording broke off from 00:11:00 to 00:15:00, 4 min is missing",
+                "> Warning: the recording broke off at 00:20:00, the call may have gone on",
+            ],
+        ),
+    ],
+)
+def test_markdown_warns_about_unnamed_speech_and_holes(tmp_path, language, expected):
+    stats = {
+        "unattributed_s": 140.0,
+        "unattributed_dropped_s": 14.0,
+        "recording_gaps": [[660_000, 900_000]],
+        "cut_off_ms": 1_200_000,
+    }
+    (path,) = write_all(make_transcript(language=language, stats=stats), settings(tmp_path), None)
+    text = path.read_text(encoding="utf-8")
+    assert [line for line in text.splitlines() if line.startswith(">")] == expected
+    assert text.index("# Weekly sync") < text.index(expected[0]) < text.index("**Alex**")
+
+
+def test_markdown_does_not_warn_about_a_few_seconds(tmp_path):
+    stats = {"unattributed_s": 2.0, "unattributed_dropped_s": 1.5, "recording_gaps": "damaged"}
+    (path,) = write_all(make_transcript(stats=stats), settings(tmp_path), None)
+    assert "Warning" not in path.read_text(encoding="utf-8")

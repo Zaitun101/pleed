@@ -51,6 +51,8 @@ export interface ControllerDeps {
    *  Rejects when that frame has no relay (it left the call page). Without it a loading tab counts
    *  as gone. */
   askTab?: (tabId: number, frameId: number) => Promise<unknown>;
+  /** Installs an update the browser holds back and restarts the extension (`runtime.reload`). */
+  applyUpdate?: () => void;
   now?: () => number;
   schedule?: (callback: () => void, ms: number) => unknown;
 }
@@ -66,6 +68,8 @@ const isStartMode = (value: unknown): value is StartMode => value === "always" |
 
 const TAB_STATES = "tabStates";
 const DAEMON_STATE = "daemonState";
+/** The browser has a newer version ready and waits for us to take it (`runtime.onUpdateAvailable`). */
+const UPDATE_READY = "updateReady";
 /** Tab id -> sessions of that tab whose `session_end` has not come yet. */
 const OPEN_SESSIONS = "openSessions";
 /** Sessions whose `session_end` was seen (oldest first, bounded): a relay retry can deliver events
@@ -93,6 +97,7 @@ export class Controller {
   private sessionFrames: Record<string, number>;
   private missing: string[];
   private reload: string[];
+  private updateReady = false;
   private permSeq = 0;
   private notBefore = 0; // no upload attempt before this time (backoff)
   private retryScheduled = false;
@@ -132,7 +137,7 @@ export class Controller {
     const [auth, config, stored] = await Promise.all([
       loadAuth(deps.local),
       loadConfig(deps.local),
-      deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS]),
+      deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY]),
     ]);
     const tabs = (stored[TAB_STATES] ?? {}) as Record<string, TabState>;
     const open = (stored[OPEN_SESSIONS] ?? {}) as Record<string, string[]>;
@@ -143,6 +148,7 @@ export class Controller {
     const frames = (stored[SESSION_FRAMES] ?? {}) as Record<string, number>;
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : []);
     const controller = new Controller(deps, auth, config, tabs, daemon, open, ended, frames, strings(stored[MISSING_ORIGINS]), strings(stored[RELOAD_ORIGINS]));
+    controller.updateReady = stored[UPDATE_READY] === true;
     await controller.refreshPermissions(false);
     await controller.render();
     return controller;
@@ -317,8 +323,25 @@ export class Controller {
     }
   }
 
+  /** A newer version is ready. Installing it restarts the extension, and a content script of a running
+   *  call would lose its background in mid-sentence, so it waits until no call is being recorded. (With
+   *  no listener for the event Firefox installs at once, call or no call.) */
+  async updateAvailable(): Promise<void> {
+    this.updateReady = true;
+    await this.deps.session.set({ [UPDATE_READY]: true });
+    await this.updateWhenIdle();
+  }
+
+  private async updateWhenIdle(): Promise<void> {
+    if (!this.updateReady || Object.keys(this.tabs).length > 0 || Object.keys(this.openSessions).length > 0) return;
+    this.updateReady = false; // once: the reload ends this instance
+    await this.deps.session.set({ [UPDATE_READY]: false });
+    this.deps.applyUpdate?.();
+  }
+
   /** Every minute (alarm): a service worker may have been asleep through the backoff timer. */
   async tick(): Promise<void> {
+    await this.updateWhenIdle();
     if (this.daemon.kind !== "ok" || this.deps.outbox.pendingCount() > 0) {
       this.notBefore = 0;
       await this.checkDaemon();

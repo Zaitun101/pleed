@@ -95,7 +95,7 @@ ui_language = "auto"
 
 | Key | Default | Allowed | What it does | Settings page |
 |---|---|---|---|---|
-| `keep_audio` | `true` | `true`, `false` | Keep the audio of a finished call, so it can be transcribed again later (`pleed process <id>`). `false` deletes it as soon as the transcript is written. | Recording → Keep the audio after transcribing |
+| `keep_audio` | `true` | `true`, `false` | Keep the audio of a finished call, so it can be transcribed again later (`pleed process <id>` replaces its files; `pleed rebuild <id> --out <folder>` writes a new version elsewhere and touches nothing). `false` deletes it as soon as the transcript is written. | Recording → Keep the audio after transcribing |
 | `retention_days` | `30` | whole number, 0 or more | Days after processing until the audio is deleted (checked every hour). `0` deletes it right away. Transcripts are never deleted. The audio of a call that is not `done` is never deleted, a retry needs it. | Recording → Delete the audio after |
 | `exclude` | `[]` | list of texts | A call whose title or meeting code contains one of these (any case) is never recorded: nothing is kept, in the browser or on disk. Telemost and Zoom never show a title, so only the meeting code can match there. | Recording → Never record |
 
@@ -195,7 +195,7 @@ The template runs in a sandbox (it cannot read files or change the transcript) a
 
 | Name | What |
 |---|---|
-| `meta` | `title`, `date`, `duration`, `platform`, `meeting_code`, `engine`, `model`, `participants` (display names), `attribution_coverage`, `incomplete`, `calendar` (`label`, `event_title`, `invitees`, `agenda`, or none) |
+| `meta` | `title`, `date`, `duration`, `platform`, `meeting_code`, `engine`, `model`, `participants` (display names), `attribution_coverage`, `incomplete`, `warnings` (sentences on what the transcript lacks: speech without a name, holes in the recording), `calendar` (`label`, `event_title`, `invitees`, `agenda`, or none) |
 | `blocks` | runs of one speaker: `name`, `speaker_id`, `start` and `end` (`HH:MM:SS` from the call start), `text` |
 | `speakers` | speaker id → display name (after aliases) |
 | `transcript` | the whole transcript (as in the JSON output) |

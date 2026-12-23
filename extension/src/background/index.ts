@@ -25,6 +25,7 @@ const ready: Promise<Controller> = (async () => {
     lang: uiLang(),
     // The relay of the frame that owns the session answers (the top frame for Meet, an iframe for
     // Telemost and Zoom); it takes commands from the extension itself only.
+    applyUpdate: () => chrome.runtime.reload(),
     askTab: (tabId, frameId) => chrome.tabs.sendMessage(tabId, { kind: "page_session" } satisfies ToPage, { frameId }),
   });
   // Creating an alarm that exists restarts its period; do it only once.
@@ -58,6 +59,9 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading") void ready.then((controller) => controller.tabLoading(tabId));
   else if (changeInfo.status === "complete") void ready.then((controller) => controller.tabComplete(tabId));
 });
+
+// Listening is what makes the browser wait: see `Controller.updateAvailable`.
+chrome.runtime.onUpdateAvailable.addListener(() => void ready.then((controller) => controller.updateAvailable()));
 
 chrome.runtime.onStartup.addListener(() => void ready);
 // Firefox and its forks expose the same `chrome.runtime.onInstalled`.

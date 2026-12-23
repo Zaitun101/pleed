@@ -22,6 +22,10 @@ unmapped ones on it are platform helper streams and are ignored; a lane carries 
 a time, so the newest arrival closes the previous one; an interval still open at the end of its
 join closes there.
 
+A plain lane can carry speech while the platform names nobody for it (Meet sometimes stops stamping a
+speaker for a minute). Those stretches are not dropped: ``Timeline.unnamed`` lists, per plain lane, every
+moment no interval covers, and the pipeline looks for speech there (``unattributed``, never a guess).
+
 Rejoin: events of the k-th join (``"join": k``, k >= 1) name streams as the client does; the
 store keeps their files as ``<stream>~k``, so the timeline uses that name. Directory
 mappings are per join (a new page load means new source ids).
@@ -58,10 +62,11 @@ __all__ = [
 log = logging.getLogger("pleed.timeline")
 
 PAD_MS = 250
+MIN_GAP_MS = 10_000  # a page reload takes a few seconds; a longer hole between two joins is lost talk
 SELF_FALLBACK_ID = "self"
 # Bound of a mixed lane's signal lags; = protocol ``LagMs`` (0..10 s): a lag beyond it is not a lag.
 MAX_LAG_MS = 10_000
-UNATTRIBUTED_ID = "unattributed"  # mixed-lane speech the signal names nobody for
+UNATTRIBUTED_ID = "unattributed"  # lane speech the signal names nobody for
 OVERLAP_PREFIX = "overlap:"  # + "+".join(sorted member pids): several people named at once
 
 Interval = tuple[str, float, float]  # (stream, w0_ms, w1_ms)
@@ -93,6 +98,10 @@ class Timeline:
     participants: dict[str, Participant] = field(default_factory=dict)
     self_id: str | None = None
     streams: dict[str, StreamInfo] = field(default_factory=dict)
+    # plain lane -> the stretches (w0_ms, w1_ms) of its life that no interval covers, in order
+    unnamed: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
+    # (from_ms, to_ms) where the recording broke off without an end and a later join resumed it
+    gaps: list[tuple[float, float]] = field(default_factory=list)
     end_ms: float = 0.0  # last moment of the session (latest join end)
 
 
@@ -364,13 +373,50 @@ def build(events: Iterable[Any], *, stream_end_ms: Mapping[str, float] | None = 
     for ivs in intervals.values():
         ivs.sort(key=lambda iv: (iv[1], iv[2]))
 
+    named: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for ivs in intervals.values():
+        for key, w0, w1 in ivs:
+            named[key].append((w0, w1))
+    unnamed = {
+        key: _uncovered(named[key], info.recorder_start, removed.get(key, ends[info.join]))
+        for key, info in streams.items()
+        if info.kind == "lane" and info.mixed is None  # a mixed lane is covered whole by its pieces
+    }
+
+    starts: dict[int, float] = {}
+    for info in streams.values():
+        if info.recorder_start > 0:
+            starts[info.join] = min(starts.get(info.join, info.recorder_start), info.recorder_start)
+    gaps = []
+    for j in sorted(starts):
+        # A join that was closed (``session_end``) is somebody leaving the call, not a loss.
+        if j - 1 in ends and j - 1 not in end_by_join and starts[j] - ends[j - 1] >= MIN_GAP_MS:
+            gaps.append((ends[j - 1], starts[j]))
+
     return Timeline(
         intervals=dict(intervals),
         participants=participants,
         self_id=self_id,
         streams=streams,
+        unnamed=unnamed,
+        gaps=gaps,
         end_ms=max(ends.values(), default=0.0),
     )
+
+
+def _uncovered(covered: list[tuple[float, float]], start: float, end: float) -> list[tuple[float, float]]:
+    """The parts of ``[start, end]`` outside every interval of ``covered``."""
+    out = []
+    cursor = start
+    for w0, w1 in sorted(covered):
+        if w0 > cursor:
+            out.append((cursor, min(w0, end)))
+        cursor = max(cursor, w1)
+        if cursor >= end:
+            break
+    if cursor < end:
+        out.append((cursor, end))
+    return out
 
 
 def _mix_speaker(

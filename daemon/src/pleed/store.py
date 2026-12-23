@@ -10,11 +10,18 @@ Layout under the store root (one directory per *canonical* session)::
     <root>/<sid>/streams/<stream>.chunks.jsonl   {seq, t, offset, len} per appended chunk
     <root>/<sid>/streams/.pending/<stream>/<seq> chunks that arrived ahead of a gap
 
-Rejoin: the extension makes a new session id on every page load. When a ``session_start``
-continues a session of the same platform and meeting code (it ended at most ``REJOIN_WINDOW_S``
-ago, or it is still ``recording`` but has been silent for ``STALLED_AFTER_S``: a reload or crash
-that never sent ``session_end``; and on the client's clock it starts at most ``REJOIN_WINDOW_S``
-after that session's newest timestamp) the new id becomes an alias of the old one. Everything sent
+Rejoin: the extension makes a new session id on every page load. A ``session_start`` continues a
+session of the same platform and meeting code when that one
+
+- ended at most ``REJOIN_WINDOW_S`` ago, or
+- is still ``recording`` but has been silent for ``STALLED_AFTER_S``: a reload or crash that never
+  sent ``session_end``, or
+- is named in the start's ``continues``: the extension was reloaded under the page, and the page went
+  on by itself seconds later,
+
+and the new one starts, on the client's clock, at most ``REJOIN_WINDOW_S`` after the older session's
+newest timestamp (``QUIET_NO_END_S`` when it never ended: somebody who sees the «recording stopped»
+alert reloads the page minutes later). The new id becomes an alias of the old one. Everything sent
 under the alias lands in the canonical session; streams of the k-th join (k >= 1) are stored
 as ``<stream>~<k>`` (an internal suffix: clients may not send ``~``) so chunk numbers of
 different joins never collide, and its events carry ``"join": k``.
@@ -299,7 +306,14 @@ class SessionStore:
 
         canonical, join = self._route(sid)
         if start is not None and not self._exists(canonical):
-            self.resolve_session(sid, start.platform, start.meeting_code, start.started_at, now_ms=now_ms)
+            self.resolve_session(
+                sid,
+                start.platform,
+                start.meeting_code,
+                start.started_at,
+                now_ms=now_ms,
+                continues=start.continues,
+            )
             canonical, join = self._route(sid)
         if start is None and not self._exists(canonical):
             raise UnknownSession(sid)
@@ -538,7 +552,14 @@ class SessionStore:
         return True
 
     def resolve_session(
-        self, sid: str, platform: str, meeting_code: str, started_at: float, *, now_ms: int
+        self,
+        sid: str,
+        platform: str,
+        meeting_code: str,
+        started_at: float,
+        *,
+        now_ms: int,
+        continues: str | None = None,
     ) -> str:
         """Map a starting session to its canonical id.
 
@@ -549,7 +570,11 @@ class SessionStore:
         ``recording`` again and its id is returned. The most recently written candidate wins.
         Idempotent: a retried call for the same ``sid`` returns the same answer without
         another join. On the client clock, ``started_at`` must also lie between 5 s before and
-        ``REJOIN_WINDOW_S`` after the candidate's newest client timestamp (see ``_continuable``).
+        ``REJOIN_WINDOW_S`` after the candidate's newest client timestamp (see ``_continuable``; a
+        ``recording`` one gives ``QUIET_NO_END_S``).
+
+        ``continues`` names the predecessor outright: it is taken without waiting for it to look
+        stalled, and without a meeting code, but only from the same platform and call.
         """
         _check_sid(sid)
         _check_now(now_ms)
@@ -559,20 +584,23 @@ class SessionStore:
                 return alias["canonical"]
             if self._exists(sid):
                 return sid
-            if not meeting_code:
+            named = self._named_predecessor(continues, platform, meeting_code)
+            if not meeting_code and named is None:
                 return sid  # a call without a code (new-meeting page) is never a continuation
             best: tuple[int, str] | None = None
-            for cand in self._by_meeting.get((platform, meeting_code), []):
+            candidates = self._by_meeting.get((platform, meeting_code), []) if meeting_code else []
+            for cand in candidates if named is None else [named]:
                 meta = self._try_meta(cand)
                 newer = best is None or (meta is not None and meta["last_write_ms"] > best[0])
-                if meta is not None and _continuable(meta, now_ms, started_at) and newer:
+                fits = meta is not None and _continuable(meta, now_ms, started_at, named=named is not None)
+                if meta is not None and fits and newer:
                     best = (meta["last_write_ms"], cand)
             if best is None:
                 return sid
             canonical = best[1]
             with self._lock(canonical):
                 meta = self._try_meta(canonical)
-                if meta is None or not _continuable(meta, now_ms, started_at):
+                if meta is None or not _continuable(meta, now_ms, started_at, named=named is not None):
                     return sid
                 joins = meta["joins"] + 1
                 meta.update(
@@ -582,6 +610,19 @@ class SessionStore:
             self._aliases[sid] = {"canonical": canonical, "join": joins}
             self._save_aliases()
             return canonical
+
+    def _named_predecessor(self, continues: str | None, platform: str, meeting_code: str) -> str | None:
+        """The stored session behind a ``continues`` claim, when it is of the same call. Holds the
+        resolve lock already."""
+        if not isinstance(continues, str) or not SESSION_ID_RE.fullmatch(continues):
+            return None
+        alias = self._aliases.get(continues)
+        canonical = alias["canonical"] if alias else continues
+        meta = self._try_meta(canonical) if self._exists(canonical) else None
+        if meta is None or meta["platform"] != platform or self._is_excluded(canonical, meta):
+            return None
+        codes = {meta["meeting_code"], meeting_code} - {""}
+        return canonical if len(codes) <= 1 else None
 
     # ---- internals: routing, locks, metadata ----------------------------------------------
 
@@ -869,18 +910,21 @@ def _note_late_write(meta: dict[str, Any]) -> bool:
     return False
 
 
-def _continuable(meta: dict[str, Any], now_ms: int, started_at: float) -> bool:
+def _continuable(meta: dict[str, Any], now_ms: int, started_at: float, *, named: bool = False) -> bool:
     """Whether a session starting at client time ``started_at`` (server time ``now_ms``) continues
     the session ``meta``: recently written (server clock) and, on the client's own clock, started
     right where that session left off. The second test keeps two calls apart that only arrive
-    back to back, as when the extension replays its backlog after the daemon was down."""
+    back to back, as when the extension replays its backlog after the daemon was down. A session that
+    never ended waits longer (until it would be closed as finished). ``named``: the new session says
+    itself that it goes on with this one, so it need not look stalled."""
     gap_ms = started_at - meta["last_t"]  # both client clock
-    if not -REJOIN_CLOCK_TOLERANCE_MS <= gap_ms <= REJOIN_WINDOW_S * 1000:
+    window_s = QUIET_NO_END_S if meta["state"] == "recording" else REJOIN_WINDOW_S
+    if not -REJOIN_CLOCK_TOLERANCE_MS <= gap_ms <= window_s * 1000:
         return False
     quiet_ms = now_ms - meta["last_write_ms"]
     if meta["state"] == "ended":
         return quiet_ms <= REJOIN_WINDOW_S * 1000
-    return meta["state"] == "recording" and quiet_ms >= STALLED_AFTER_S * 1000
+    return meta["state"] == "recording" and (named or quiet_ms >= STALLED_AFTER_S * 1000)
 
 
 def _event_time(event: Any) -> float:

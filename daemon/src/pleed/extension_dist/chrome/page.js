@@ -2930,6 +2930,8 @@
         return { cmd: "probe" };
       case "allow":
         return isSession(data.session) && typeof data.allow === "boolean" ? { cmd: "allow", session: data.session, allow: data.allow } : null;
+      case "restart":
+        return isSession(data.session) ? { cmd: "restart", session: data.session } : null;
       case "stop":
         return isSession(data.session) ? { cmd: "stop", session: data.session } : null;
       default:
@@ -3371,7 +3373,12 @@
       } catch (error) {
         this.log(`adapter ${adapter.platform} failed to attach`, error);
       }
-      this.send({ type: "hello", platform: adapter.platform });
+      this.hello(adapter.platform);
+    }
+    hello(platform) {
+      const session = this.session;
+      const recording = session?.phase === "asking" || session?.phase === "live";
+      this.send({ type: "hello", platform, ...session && recording ? { session: session.id } : {} });
     }
     // ---- RTCPeerConnection hook ----------------------------------------------------------
     hookPeerConnection() {
@@ -3411,11 +3418,11 @@
         notice: (kind, code) => this.send(code === void 0 ? { type: "notice", kind } : { type: "notice", kind, code })
       };
     }
-    startSession(platform, meta) {
+    startSession(platform, meta, continues) {
       if (this.session) return this.session.id;
       const startedAt = this.now();
       const id = newSessionId(platform, startedAt, this.random);
-      this.session = { id, platform, phase: "asking", tracks: /* @__PURE__ */ new Map(), used: /* @__PURE__ */ new Set() };
+      this.session = { id, platform, phase: "asking", tracks: /* @__PURE__ */ new Map(), used: /* @__PURE__ */ new Set(), meta, directory: /* @__PURE__ */ new Map(), activity: /* @__PURE__ */ new Map() };
       this.send({
         type: "event",
         event: {
@@ -3429,14 +3436,47 @@
           started_at: startedAt,
           // The relay stamps the real version (the page has no extension API).
           ext_version: "",
-          browser: browserOf(this.win.navigator.userAgent)
+          browser: browserOf(this.win.navigator.userAgent),
+          ...continues === void 0 ? {} : { continues }
         }
       });
       return id;
     }
     emit(event) {
       if (!this.session || this.session.phase !== "asking" && this.session.phase !== "live") return;
+      this.remember(this.session, event);
       this.send({ type: "event", event });
+    }
+    remember(session, event) {
+      if (event.type === "title") {
+        const { title, meeting_code } = event;
+        session.meta = { ...session.meta, title, meeting_code: session.meta.meeting_code || (meeting_code ?? "") };
+      } else if (event.type === "activity") {
+        for (const { stream, sources } of event.changes) session.activity.set(stream, sources);
+      } else if (event.type === "directory") {
+        for (const entry of event.entries) {
+          const known = session.directory.get(entry.participant);
+          const sources = [.../* @__PURE__ */ new Set([...known?.sources ?? [], ...entry.sources ?? []])];
+          session.directory.set(entry.participant, { ...known, ...entry, ...sources.length > 0 ? { sources } : {} });
+        }
+      }
+    }
+    /** The relay that took this session is gone (the extension was reloaded mid-call), and a new one
+     *  asks for it: the same tracks go on under a new session, which needs a WebM header of its own and
+     *  chunk numbers from 0. The daemon joins the two (`continues`). The adapter notices nothing. */
+    restart(old) {
+      this.session = null;
+      const tracks = [...old.tracks];
+      void this.stopAll(old);
+      this.startSession(old.platform, old.meta, old.id);
+      const t = this.now();
+      if (old.directory.size > 0) this.emit({ type: "directory", t, entries: [...old.directory.values()] });
+      for (const [stream, { kind, track, participant, mixed }] of tracks) this.recordTrack(stream, kind, track, participant, mixed);
+      const changes = tracks.flatMap(([stream]) => {
+        const sources = old.activity.get(stream);
+        return sources?.length ? [{ stream, sources }] : [];
+      });
+      if (changes.length > 0) this.emit({ type: "activity", t, changes });
     }
     recordTrack(stream, kind, track, participant, mixed) {
       const session = this.session;
@@ -3572,11 +3612,15 @@
     }
     async onCommand(command) {
       if (command.cmd === "probe") {
-        if (this.platform) this.send({ type: "hello", platform: this.platform });
+        if (this.platform) this.hello(this.platform);
         return;
       }
       const session = this.session;
       if (!session || session.id !== command.session) return;
+      if (command.cmd === "restart") {
+        if (session.phase === "asking" || session.phase === "live") this.restart(session);
+        return;
+      }
       if (command.cmd === "allow") {
         if (session.phase !== "asking") return;
         if (!command.allow) {

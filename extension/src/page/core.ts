@@ -8,10 +8,13 @@
 import {
   PROTOCOL_VERSION,
   newSessionId,
+  type Activity,
+  type Directory,
   type EndReason,
   type MixedSpec,
   type ProtocolEvent,
   type StreamKind,
+  type Title,
 } from "../shared/protocol";
 import { parseRelayMessage, toRelay, type PageToRelay, type RelayToPage } from "../shared/bridge";
 import type { Adapter, AdapterContext, SessionMeta } from "./adapters/types";
@@ -73,7 +76,13 @@ interface Session {
   used: Set<string>;
   /** The adapter ended the call while the recorders were finishing a stop. */
   endRequested?: boolean;
+  /** What the adapter has said so far, to be said again by a session that takes over (`restart`). */
+  meta: SessionMeta;
+  directory: Map<string, DirectoryEntry>;
+  activity: Map<string, string[]>;
 }
+
+type DirectoryEntry = Directory["entries"][number];
 
 
 export class Core {
@@ -124,7 +133,13 @@ export class Core {
       // callbacks inside try/catch and otherwise behaves like the native constructor.
       this.log(`adapter ${adapter.platform} failed to attach`, error);
     }
-    this.send({ type: "hello", platform: adapter.platform });
+    this.hello(adapter.platform);
+  }
+
+  private hello(platform: string): void {
+    const session = this.session;
+    const recording = session?.phase === "asking" || session?.phase === "live";
+    this.send({ type: "hello", platform, ...(session && recording ? { session: session.id } : {}) });
   }
 
   // ---- RTCPeerConnection hook ----------------------------------------------------------
@@ -173,11 +188,11 @@ export class Core {
     };
   }
 
-  private startSession(platform: string, meta: SessionMeta): string {
+  private startSession(platform: string, meta: SessionMeta, continues?: string): string {
     if (this.session) return this.session.id;
     const startedAt = this.now();
     const id = newSessionId(platform, startedAt, this.random);
-    this.session = { id, platform, phase: "asking", tracks: new Map(), used: new Set() };
+    this.session = { id, platform, phase: "asking", tracks: new Map(), used: new Set(), meta, directory: new Map(), activity: new Map() };
     this.send({
       type: "event",
       event: {
@@ -192,6 +207,7 @@ export class Core {
         // The relay stamps the real version (the page has no extension API).
         ext_version: "",
         browser: browserOf(this.win.navigator.userAgent),
+        ...(continues === undefined ? {} : { continues }),
       },
     });
     return id;
@@ -199,7 +215,41 @@ export class Core {
 
   private emit(event: ProtocolEvent): void {
     if (!this.session || (this.session.phase !== "asking" && this.session.phase !== "live")) return;
+    this.remember(this.session, event);
     this.send({ type: "event", event });
+  }
+
+  private remember(session: Session, event: ProtocolEvent): void {
+    if (event.type === "title") {
+      const { title, meeting_code } = event as Title;
+      session.meta = { ...session.meta, title, meeting_code: session.meta.meeting_code || (meeting_code ?? "") };
+    } else if (event.type === "activity") {
+      for (const { stream, sources } of (event as Activity).changes) session.activity.set(stream, sources);
+    } else if (event.type === "directory") {
+      for (const entry of (event as Directory).entries) {
+        const known = session.directory.get(entry.participant);
+        const sources = [...new Set([...(known?.sources ?? []), ...(entry.sources ?? [])])];
+        session.directory.set(entry.participant, { ...known, ...entry, ...(sources.length > 0 ? { sources } : {}) });
+      }
+    }
+  }
+
+  /** The relay that took this session is gone (the extension was reloaded mid-call), and a new one
+   *  asks for it: the same tracks go on under a new session, which needs a WebM header of its own and
+   *  chunk numbers from 0. The daemon joins the two (`continues`). The adapter notices nothing. */
+  private restart(old: Session): void {
+    this.session = null; // from here on nothing of the old session is sent
+    const tracks = [...old.tracks];
+    void this.stopAll(old);
+    this.startSession(old.platform, old.meta, old.id);
+    const t = this.now();
+    if (old.directory.size > 0) this.emit({ type: "directory", t, entries: [...old.directory.values()] });
+    for (const [stream, { kind, track, participant, mixed }] of tracks) this.recordTrack(stream, kind, track, participant, mixed);
+    const changes = tracks.flatMap(([stream]) => {
+      const sources = old.activity.get(stream);
+      return sources?.length ? [{ stream, sources }] : [];
+    });
+    if (changes.length > 0) this.emit({ type: "activity", t, changes });
   }
 
   private recordTrack(stream: string, kind: StreamKind, track: MediaStreamTrack, participant?: string, mixed?: MixedSpec): void {
@@ -356,11 +406,15 @@ export class Core {
 
   private async onCommand(command: RelayToPage): Promise<void> {
     if (command.cmd === "probe") {
-      if (this.platform) this.send({ type: "hello", platform: this.platform });
+      if (this.platform) this.hello(this.platform);
       return;
     }
     const session = this.session;
     if (!session || session.id !== command.session) return;
+    if (command.cmd === "restart") {
+      if (session.phase === "asking" || session.phase === "live") this.restart(session);
+      return;
+    }
     if (command.cmd === "allow") {
       if (session.phase !== "asking") return;
       if (!command.allow) {

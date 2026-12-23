@@ -4,7 +4,8 @@ decode -> speaker timeline -> voice activity per speaker -> bleed filter on the 
 utterances -> engine -> clean-up -> calendar event (local cache only) -> transcript.
 Attribution is structural: a speaker is whatever the timeline says (a stream of their own, or
 the platform's activity signal on a shared lane), never a voice; a calendar names the call, never
-a speaker (its invitees are listed apart).
+a speaker (its invitees are listed apart). Lane speech the signal names nobody for is kept as
+``unattributed`` (``pleed.pipeline.unnamed``), and ``coverage`` is measured against all the speech heard.
 
 Segment times are milliseconds since ``Transcript.started_at`` (client clock).
 
@@ -52,7 +53,7 @@ from pleed.engines.base import (
 )
 from pleed.exclude import is_excluded
 from pleed.model import RefineInfo, Transcript
-from pleed.pipeline import meeting_info, timeline, vad
+from pleed.pipeline import meeting_info, timeline, unnamed, vad
 from pleed.pipeline.assemble import (
     SR,
     Piece,
@@ -131,6 +132,12 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
                     continue
                 per_speaker[pid].append((r0, r1, span))
     utts = [u for pid, pieces in per_speaker.items() for u in group(pieces, pid)]
+    scraps_s = 0.0
+    for stream, stretches in tl.unnamed.items():
+        if stream in opened:
+            found = unnamed.find(opened[stream], stretches)
+            utts += found.utterances
+            scraps_s += found.scraps_s
     utts.sort(key=lambda u: (u.w0, u.w1))
 
     language = settings.general.language.strip() or "auto"
@@ -161,7 +168,7 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
     speech: dict[str, float] = defaultdict(float)
     for seg, seconds in pairs:
         speech[seg.speaker_id] += seconds
-    total = sum(speech.values())
+    total = sum(speech.values()) + scraps_s  # everything heard, transcribed or not
     resolved = sum(s for pid, s in speech.items() if is_resolved(tl.participants.get(pid)))
 
     stats: dict[str, Any] = {
@@ -178,8 +185,14 @@ def process(session_dir: Path, settings: Settings, events: list[dict[str, Any]] 
         stats["overlap_s"] = round(overlap_s, 1)
     if speech.get(timeline.UNATTRIBUTED_ID):
         stats["unattributed_s"] = round(speech[timeline.UNATTRIBUTED_ID], 1)
+    if round(scraps_s, 1):
+        stats["unattributed_dropped_s"] = round(scraps_s, 1)
+    if tl.gaps:  # [from, to] in ms since the start, like the segments
+        stats["recording_gaps"] = [[round(a - origin), round(b - origin)] for a, b in tl.gaps]
     stored = _session_flags(session_dir)
-    incomplete = bool(problems["errors"] or problems["warnings"] or stored["incomplete"])
+    incomplete = bool(problems["errors"] or problems["warnings"] or stored["incomplete"] or tl.gaps)
+    if stored["incomplete"] and tl.end_ms > 0:  # no end ever came: the call may have gone on
+        stats["cut_off_ms"] = round(tl.end_ms - origin)
     if stored["lost_audio"]:
         stats["lost_audio"] = True
         incomplete = True

@@ -292,6 +292,11 @@ export class Relay {
     switch (message.type) {
       case "hello":
         this.platform = message.platform;
+        // The core records a session nobody told this relay about: the extension was reloaded or updated
+        // mid-call and the relay that knew it is gone. The page starts the session anew, and the start
+        // mode and the exclude list decide again. A session this relay refused or ended is not one of
+        // these: it is still remembered (`closed`).
+        if (message.session !== undefined && this.session === null) this.toPage({ cmd: "restart", session: message.session });
         return;
       case "event":
         return message.event.type === "session_start"
