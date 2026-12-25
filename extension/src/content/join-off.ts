@@ -121,8 +121,9 @@ const fresh = (): DeviceState => ({ armed: true, presses: 0, pressingSince: null
 export interface JoinOffDeps {
   doc: Document;
   page: CallPage;
-  /** The browser lets this site use the device (`false`: not yet, a press would only open a dialog). */
-  allowed?: (device: Device) => boolean;
+  /** The browser lets this page use the device (`false`: not yet, a press would only open a dialog;
+   *  `undefined`: the browser has not answered). */
+  allowed?: (device: Device) => boolean | undefined;
   now?: () => number;
   /** Calls back when the page is about to draw its next frame. */
   nextFrame?: (callback: () => void) => void;
@@ -191,6 +192,11 @@ export class JoinOffGuard {
     if (this.deps.page.newJoin()) this.state = { camera: fresh(), mic: fresh() };
   }
 
+  /** Is there a device on the page that still has to be switched off? */
+  get waiting(): boolean {
+    return DEVICES.some((d) => this.settings[d] && this.state[d].armed && this.deps.page.control(d)?.off === false);
+  }
+
   /** Looks at the page and presses what has to be pressed. Cheap: it runs on every page change. */
   check(): void {
     this.followJoin();
@@ -211,8 +217,13 @@ export class JoinOffGuard {
       state.pressedAt = null;
       state.pressingSince = null;
     }
+    const access = allowed ? allowed(device) : true;
+    if (!control.off && control.ready && access === undefined) {
+      state.offSince = null;
+      return Infinity; // looked at again when the browser answers
+    }
     // Not allowed by the browser is off too: a device allowed later in the call is the user's own choice.
-    if (control.off || !control.ready || allowed?.(device) === false) {
+    if (control.off || !control.ready || !access) {
       if (!page.inCall()) {
         state.offSince = null;
         return Infinity;
@@ -270,34 +281,80 @@ export function callPageOf(win: Window): CallPage | null {
   return null;
 }
 
+interface Access {
+  allowed(device: Device): boolean | undefined;
+  start(guard: JoinOffGuard): void;
+}
+
+/** Chrome: the site's permission. */
+function permittedDevices(win: Window): Access {
+  const granted: Record<Device, boolean> = { camera: false, mic: false };
+  return {
+    allowed: (device) => granted[device],
+    start(guard) {
+      for (const device of DEVICES) {
+        const name = (device === "mic" ? "microphone" : "camera") as PermissionName;
+        win.navigator.permissions.query({ name }).then(
+          (status) => {
+            const update = () => {
+              granted[device] = status.state === "granted";
+              guard.check();
+            };
+            status.addEventListener("change", update);
+            update();
+          },
+          () => {
+            granted[device] = true; // the browser cannot tell: go by the page alone
+            guard.check();
+          },
+        );
+      }
+    },
+  };
+}
+
+/** How often Firefox is asked whether the page has got its devices, while one waits to be switched off. */
+export const ASK_MS = 100;
+const KIND: Record<Device, MediaDeviceKind> = { camera: "videoinput", mic: "audioinput" };
+
+/**
+ * Firefox: has the page itself been given the device? Its permission state does not tell: after a one-time
+ * yes it says `granted`, and yet the next page load asks again. A press while that question is open makes Meet
+ * ask a second time; one answer then closes only one of Meet's two «Click Allow» screens, and the other
+ * covers the page for good. The names of the devices are the sure sign: Firefox shows them to a page only
+ * after it has opened a device of that kind.
+ */
+export function openedDevices(win: Pick<Window, "navigator">): Access {
+  let opened: Record<Device, boolean | undefined> = { camera: undefined, mic: undefined };
+  return {
+    allowed: (device) => opened[device],
+    start(guard) {
+      const ask = async () => {
+        if (guard.waiting && DEVICES.some((d) => !opened[d])) {
+          try {
+            // In a window without focus this waits until it has the focus again: one question at a time.
+            const devices = await win.navigator.mediaDevices.enumerateDevices();
+            const named = (device: Device) => devices.some((d) => d.kind === KIND[device] && d.label !== "");
+            opened = { camera: named("camera"), mic: named("mic") };
+          } catch {
+            opened = { camera: false, mic: false };
+          }
+          guard.check();
+        }
+        if (DEVICES.some((d) => !opened[d])) setTimeout(() => void ask(), ASK_MS);
+      };
+      void ask();
+    },
+  };
+}
+
 /** Entry, called by relay.js at `document_start`. */
 export function startJoinOff(win: Window): void {
   const page = callPageOf(win);
   if (!page) return;
-  // Chrome says whether the site may use the device. Firefox answers `prompt` even after a one-time
-  // yes, so there only the page's own warning (`ready`) counts.
-  const asksBrowser = !/Firefox\//.test(win.navigator.userAgent);
-  const granted: Record<Device, boolean> = { camera: !asksBrowser, mic: !asksBrowser };
-  const guard = new JoinOffGuard({ doc: win.document, page, allowed: (device) => granted[device] });
-  if (asksBrowser) {
-    for (const device of DEVICES) {
-      const name = (device === "mic" ? "microphone" : "camera") as PermissionName;
-      win.navigator.permissions.query({ name }).then(
-        (status) => {
-          const update = () => {
-            granted[device] = status.state === "granted";
-            guard.check();
-          };
-          status.addEventListener("change", update);
-          update();
-        },
-        () => {
-          granted[device] = true; // the browser cannot tell: go by the page alone
-          guard.check();
-        },
-      );
-    }
-  }
+  const access = /Firefox\//.test(win.navigator.userAgent) ? openedDevices(win) : permittedDevices(win);
+  const guard: JoinOffGuard = new JoinOffGuard({ doc: win.document, page, allowed: access.allowed });
+  access.start(guard);
   const store = chrome.storage.local;
   const read = (late: boolean) =>
     loadJoinOff(store).then(

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GIVE_UP_MS, JoinOffGuard, SETTLE_MS, meetPage, startJoinOff, telemostPage, callPageOf, type CallPage } from "../src/content/join-off";
+import { ASK_MS, GIVE_UP_MS, JoinOffGuard, SETTLE_MS, meetPage, startJoinOff, telemostPage, callPageOf, type CallPage } from "../src/content/join-off";
 import { loadJoinOff, saveJoinOff, type Device } from "../src/shared/join-off";
 
 const BOTH = { camera: true, mic: true };
@@ -27,7 +27,7 @@ async function draw(): Promise<void> {
   await flush();
 }
 
-function start(page: CallPage, settings = BOTH, allowed?: (d: Device) => boolean): JoinOffGuard {
+function start(page: CallPage, settings = BOTH, allowed?: (d: Device) => boolean | undefined): JoinOffGuard {
   guard = new JoinOffGuard({ doc: document, page, now: () => Date.now(), nextFrame: (cb) => frames.push(cb), ...(allowed ? { allowed } : {}) });
   guard.configure(settings);
   return guard;
@@ -358,14 +358,35 @@ describe("where and what", () => {
 });
 
 describe("started by the browser (startJoinOff)", () => {
-  afterEach(() => void (vi.unstubAllGlobals(), vi.restoreAllMocks()));
+  let switches = { joinOffCamera: true, joinOffMic: true };
+  let changed: (changes: object, area: string) => void = () => undefined;
+  const stop = async () => {
+    switches = { joinOffCamera: false, joinOffMic: false };
+    changed(switches, "local");
+    await flush();
+    switches = { joinOffCamera: true, joinOffMic: true };
+  };
+  afterEach(async () => {
+    await stop();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Firefox names a device only to a page that has opened one of its kind. */
+  const devices = (camera: boolean, mic: boolean) => [
+    { kind: "videoinput", label: camera ? "Camera" : "" },
+    { kind: "audioinput", label: mic ? "Microphone" : "" },
+  ];
+  let enumerateDevices = vi.fn(async () => devices(true, true));
+  /** One-time access: Firefox says `granted` and still asks again, so nobody may go by this. */
+  const query = vi.fn(async () => ({ state: "granted", addEventListener: () => undefined }));
 
   const inject = async (readyState: DocumentReadyState) => {
     vi.spyOn(document, "readyState", "get").mockReturnValue(readyState);
-    const local = { get: async () => ({ joinOffCamera: true, joinOffMic: true }) };
-    vi.stubGlobal("chrome", { storage: { local, onChanged: { addListener: () => undefined } } });
+    const local = { get: async () => ({ ...switches }) };
+    vi.stubGlobal("chrome", { storage: { local, onChanged: { addListener: (listener: typeof changed) => (changed = listener) } } });
     const location = { hostname: "meet.google.com", pathname: "/abc-defg-hij" };
-    startJoinOff({ location, document, navigator: { userAgent: "Firefox/161" } } as unknown as Window);
+    startJoinOff({ location, document, navigator: { userAgent: "Firefox/161", permissions: { query }, mediaDevices: { enumerateDevices } } } as unknown as Window);
     await flush();
   };
 
@@ -383,7 +404,56 @@ describe("started by the browser (startJoinOff)", () => {
       const mic = meetButton("mic");
       document.body.replaceChildren(mic);
       await inject(state);
+      await vi.advanceTimersByTimeAsync(ASK_MS);
       expect(mic.dataset.isMuted).toBe("true");
+      await stop();
     }
+  });
+
+  it("Firefox still asks about the devices: nothing is pressed until the page has got them", async () => {
+    let answered = { camera: false, mic: false };
+    enumerateDevices = vi.fn(async () => devices(answered.camera, answered.mic));
+    const mic = meetButton("mic");
+    const camera = meetButton("camera");
+    document.body.replaceChildren(mic, camera); // no warning badge yet: Meet draws it later
+    await inject("loading");
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS * 2);
+    expect([mic.presses, camera.presses]).toEqual([0, 0]);
+
+    answered = { camera: false, mic: true }; // the microphone alone
+    await vi.advanceTimersByTimeAsync(ASK_MS);
+    expect([mic.presses, camera.presses]).toEqual([1, 0]);
+
+    answered = { camera: true, mic: true };
+    await vi.advanceTimersByTimeAsync(ASK_MS);
+    expect([mic.presses, camera.presses]).toEqual([1, 1]);
+    expect([mic.dataset.isMuted, camera.dataset.isMuted]).toEqual(["true", "true"]);
+
+    const asked = enumerateDevices.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(ASK_MS * 50);
+    expect(enumerateDevices.mock.calls.length).toBe(asked); // nothing left to ask about
+  });
+
+  it("Firefox does not answer while its window has no focus: asked once, pressed when it answers, even in the call", async () => {
+    let answer: (list: ReturnType<typeof devices>) => void = () => undefined;
+    enumerateDevices = vi.fn(() => new Promise<ReturnType<typeof devices>>((resolve) => (answer = resolve)));
+    const camera = meetButton("camera");
+    document.body.replaceChildren(camera, tile());
+    await inject("loading");
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 2);
+    expect(enumerateDevices).toHaveBeenCalledTimes(1);
+    expect(camera.presses).toBe(0);
+    answer(devices(true, true));
+    await flush();
+    expect(camera.dataset.isMuted).toBe("true");
+  });
+
+  it("Firefox cannot name the devices: they are left alone", async () => {
+    enumerateDevices = vi.fn(async () => Promise.reject(new Error("no")));
+    const camera = meetButton("camera");
+    document.body.replaceChildren(camera);
+    await inject("loading");
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS);
+    expect(camera.presses).toBe(0);
   });
 });

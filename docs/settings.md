@@ -110,7 +110,7 @@ exclude = ["1:1 with HR", "abc-defg-hij"]
 
 Two switches in the extension popup, **Camera** and **Microphone**, both off by default. When one is on, pleed presses that device's own button in Google Meet and Telemost as soon as the page shows it, before you join. It happens once per join: turn the device back on whenever you like, and pleed leaves it alone until the next call. It does not depend on recording: it also works in calls that are not recorded, unpaired and with the pleed program stopped.
 
-The switches live in the extension's own storage, not in the settings file, so each browser has its own. If the browser has not given the site access to the camera or the microphone yet, pleed waits until it does. Meet opened in a background tab draws its buttons only when you switch to it, so that is when the devices go off.
+The switches live in the extension's own storage, not in the settings file, so each browser has its own. If the browser has not given the site access to the camera or the microphone yet, pleed waits until it does. In Firefox and Zen it waits until the page has really got the device, so a camera may be on for a moment after you press **Allow**. Meet opened in a background tab draws its buttons only when you switch to it, so that is when the devices go off.
 
 ## platforms
 

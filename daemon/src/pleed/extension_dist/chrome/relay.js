@@ -270,6 +270,10 @@
     followJoin() {
       if (this.deps.page.newJoin()) this.state = { camera: fresh(), mic: fresh() };
     }
+    /** Is there a device on the page that still has to be switched off? */
+    get waiting() {
+      return DEVICES.some((d) => this.settings[d] && this.state[d].armed && this.deps.page.control(d)?.off === false);
+    }
     /** Looks at the page and presses what has to be pressed. Cheap: it runs on every page change. */
     check() {
       this.followJoin();
@@ -289,7 +293,12 @@
         state.pressedAt = null;
         state.pressingSince = null;
       }
-      if (control.off || !control.ready || allowed?.(device) === false) {
+      const access = allowed ? allowed(device) : true;
+      if (!control.off && control.ready && access === void 0) {
+        state.offSince = null;
+        return Infinity;
+      }
+      if (control.off || !control.ready || !access) {
         if (!page.inCall()) {
           state.offSince = null;
           return Infinity;
@@ -343,31 +352,61 @@
     if (/^telemost\.(360\.)?yandex\.ru$/.test(hostname) && pathname.startsWith("/private-join/")) return telemostPage(win.document);
     return null;
   }
+  function permittedDevices(win) {
+    const granted = { camera: false, mic: false };
+    return {
+      allowed: (device) => granted[device],
+      start(guard) {
+        for (const device of DEVICES) {
+          const name = device === "mic" ? "microphone" : "camera";
+          win.navigator.permissions.query({ name }).then(
+            (status) => {
+              const update = () => {
+                granted[device] = status.state === "granted";
+                guard.check();
+              };
+              status.addEventListener("change", update);
+              update();
+            },
+            () => {
+              granted[device] = true;
+              guard.check();
+            }
+          );
+        }
+      }
+    };
+  }
+  var ASK_MS = 100;
+  var KIND = { camera: "videoinput", mic: "audioinput" };
+  function openedDevices(win) {
+    let opened = { camera: void 0, mic: void 0 };
+    return {
+      allowed: (device) => opened[device],
+      start(guard) {
+        const ask = async () => {
+          if (guard.waiting && DEVICES.some((d) => !opened[d])) {
+            try {
+              const devices = await win.navigator.mediaDevices.enumerateDevices();
+              const named = (device) => devices.some((d) => d.kind === KIND[device] && d.label !== "");
+              opened = { camera: named("camera"), mic: named("mic") };
+            } catch {
+              opened = { camera: false, mic: false };
+            }
+            guard.check();
+          }
+          if (DEVICES.some((d) => !opened[d])) setTimeout(() => void ask(), ASK_MS);
+        };
+        void ask();
+      }
+    };
+  }
   function startJoinOff(win) {
     const page = callPageOf(win);
     if (!page) return;
-    const asksBrowser = !/Firefox\//.test(win.navigator.userAgent);
-    const granted = { camera: !asksBrowser, mic: !asksBrowser };
-    const guard = new JoinOffGuard({ doc: win.document, page, allowed: (device) => granted[device] });
-    if (asksBrowser) {
-      for (const device of DEVICES) {
-        const name = device === "mic" ? "microphone" : "camera";
-        win.navigator.permissions.query({ name }).then(
-          (status) => {
-            const update = () => {
-              granted[device] = status.state === "granted";
-              guard.check();
-            };
-            status.addEventListener("change", update);
-            update();
-          },
-          () => {
-            granted[device] = true;
-            guard.check();
-          }
-        );
-      }
-    }
+    const access = /Firefox\//.test(win.navigator.userAgent) ? openedDevices(win) : permittedDevices(win);
+    const guard = new JoinOffGuard({ doc: win.document, page, allowed: access.allowed });
+    access.start(guard);
     const store = chrome.storage.local;
     const read = (late) => loadJoinOff(store).then(
       (settings) => guard.configure(settings, late),
