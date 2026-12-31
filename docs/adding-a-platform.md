@@ -26,6 +26,7 @@ interface AdapterContext {
   now(): number;                          // epoch ms
   sessionId(): string | null;
   notice(kind: PageNoticeKind, code?: number): void;  // tell the popup something about this page
+  soundMissing(missing: boolean, meetingCode?: string): void;  // the user is in a call that cannot be heard
   startSession(meta: { meeting_code: string; title?: string; url?: string }): string;
   endSession(reason: "left" | "page_closed" | "no_media" | "user_stop"): void;
 }
@@ -46,6 +47,7 @@ Events are listed in [protocol.md](protocol.md). The adapter uses these:
 | A mixed track | `recordTrack("lane0", "lane", track)`: several people share it, and the platform has to say who is audible on it. |
 | A server mix with a speaking signal | `recordTrack("mix", "lane", track, undefined, {signal, on_lag_ms, off_lag_ms})` (the `mixed` argument, `MixedSpec` in `shared/protocol.ts`; it becomes `stream_added.mixed`). `signal: "multi"` when the activity set may hold several people at once (Telemost's slot voice activity), `"single"` when it names at most one (Zoom's active speaker). `on_lag_ms` / `off_lag_ms` (0 to 10 000) say how late the signal turns on and off after the speech does; measure them live and keep them in a named constant. See [protocol.md](protocol.md). |
 | Something the user must know | `ctx.notice(kind, code?)`: a line in the popup for this page, posted at once, whatever the session phase. `kind` is one of `PAGE_NOTICES` in `shared/messages.ts` (`discord_dropped`, `zoom_blocked`); a new kind needs its `notice_<kind>` strings in `popup/i18n.ts` and a branch in `popup.ts`. |
+| A call you cannot hear | `ctx.soundMissing(true, code)` when the user is in the call's sound and you have had nothing to record for 10 to 15 s, `ctx.soundMissing(false)` when that is over. pleed then says «Cannot record» on the page, `!` on the toolbar icon and the reason in the popup. It works without a session, which is the case that matters: a platform changed its audio and the adapter noticed no call. Never report silence, a join page, a waiting room or a user who has not joined the sound; if the platform's quiet looks the same as a broken hook, do not report it. Only Zoom does this today. |
 | Who is audible on a lane | `emit({type: "activity", t, changes: [{stream, sources: [...]}]})`: the set of platform source ids audible on each stream **right now**, only on change (Meet: CSRCs as decimal strings). Convert platform clock readings to epoch ms (Meet: `performance.timeOrigin`). |
 | Who the participants are | `emit({type: "directory", t, entries: [{participant, name?, is_self?, sources?}]})`: an upsert; `sources` maps platform source ids to this participant, `is_self` marks you. Send it whenever the platform reveals or changes names. Unknown extra fields are kept. |
 | The title | `startSession({title})` and later `emit({type: "title", t, title})`. The title is also what the exclude list is matched against, so give it as early as you can. |
@@ -65,7 +67,7 @@ If the platform needs a different notion of "source", the vocabulary of `sources
 - **`MicFollower`** (`adapters/common/mic.ts`). Records the audio track a peer connection sends as the stream `mic`; a swapped microphone becomes `mic2`, `mic3`, and a mic that no sender carries any more is stopped. Call `reset()` when a session starts and `follow(senderAudioTrack(pcs, report))` every second while it is active.
 - **Page notices**: see `ctx.notice` above.
 - **Call frames in iframes.** Telemost runs the call in an iframe (`/private-join/<room>` inside `/j/<room>`), Zoom's PWA shell (`/wc/home`) runs the meeting in one. Register both content scripts with `all_frames: true` for the call frame's address only (not the shell's: `exclude_matches` in the manifest), and expect one core and relay per frame. The background is frame-aware (it remembers which frame a session belongs to), so the adapter needs nothing special; `matches()` must then pick the call frame by its path.
-- **Platform-specific hooks** stay in the adapter's folder: Zoom's `hookDataChannels` (reads only the label of `createDataChannel`), `hookAudioGraph` (fan-out from Zoom's playback node; never disconnects or replaces anything of the page's) and the `getUserMedia` observer. The same read-only rule applies: the original runs first with its own `this` and arguments, its return value and exceptions are the page's.
+- **Platform-specific hooks** stay in the adapter's folder: Zoom's `hookDataChannels` (reads only the label of `createDataChannel`), `hookAudioGraph` (fan-out from Zoom's playback node, before the page's volume control, whether it is connected to the output directly or through a `GainNode`; never disconnects or replaces anything of the page's) and the `getUserMedia` observer. The same read-only rule applies: the original runs first with its own `this` and arguments, its return value and exceptions are the page's.
 
 ## The three newer adapters, as references
 

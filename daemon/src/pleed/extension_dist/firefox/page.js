@@ -2461,6 +2461,7 @@
   var UNMUTED_LABEL = /^(?:mute(?!d)|(?:выключить|отключить)\s+(?:звук|микрофон)|(?:выкл|откл)\.?\s*(?:звук|микрофон))/i;
   var OTHERS_LABEL = /\b(?:all|everyone)\b|всем|всех|участник/i;
   var PARTICIPANTS_BUTTON_SELECTOR = '#participant button[aria-label], button[aria-label*="participants list" i]';
+  var NOT_A_NAME = '[role="alert"]';
   var NOT_TOOLBAR = '[class*="participants"], [class*="avatar"]';
   var SELF_SUFFIX = /\s*\((?:you|me|я)\)\s*$/i;
   var MEETING_PATH = /^\/wc\/(?:(\d+)\/(?:join|start)|join\/(\d+))\/?$/;
@@ -2472,6 +2473,7 @@
   function labelIn(scope) {
     for (const selector of NAME_SELECTORS) {
       for (const label of scope.querySelectorAll(selector)) {
+        if (label.querySelector(NOT_A_NAME) !== null) continue;
         const text = squash(label.textContent);
         if (text !== "") return text;
       }
@@ -2563,6 +2565,7 @@
   var CONTINUE_MS2 = 3e3;
   var NO_SIGNAL_MS = 1e4;
   var NO_SOUND_MS = 12e3;
+  var STAY_MS = 10 * 6e4;
   var BUTTON_GONE_MS = 3e3;
   var END_WAIT_MS4 = 5e3;
   var BACKLOG_MAX3 = 50;
@@ -3170,7 +3173,8 @@
       return [...this.pcs].some((pc) => pc.getReceivers().some((receiver) => receiver.track?.kind === "audio"));
     }
     /** With no conference socket to follow (none seen, or it closed before the session): over when no per-user track
-     *  and no playout is live for CONTINUE_MS. An open conference socket, or its pending continue, decides instead. */
+     *  and no playout is live for CONTINUE_MS (STAY_MS while people are still in the meeting around the user: leaving
+     *  the call's audio and joining it again is one recording). An open conference socket, or its pending continue, decides instead. */
     checkMedia() {
       const media = this.tap !== null || [...this.userTracks.values(), ...this.midTracks.values()].some(isLive);
       if (this.conferenceSockets.size > 0 || this.continueTimer !== null || media) {
@@ -3179,7 +3183,8 @@
       }
       const now = this.ctx.now();
       this.quietSince ??= now;
-      if (now - this.quietSince >= CONTINUE_MS2) this.end("left");
+      const inMeeting = (participantCount(this.doc) ?? 0) > 0;
+      if (now - this.quietSince >= (inMeeting ? STAY_MS : CONTINUE_MS2)) this.end("left");
     }
   };
   var userMediaWatchers = /* @__PURE__ */ new WeakMap();

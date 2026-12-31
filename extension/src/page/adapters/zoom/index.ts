@@ -42,6 +42,10 @@ export const CONTINUE_MS = 3000;
 export const NO_SIGNAL_MS = 10_000;
 /** The user has joined the call's sound and nothing of it can be recorded for this long: say so. */
 export const NO_SOUND_MS = 12_000;
+/** How long a session outlives its last sound while the page still shows the user in the meeting (they left the
+ *  call's audio, or it is being reconnected). Bounded: whether that page goes away when the host ends the
+ *  meeting has not been seen live. */
+export const STAY_MS = 10 * 60_000;
 /** The audio button must be missing this long before «in the call» is taken back (Zoom redraws its toolbar). */
 const BUTTON_GONE_MS = 3000;
 /** How long a new call waits for the core to finish closing the previous one. */
@@ -753,7 +757,8 @@ class ZoomSession {
   }
 
   /** With no conference socket to follow (none seen, or it closed before the session): over when no per-user track
-   *  and no playout is live for CONTINUE_MS. An open conference socket, or its pending continue, decides instead. */
+   *  and no playout is live for CONTINUE_MS (STAY_MS while people are still in the meeting around the user: leaving
+   *  the call's audio and joining it again is one recording). An open conference socket, or its pending continue, decides instead. */
   private checkMedia(): void {
     const media = this.tap !== null || [...this.userTracks.values(), ...this.midTracks.values()].some(isLive);
     if (this.conferenceSockets.size > 0 || this.continueTimer !== null || media) {
@@ -762,7 +767,8 @@ class ZoomSession {
     }
     const now = this.ctx.now();
     this.quietSince ??= now;
-    if (now - this.quietSince >= CONTINUE_MS) this.end("left");
+    const inMeeting = (participantCount(this.doc) ?? 0) > 0;
+    if (now - this.quietSince >= (inMeeting ? STAY_MS : CONTINUE_MS)) this.end("left");
   }
 }
 

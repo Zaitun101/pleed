@@ -27,6 +27,9 @@ export const UNMUTED_LABEL = /^(?:mute(?!d)|(?:выключить|отключи
 export const OTHERS_LABEL = /\b(?:all|everyone)\b|всем|всех|участник/i;
 // Seen live (Zoom web 7.3.0)
 export const PARTICIPANTS_BUTTON_SELECTOR = '#participant button[aria-label], button[aria-label*="participants list" i]';
+// While somebody connects their audio, Zoom writes that in place of their name («Test has connected audio»):
+// `<span role="alert">` where the name is `<span role="none">`. Seen live (Zoom web 7.3.0)
+const NOT_A_NAME = '[role="alert"]';
 // Footer-like containers that are not the meeting toolbar (participants panel, tile name footers).
 const NOT_TOOLBAR = '[class*="participants"], [class*="avatar"]';
 const SELF_SUFFIX = /\s*\((?:you|me|я)\)\s*$/i;
@@ -42,6 +45,7 @@ const withoutSelfSuffix = (text: string): string => text.replace(SELF_SUFFIX, ""
 function labelIn(scope: ParentNode): string {
   for (const selector of NAME_SELECTORS) {
     for (const label of scope.querySelectorAll(selector)) {
+      if (label.querySelector(NOT_A_NAME) !== null) continue;
       const text = squash(label.textContent);
       if (text !== "") return text;
     }

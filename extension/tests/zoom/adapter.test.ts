@@ -4,6 +4,7 @@ import {
   CONTINUE_MS,
   NO_SIGNAL_MS,
   NO_SOUND_MS,
+  STAY_MS,
   ZOOM_ASN_MIX,
   ZOOM_DOM_MIX,
   createZoomAdapter,
@@ -524,6 +525,34 @@ describe("zoom adapter: WASM (one mix + active speaker)", () => {
     gain.connect(new r.graph.classes.StreamSink(actx));
     expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2"]);
     expect(r.starts()).toHaveLength(1);
+  });
+
+  it("the call's audio left and joined again with no conference socket is one recording, however long the pause", async () => {
+    const r = rig();
+    r.wasmChannel();
+    const people = page(`<div id="participant"><button aria-label="open the participants list pane, 2 participants">p</button></div>`);
+    r.playback().worklet.disconnect();
+    await r.advance(STAY_MS - 5000);
+    r.playback();
+    expect(r.starts()).toHaveLength(1);
+    expect(r.ends()).toEqual([]);
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2"]);
+    people.remove();
+  });
+
+  it("a session with no sound ends: soon once the meeting is gone from the page, in STAY_MS if the page never says", async () => {
+    for (const gone of [true, false]) {
+      const r = rig();
+      r.wasmChannel();
+      const people = page(`<div id="participant"><button aria-label="open the participants list pane, 2 participants">p</button></div>`);
+      r.playback().worklet.disconnect();
+      await r.advance(60_000);
+      expect(r.ends()).toEqual([]);
+      if (gone) people.remove();
+      await r.advance(gone ? 2000 : STAY_MS - 60_000 + 2000);
+      expect(r.ends()).toMatchObject([{ reason: "left" }]);
+      people.remove();
+    }
   });
 
   it("a new playout after a gap is mix2", async () => {

@@ -263,6 +263,18 @@ describe("botWall", () => {
   });
 });
 
+describe("a tile that says its owner is connecting audio", () => {
+  // the markup of Zoom web 7.3.0
+  const tile = (role: string, text: string) =>
+    `<div class="speaker-active-container__wrap"><div class="video-avatar__avatar-footer" style="bottom: 0px;"><div class="video-avatar__avatar-footer--main"><span role="${role}" title="${text}">${text}</span></div></div></div>`;
+
+  it("is not taken for a name; the name itself is", () => {
+    expect(activeSpeakerName(root(tile("alert", "Пользователь Test подключил звук")))).toBeNull();
+    document.body.replaceChildren();
+    expect(activeSpeakerName(root(tile("none", "Test")))).toBe("Test");
+  });
+});
+
 describe("soundJoined", () => {
   it("true while the audio button offers mute or unmute, false while it offers to join, null without one", () => {
     for (const [label, joined] of [
