@@ -89,6 +89,7 @@
   var BRIDGE_TAG = "pleed/1";
   var RECORDER_STOP_TIMEOUT_MS = 1500;
   var MAX_CHUNK_BASE64 = 2 * 1024 * 1024;
+  var MAX_MEETING_CODE = 200;
   var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var isMillis2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   var isSession = (v) => typeof v === "string" && SESSION_ID_RE.test(v);
@@ -116,6 +117,10 @@
         if (typeof kind !== "string" || !PAGE_NOTICES.includes(kind)) return null;
         if (code === void 0) return { type: "notice", kind };
         return typeof code === "number" && Number.isInteger(code) && code >= 0 && code <= 65535 ? { type: "notice", kind, code } : null;
+      }
+      case "sound": {
+        const { missing, meeting_code } = data;
+        return typeof missing === "boolean" && typeof meeting_code === "string" && meeting_code.length <= MAX_MEETING_CODE ? { type: "sound", missing, meeting_code } : null;
       }
       default:
         return null;
@@ -481,7 +486,8 @@
     svg.append(square, bars);
     return svg;
   }
-  var RING = "0 0 0 3px rgba(99,102,241,0.35)";
+  var INDIGO_RGB = "99,102,241";
+  var RING = `0 0 0 3px rgba(${INDIGO_RGB},0.35)`;
   var RESTING_SHADOW = `0 18px 48px rgba(0,0,0,0.5), ${RING}`;
   var SLIDE_MS = 220;
   function mediaMatches(doc, query) {
@@ -492,7 +498,7 @@
     }
   }
   var prefersReducedMotion = (doc) => mediaMatches(doc, "(prefers-reduced-motion: reduce)");
-  function animateIn(doc, host, box) {
+  function animateIn(doc, host, box, rgb = INDIGO_RGB) {
     if (prefersReducedMotion(doc)) return;
     if (typeof host.animate !== "function") return;
     host.animate(
@@ -504,19 +510,14 @@
     );
     box.animate(
       [
-        { boxShadow: "0 18px 48px rgba(0,0,0,0.5), 0 0 0 3px rgba(99,102,241,0.75)" },
-        { boxShadow: "0 18px 48px rgba(0,0,0,0.5), 0 0 0 16px rgba(99,102,241,0)" }
+        { boxShadow: `0 18px 48px rgba(0,0,0,0.5), 0 0 0 3px rgba(${rgb},0.75)` },
+        { boxShadow: `0 18px 48px rgba(0,0,0,0.5), 0 0 0 16px rgba(${rgb},0)` }
       ],
       { duration: 1e3, iterations: 3, delay: SLIDE_MS, easing: "ease-out" }
     );
   }
-  function showConsentBanner(options) {
-    const { doc } = options;
-    const lang = pickLang(options.language);
-    const text = TEXT[lang];
-    const platform = bannerPlatformName(options.platform, lang);
-    const inPlatform = platformAfterPreposition(options.platform, lang);
-    const host = styled(doc, "div", {
+  function bannerHost(doc) {
+    return styled(doc, "div", {
       position: "fixed",
       top: "16px",
       left: "50%",
@@ -525,6 +526,30 @@
       maxWidth: "calc(100vw - 32px)",
       zIndex: "2147483647"
     });
+  }
+  function islandBox(doc, boxShadow) {
+    const box = styled(doc, "div", {
+      boxSizing: "border-box",
+      width: "100%",
+      padding: "12px 12px 12px 14px",
+      background: "rgba(22,22,28,0.86)",
+      color: "#ffffff",
+      font: "15px/1.35 system-ui, -apple-system, sans-serif",
+      border: "1px solid rgba(255,255,255,0.1)",
+      borderRadius: "26px",
+      boxShadow
+    });
+    box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
+    box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
+    return box;
+  }
+  function showConsentBanner(options) {
+    const { doc } = options;
+    const lang = pickLang(options.language);
+    const text = TEXT[lang];
+    const platform = bannerPlatformName(options.platform, lang);
+    const inPlatform = platformAfterPreposition(options.platform, lang);
+    const host = bannerHost(doc);
     try {
       return build(options, host, text, platform, inPlatform);
     } catch (error) {
@@ -537,19 +562,7 @@
     const root = host.attachShadow({ mode: "closed" });
     const motion = !prefersReducedMotion(doc);
     const forced = mediaMatches(doc, "(forced-colors: active)");
-    const box = styled(doc, "div", {
-      boxSizing: "border-box",
-      width: "100%",
-      padding: "12px 12px 12px 14px",
-      background: "rgba(22,22,28,0.86)",
-      color: "#ffffff",
-      font: "15px/1.35 system-ui, -apple-system, sans-serif",
-      border: "1px solid rgba(255,255,255,0.1)",
-      borderRadius: "26px",
-      boxShadow: RESTING_SHADOW
-    });
-    box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
-    box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
+    const box = islandBox(doc, RESTING_SHADOW);
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", text.question(inPlatform));
     let decided = false;
@@ -704,6 +717,64 @@
     return { host, root, close };
   }
 
+  // src/content/alert.ts
+  var AMBER_RGB = "249,171,0";
+  var GAP_PX = 12;
+  var TEXT2 = {
+    en: {
+      title: "Cannot record",
+      body: (platform) => `You are in a call in ${platform}, but pleed does not hear it. Reload the tab and join again. If that does not help, record this call another way.`,
+      dismiss: "Got it"
+    },
+    ru: {
+      title: "\u041D\u0435 \u043C\u043E\u0433\u0443 \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C",
+      body: (platform) => `\u0412\u044B \u0432 \u0441\u043E\u0437\u0432\u043E\u043D\u0435 \u0432 ${platform}, \u043D\u043E pleed \u0435\u0433\u043E \u043D\u0435 \u0441\u043B\u044B\u0448\u0438\u0442. \u041F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0438 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0441\u043D\u043E\u0432\u0430. \u0415\u0441\u043B\u0438 \u043D\u0435 \u043F\u043E\u043C\u043E\u0436\u0435\u0442, \u0437\u0430\u043F\u0438\u0448\u0438\u0442\u0435 \u044D\u0442\u043E\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u0434\u0440\u0443\u0433\u0438\u043C \u0441\u043F\u043E\u0441\u043E\u0431\u043E\u043C.`,
+      dismiss: "\u041F\u043E\u043D\u044F\u0442\u043D\u043E"
+    }
+  };
+  function showNoSoundAlert(options) {
+    const { doc } = options;
+    const lang = pickLang(options.language);
+    const text = TEXT2[lang];
+    const host = bannerHost(doc);
+    if (options.below?.isConnected) host.style.top = `${Math.round(options.below.getBoundingClientRect().bottom) + GAP_PX}px`;
+    const root = host.attachShadow({ mode: "closed" });
+    const close = () => host.remove();
+    const box = islandBox(doc, `0 18px 48px rgba(0,0,0,0.5), 0 0 0 3px rgba(${AMBER_RGB},0.6)`);
+    box.setAttribute("role", "alert");
+    const row = styled(doc, "div", { display: "flex", alignItems: "center", gap: "12px" });
+    const words = styled(doc, "div", { flex: "1 1 auto", minWidth: "0" });
+    const title = styled(doc, "div", { fontSize: "17px", fontWeight: "650", lineHeight: "1.2", color: `rgb(${AMBER_RGB})` });
+    title.textContent = text.title;
+    const body = styled(doc, "div", { marginTop: "4px", fontSize: "13.5px", lineHeight: "1.35", color: "rgba(255,255,255,0.85)" });
+    body.textContent = text.body(platformAfterPreposition(options.platform, lang));
+    words.append(title, body);
+    const dismiss = styled(doc, "button", {
+      flex: "none",
+      height: "44px",
+      padding: "0 18px",
+      border: "0",
+      borderRadius: "999px",
+      background: "rgba(255,255,255,0.12)",
+      color: "#ffffff",
+      font: "inherit",
+      fontWeight: "650",
+      cursor: "pointer"
+    });
+    dismiss.type = "button";
+    dismiss.textContent = text.dismiss;
+    dismiss.addEventListener("click", close);
+    row.append(logoMark(doc), words, dismiss);
+    box.append(row);
+    root.append(box);
+    (doc.body ?? doc.documentElement).append(host);
+    try {
+      animateIn(doc, host, box, AMBER_RGB);
+    } catch {
+    }
+    return { host, root, close };
+  }
+
   // src/content/relay.ts
   var MAX_BUFFER_MS = 10 * 60 * 1e3;
   var TITLE_WAIT_MS = 1e4;
@@ -732,10 +803,16 @@
     win;
     runtime;
     showBanner;
+    showAlert;
     log;
     platform = null;
     session = null;
+    /** The recording's own state, and what the background was last told (`blocked` goes over it). */
+    callState = null;
     tabState = null;
+    /** The user is in a call whose sound the page cannot reach, and pleed was meant to record it. */
+    noSound = false;
+    alert = null;
     /** The last notice the page posted: for the popup only, never forwarded. */
     notice = null;
     /** The extension was reloaded under this page: nothing can be sent any more. */
@@ -757,6 +834,7 @@
       this.win = deps.win;
       this.runtime = deps.runtime;
       this.showBanner = deps.showBanner ?? showConsentBanner;
+      this.showAlert = deps.showAlert ?? showNoSoundAlert;
       this.log = deps.log ?? ((...args) => console.warn("[pleed]", ...args));
     }
     start() {
@@ -776,7 +854,7 @@
         } else if (command?.kind === "page_session") sendResponse(this.pageSession());
         else if (command?.kind === "record_start") {
           const ok = this.recordStart();
-          if (owns) sendResponse({ ok });
+          if (owns || this.noSound) sendResponse(ok ? { ok } : { ok, reason: this.refusal() });
         } else if (command?.kind === "record_stop") {
           const ok = this.recordStop();
           if (owns) sendResponse({ ok });
@@ -792,8 +870,11 @@
       const state = this.pageState();
       const session = this.session;
       const notice = this.notice && Date.now() - this.notice.at < NOTICE_TTL_MS ? { notice: this.notice } : {};
-      if (state === "recording" && session) return { platform, state, title: session.title, startedAt: session.bufferedFrom, ...notice };
-      return { platform, state, ...notice };
+      const extra = { ...notice, ...this.noSound ? { noSound: true } : {} };
+      if (state === "recording" && session) {
+        return { platform, state, session: session.id, title: session.title, startedAt: session.bufferedFrom, ...extra };
+      }
+      return { platform, state, ...extra };
     }
     /** For the background after the tab loaded something: the session this document owns (in any
      *  phase: a closed one may still have its end in the send queue) and the badge state. */
@@ -827,6 +908,12 @@
       this.goLive(session);
       return true;
     }
+    /** Why `recordStart` said no. */
+    refusal() {
+      if (this.noSound) return "no_sound";
+      const session = this.session;
+      return session === null || session.why === "ended" ? "no_call" : "closed";
+    }
     /** Popup «Stop». */
     recordStop() {
       const session = this.session;
@@ -856,6 +943,8 @@
         case "stopped":
           if (this.session?.id === message.session && this.session.phase === "stopping") this.finishStop(this.session);
           return;
+        case "sound":
+          return message.missing ? this.onSoundMissing(message.meeting_code) : this.clearNoSound();
         case "notice":
           this.notice = { kind: message.kind, ...message.code === void 0 ? {} : { code: message.code }, at: Date.now() };
       }
@@ -897,6 +986,38 @@
       if (!this.applyConfig(session, config)) return this.deny(session, session.why ?? "unpaired");
       this.startBuffering(session, event);
       this.armTitleWait(session);
+    }
+    // ---- a call that cannot be heard ----------------------------------------------------
+    /** The user is in a call and the page cannot reach its sound. Said out loud unless this call was not
+     *  going to be recorded anyway: not paired, platform off, excluded, or the user already said no. In
+     *  `manual` mode nobody expects a recording until they press the button, so only the popup knows. */
+    async onSoundMissing(code) {
+      const refused = () => this.session?.phase === "closed" && this.session.why !== "ended";
+      if (this.noSound || !this.platform || refused()) return;
+      const config = await this.fetchConfig();
+      if (this.dead || config === null || refused()) return;
+      const entry = config === "unknown" ? void 0 : config.platforms[this.platform];
+      if (config !== "unknown" && (!config.paired || !entry?.enabled || isExcluded(config.exclude, code))) return;
+      this.noSound = true;
+      if (entry?.start === "manual" && this.callState !== "recording") return;
+      this.setTabState(this.callState);
+      try {
+        this.alert = this.showAlert({
+          doc: this.win.document,
+          language: this.win.navigator.language,
+          platform: this.platform,
+          below: this.session?.banner?.host
+        });
+      } catch (error) {
+        this.log("no-sound alert failed", error);
+      }
+    }
+    clearNoSound() {
+      if (!this.noSound) return;
+      this.noSound = false;
+      this.alert?.close();
+      this.alert = null;
+      this.setTabState(this.callState);
     }
     /** Takes the config's mode and exclude list; false (with `why` set) when the call must not be
      *  recorded at all: not paired, platform off, or excluded by its code or title. */
@@ -1079,6 +1200,7 @@
       session.phase = "closed";
       session.why = why;
       if (stopPage) this.toPage({ cmd: "stop", session: session.id });
+      if (why !== "ended") this.clearNoSound();
       this.setTabState(null);
     }
     clearTimers(session) {
@@ -1086,6 +1208,7 @@
       session.timers = [];
     }
     onPageHide() {
+      this.clearNoSound();
       const session = this.session;
       if (!session) return;
       if (session.phase === "live" || session.phase === "stopping") {
@@ -1097,7 +1220,9 @@
     forwardEvent(session, event) {
       this.send({ kind: "events", session: session.id, events: [event] });
     }
-    setTabState(state) {
+    setTabState(call) {
+      this.callState = call;
+      const state = this.noSound ? "blocked" : call;
       if (this.tabState === state) return;
       this.tabState = state;
       this.send({ kind: "tab_state", state });
@@ -1178,6 +1303,8 @@
       if (this.retryTimer !== null) clearTimeout(this.retryTimer);
       this.retryTimer = null;
       this.log("pleed: the extension was reloaded; recording of this page stopped. Reload the page.", reason);
+      this.alert?.close();
+      this.alert = null;
       const session = this.session;
       if (session && session.phase !== "closed") {
         this.clearTimers(session);

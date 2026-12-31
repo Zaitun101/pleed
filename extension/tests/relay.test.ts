@@ -202,9 +202,9 @@ describe("status for the popup", () => {
   it("a recording reports the meeting title and when it started (the popup's timer)", async () => {
     const rig = makeRig({ mode: "always" });
     const startedAt = Date.now();
-    await rig.join("Design review");
+    const session = await rig.join("Design review");
     await vi.advanceTimersByTimeAsync(5000);
-    expect(rig.relay.status()).toEqual({ platform: "meet", state: "recording", title: "Design review", startedAt });
+    expect(rig.relay.status()).toEqual({ platform: "meet", state: "recording", session, title: "Design review", startedAt });
   });
 
   it("an excluded meeting does not report its title", async () => {
@@ -773,5 +773,124 @@ describe("popup commands in a frame with nothing to say", () => {
     await vi.advanceTimersByTimeAsync(0);
     const status = t.relay.status()!;
     expect(status).toMatchObject({ platform: "meet", state: "recording", title: "Weekly", notice: { kind: "discord_dropped", code: 4006 } });
+  });
+});
+
+describe("a call whose sound cannot be reached", () => {
+  const states = (rig: ReturnType<typeof makeRig>) => rig.runtime.forwarded.flatMap((m) => (m.kind === "tab_state" ? [m.state] : []));
+  const missing = async (rig: ReturnType<typeof makeRig>, value = true, code = "abc-defg-hij") => {
+    rig.page.ctx().soundMissing(value, code);
+    await rig.flush();
+  };
+  const open = (rig: ReturnType<typeof makeRig>) => rig.alerts.filter((a) => !a.closed).length;
+
+  it.each(["always", "ask"])("%s: said on the page, in the badge and in the popup, with no session at all", async (mode) => {
+    const rig = makeRig({ mode });
+    await missing(rig);
+    expect(rig.alerts).toMatchObject([{ options: { platform: "meet" }, closed: false }]);
+    expect(states(rig)).toEqual(["blocked"]);
+    expect(rig.relay.status()).toEqual({ platform: "meet", state: "idle", noSound: true });
+    expect(rig.runtime.command({ kind: "record_start" })).toEqual({ ok: false, reason: "no_sound" });
+  });
+
+  it("goes away when the sound is found; the recording's own state comes back", async () => {
+    const rig = makeRig();
+    await rig.join("Weekly");
+    await missing(rig);
+    expect(states(rig)).toEqual(["recording", "blocked"]);
+    await missing(rig, false);
+    expect(open(rig)).toBe(0);
+    expect(states(rig)).toEqual(["recording", "blocked", "recording"]);
+    expect(rig.relay.status()).not.toHaveProperty("noSound");
+  });
+
+  it("the consent prompt that appears meanwhile stays under blocked, and is there when the sound is back", async () => {
+    const rig = makeRig({ mode: "ask" });
+    await missing(rig);
+    await rig.join("Weekly");
+    expect(rig.banners).toHaveLength(1);
+    expect(states(rig)).toEqual(["blocked"]);
+    await missing(rig, false);
+    expect(states(rig)).toEqual(["blocked", "consent"]);
+  });
+
+  it("found again while the background was being asked: no warning stays", async () => {
+    const rig = makeRig();
+    const config = rig.runtime.config;
+    let answer: (value: unknown) => void = () => undefined;
+    rig.runtime.sendMessage = () => new Promise((resolve) => (answer = resolve));
+    await missing(rig);
+    await missing(rig, false);
+    answer(config);
+    await rig.flush();
+    expect(open(rig)).toBe(0);
+    expect(rig.relay.status()).not.toHaveProperty("noSound");
+  });
+
+  it("manual: nobody expects a recording, so only the popup knows; recording by hand shows it", async () => {
+    const rig = makeRig({ mode: "manual" });
+    await missing(rig);
+    expect(rig.alerts).toHaveLength(0);
+    expect(states(rig)).toEqual([]);
+    expect(rig.relay.status()).toMatchObject({ noSound: true });
+    await rig.join("Weekly");
+    expect(rig.runtime.command({ kind: "record_start" })).toEqual({ ok: true });
+    expect(states(rig)).toEqual(["blocked"]);
+  });
+
+  it.each([
+    ["not paired", { paired: false }],
+    ["the platform is off", { enabled: false }],
+    ["excluded by its code", { exclude: ["abc-defg"] }],
+  ])("quiet when the call would not be recorded anyway: %s", async (_name, options) => {
+    const rig = makeRig(options);
+    await missing(rig);
+    expect(rig.alerts).toHaveLength(0);
+    expect(states(rig)).toEqual([]);
+    expect(rig.relay.status()).not.toHaveProperty("noSound");
+  });
+
+  it("quiet after the user said no or stopped it, and it takes a shown warning away", async () => {
+    const declined = makeRig({ mode: "ask" });
+    await declined.join("Weekly");
+    declined.banners[0]!.options.onDecision({ decision: "no", always: false });
+    await declined.flush();
+    await missing(declined);
+    expect(declined.alerts).toHaveLength(0);
+    expect(declined.runtime.command({ kind: "record_start" })).toEqual({ ok: false, reason: "closed" });
+
+    const stopped = makeRig();
+    await stopped.join("Weekly");
+    await missing(stopped);
+    expect(open(stopped)).toBe(1);
+    stopped.runtime.command({ kind: "record_stop" });
+    await vi.advanceTimersByTimeAsync(STOP_ACK_TIMEOUT_MS);
+    expect(open(stopped)).toBe(0);
+    expect(states(stopped).at(-1)).toBeNull();
+  });
+
+  it("no answer from the background is not a no: the warning is shown", async () => {
+    const rig = makeRig({ config: "fail" });
+    await missing(rig);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open(rig)).toBe(1);
+  });
+
+  it("the page going away takes it with it", async () => {
+    const rig = makeRig();
+    await missing(rig);
+    rig.win.fire("pagehide");
+    expect(open(rig)).toBe(0);
+    expect(states(rig).at(-1)).toBeNull();
+  });
+
+  it("a page that cannot build the banner still tells the badge and the popup", async () => {
+    const t = bareRelay("always", "meet");
+    const relay = new Relay({ win: t.win, runtime: t.runtime, log: () => undefined, showAlert: () => { throw new Error("no body"); } });
+    relay.start();
+    t.win.postMessage(toRelay({ type: "hello", platform: "meet" } as never));
+    t.win.postMessage(toRelay({ type: "sound", missing: true, meeting_code: "" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.runtime.forwarded).toContainEqual({ kind: "tab_state", state: "blocked" });
   });
 });

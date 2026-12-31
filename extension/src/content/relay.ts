@@ -9,6 +9,8 @@
  *     chunks wait in memory, for at most 10 minutes;
  *   - applies the exclude list of the config;
  *   - drives the toolbar badge through `tab_state`;
+ *   - says «cannot record» (on the page, in the badge, in the popup) when the page reports that the user
+ *     is in a call whose sound it cannot reach;
  *   - passes popup commands (`record_start` / `record_stop` / `page_status`) to the page logic,
  *     and answers the background's `page_session`, only from the extension itself
  *     (`isTrustedPageCommand`).
@@ -21,12 +23,14 @@ import { RECORDER_STOP_TIMEOUT_MS, parsePageMessage, toPage, type PageToRelay, t
 import {
   isTrustedPageCommand,
   type ChunkMessage,
+  type CommandReply,
   type ConfigReply,
   type MessageSender,
   type PageNotice,
   type PageSessionReply,
   type PageState,
   type PageStatus,
+  type RecordRefusal,
   type TabState,
   type ToBackground,
   type ToPage,
@@ -34,6 +38,7 @@ import {
 import { platformHasTitle, type Consent, type EndReason, type ProtocolEvent, type SessionStart, type StartMode } from "../shared/protocol";
 import { splitBySize } from "../shared/batches";
 import { startJoinOff } from "./join-off";
+import { showNoSoundAlert, type AlertBanner, type AlertOptions } from "./alert";
 import { showConsentBanner, type Banner, type BannerOptions } from "./consent";
 
 /** How long audio and events may wait for a decision. */
@@ -94,6 +99,7 @@ export interface RelayDeps {
   win: RelayWindow;
   runtime: RelayRuntime;
   showBanner?: (options: BannerOptions) => Banner;
+  showAlert?: (options: AlertOptions) => AlertBanner;
   log?: (...args: unknown[]) => void;
 }
 
@@ -165,10 +171,16 @@ export class Relay {
   private readonly win: RelayWindow;
   private readonly runtime: RelayRuntime;
   private readonly showBanner: (options: BannerOptions) => Banner;
+  private readonly showAlert: (options: AlertOptions) => AlertBanner;
   private readonly log: (...args: unknown[]) => void;
   private platform: string | null = null;
   private session: Session | null = null;
+  /** The recording's own state, and what the background was last told (`blocked` goes over it). */
+  private callState: "recording" | "consent" | null = null;
   private tabState: TabState | null = null;
+  /** The user is in a call whose sound the page cannot reach, and pleed was meant to record it. */
+  private noSound = false;
+  private alert: AlertBanner | null = null;
   /** The last notice the page posted: for the popup only, never forwarded. */
   private notice: PageNotice | null = null;
   /** The extension was reloaded under this page: nothing can be sent any more. */
@@ -191,6 +203,7 @@ export class Relay {
     this.win = deps.win;
     this.runtime = deps.runtime;
     this.showBanner = deps.showBanner ?? showConsentBanner;
+    this.showAlert = deps.showAlert ?? showNoSoundAlert;
     this.log = deps.log ?? ((...args) => console.warn("[pleed]", ...args));
   }
 
@@ -213,10 +226,11 @@ export class Relay {
       } else if (command?.kind === "page_session") sendResponse(this.pageSession());
       else if (command?.kind === "record_start") {
         const ok = this.recordStart();
-        if (owns) sendResponse({ ok });
+        // A frame whose user is in a call it cannot hear has no session, but knows why.
+        if (owns || this.noSound) sendResponse((ok ? { ok } : { ok, reason: this.refusal() }) satisfies CommandReply);
       } else if (command?.kind === "record_stop") {
         const ok = this.recordStop();
-        if (owns) sendResponse({ ok });
+        if (owns) sendResponse({ ok } satisfies CommandReply);
       }
       return false;
     });
@@ -231,9 +245,12 @@ export class Relay {
     const state = this.pageState();
     const session = this.session;
     const notice = this.notice && Date.now() - this.notice.at < NOTICE_TTL_MS ? { notice: this.notice } : {};
+    const extra = { ...notice, ...(this.noSound ? { noSound: true as const } : {}) };
     // Title and start only for a recording: it passed the exclude check, so its title is fine to show.
-    if (state === "recording" && session) return { platform, state, title: session.title, startedAt: session.bufferedFrom, ...notice };
-    return { platform, state, ...notice };
+    if (state === "recording" && session) {
+      return { platform, state, session: session.id, title: session.title, startedAt: session.bufferedFrom, ...extra };
+    }
+    return { platform, state, ...extra };
   }
 
   /** For the background after the tab loaded something: the session this document owns (in any
@@ -269,6 +286,13 @@ export class Relay {
     if (session.phase !== "pending") return false;
     this.goLive(session);
     return true;
+  }
+
+  /** Why `recordStart` said no. */
+  private refusal(): RecordRefusal {
+    if (this.noSound) return "no_sound";
+    const session = this.session;
+    return session === null || session.why === "ended" ? "no_call" : "closed";
   }
 
   /** Popup «Stop». */
@@ -308,6 +332,8 @@ export class Relay {
       case "stopped":
         if (this.session?.id === message.session && this.session.phase === "stopping") this.finishStop(this.session);
         return;
+      case "sound":
+        return message.missing ? this.onSoundMissing(message.meeting_code) : this.clearNoSound();
       case "notice":
         this.notice = { kind: message.kind, ...(message.code === undefined ? {} : { code: message.code }), at: Date.now() };
     }
@@ -354,6 +380,42 @@ export class Relay {
     if (!this.applyConfig(session, config)) return this.deny(session, session.why ?? "unpaired");
     this.startBuffering(session, event);
     this.armTitleWait(session);
+  }
+
+  // ---- a call that cannot be heard ----------------------------------------------------
+
+  /** The user is in a call and the page cannot reach its sound. Said out loud unless this call was not
+   *  going to be recorded anyway: not paired, platform off, excluded, or the user already said no. In
+   *  `manual` mode nobody expects a recording until they press the button, so only the popup knows. */
+  private async onSoundMissing(code: string): Promise<void> {
+    const refused = () => this.session?.phase === "closed" && this.session.why !== "ended";
+    if (this.noSound || !this.platform || refused()) return;
+    const config = await this.fetchConfig();
+    if (this.dead || config === null || refused()) return; // the user may have said no while we asked
+    // No answer from the background is not a «no»: a missed recording is worse than a needless warning.
+    const entry = config === "unknown" ? undefined : config.platforms[this.platform];
+    if (config !== "unknown" && (!config.paired || !entry?.enabled || isExcluded(config.exclude, code))) return;
+    this.noSound = true;
+    if (entry?.start === "manual" && this.callState !== "recording") return;
+    this.setTabState(this.callState);
+    try {
+      this.alert = this.showAlert({
+        doc: this.win.document,
+        language: this.win.navigator.language,
+        platform: this.platform,
+        below: this.session?.banner?.host,
+      });
+    } catch (error) {
+      this.log("no-sound alert failed", error); // the badge and the popup still say it
+    }
+  }
+
+  private clearNoSound(): void {
+    if (!this.noSound) return;
+    this.noSound = false;
+    this.alert?.close();
+    this.alert = null;
+    this.setTabState(this.callState);
   }
 
   /** Takes the config's mode and exclude list; false (with `why` set) when the call must not be
@@ -564,6 +626,7 @@ export class Relay {
     session.phase = "closed";
     session.why = why;
     if (stopPage) this.toPage({ cmd: "stop", session: session.id });
+    if (why !== "ended") this.clearNoSound(); // the user (or a setting) said this call is not recorded
     this.setTabState(null);
   }
 
@@ -573,6 +636,7 @@ export class Relay {
   }
 
   private onPageHide(): void {
+    this.clearNoSound();
     const session = this.session;
     if (!session) return;
     if (session.phase === "live" || session.phase === "stopping") {
@@ -587,7 +651,9 @@ export class Relay {
     this.send({ kind: "events", session: session.id, events: [event] });
   }
 
-  private setTabState(state: TabState | null): void {
+  private setTabState(call: "recording" | "consent" | null): void {
+    this.callState = call;
+    const state: TabState | null = this.noSound ? "blocked" : call;
     if (this.tabState === state) return;
     this.tabState = state;
     this.send({ kind: "tab_state", state });
@@ -675,6 +741,8 @@ export class Relay {
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.log("pleed: the extension was reloaded; recording of this page stopped. Reload the page.", reason);
+    this.alert?.close();
+    this.alert = null;
     const session = this.session;
     if (session && session.phase !== "closed") {
       this.clearTimers(session);

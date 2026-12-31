@@ -108,3 +108,15 @@ describe("page notices on the bridge", () => {
     expect(parsePageMessage(notice({ kind: "__proto__" }))).toBeNull();
   });
 });
+
+describe("sound missing on the bridge", () => {
+  const sound = (fields: Record<string, unknown>) => ({ __ct: BRIDGE_TAG, from: "page", type: "sound", ...fields });
+
+  it("passes a boolean with a short meeting code, nothing else", () => {
+    expect(parsePageMessage(sound({ missing: true, meeting_code: "123", extra: 1 }))).toEqual({ type: "sound", missing: true, meeting_code: "123" });
+    expect(parsePageMessage(sound({ missing: false, meeting_code: "" }))).toEqual({ type: "sound", missing: false, meeting_code: "" });
+    expect(parsePageMessage(sound({ missing: "yes", meeting_code: "" }))).toBeNull();
+    expect(parsePageMessage(sound({ missing: true }))).toBeNull();
+    expect(parsePageMessage(sound({ missing: true, meeting_code: "x".repeat(201) }))).toBeNull();
+  });
+});

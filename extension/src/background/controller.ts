@@ -80,6 +80,10 @@ const ENDED_SESSIONS_MAX = 50;
  *  to ask about it. Only events that open an open session set it, so a late message from a frame
  *  being torn down, or a top-frame relay's `tab_state`, never redirects the check. */
 const SESSION_FRAMES = "sessionFrames";
+/** Sessions the daemon has stored audio of (oldest first, bounded). REC is shown for these only: a session
+ *  that merely started proves nothing about sound arriving. */
+const AUDIO_SESSIONS = "audioSessions";
+const AUDIO_SESSIONS_MAX = 50;
 /** The missing host permissions as last computed, and the origins granted since (so the hint
  *  «reload the call tabs» survives the popup closing during the browser's permission prompt and a
  *  background restart). */
@@ -97,6 +101,7 @@ export class Controller {
   private sessionFrames: Record<string, number>;
   private missing: string[];
   private reload: string[];
+  private audioSessions: string[] = [];
   private updateReady = false;
   private permSeq = 0;
   private notBefore = 0; // no upload attempt before this time (backoff)
@@ -137,7 +142,7 @@ export class Controller {
     const [auth, config, stored] = await Promise.all([
       loadAuth(deps.local),
       loadConfig(deps.local),
-      deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY]),
+      deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY, AUDIO_SESSIONS]),
     ]);
     const tabs = (stored[TAB_STATES] ?? {}) as Record<string, TabState>;
     const open = (stored[OPEN_SESSIONS] ?? {}) as Record<string, string[]>;
@@ -149,6 +154,8 @@ export class Controller {
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : []);
     const controller = new Controller(deps, auth, config, tabs, daemon, open, ended, frames, strings(stored[MISSING_ORIGINS]), strings(stored[RELOAD_ORIGINS]));
     controller.updateReady = stored[UPDATE_READY] === true;
+    controller.audioSessions = strings(stored[AUDIO_SESSIONS]);
+    deps.outbox.onAudioStored = (sid) => void controller.audioStored(sid).catch((error) => console.warn("pleed: audio state not saved:", error));
     await controller.refreshPermissions(false);
     await controller.render();
     return controller;
@@ -241,7 +248,8 @@ export class Controller {
       daemon: this.daemon,
       paired: this.auth.token !== null,
       lostAudio: this.deps.outbox.lostAudioSessions().length > 0,
-      recording: Object.values(this.tabs).includes("recording"),
+      recording: this.recordingTabs().stored,
+      audioSessions: this.audioSessions,
       pendingBytes: this.deps.outbox.bytes(),
       pendingItems: this.deps.outbox.pendingCount(),
       droppedItems: this.deps.outbox.droppedCount(),
@@ -333,7 +341,8 @@ export class Controller {
   }
 
   private async updateWhenIdle(): Promise<void> {
-    if (!this.updateReady || Object.keys(this.tabs).length > 0 || Object.keys(this.openSessions).length > 0) return;
+    // A blocked tab records nothing (and the update may be what it needs), so it does not hold one back.
+    if (!this.updateReady || Object.values(this.tabs).some((state) => state !== "blocked") || Object.keys(this.openSessions).length > 0) return;
     this.updateReady = false; // once: the reload ends this instance
     await this.deps.session.set({ [UPDATE_READY]: false });
     this.deps.applyUpdate?.();
@@ -370,6 +379,21 @@ export class Controller {
     else this.tabs[String(tabId)] = state;
     await this.deps.session.set({ [TAB_STATES]: this.tabs });
     await this.render();
+  }
+
+  /** The daemon has audio of this session: from now on its tab may show REC. */
+  private async audioStored(sid: string): Promise<void> {
+    if (this.audioSessions.includes(sid)) return;
+    this.audioSessions = [...this.audioSessions, sid].slice(-AUDIO_SESSIONS_MAX);
+    await this.deps.session.set({ [AUDIO_SESSIONS]: this.audioSessions });
+    await this.render();
+  }
+
+  /** The tabs that say they record, split by whether the daemon has audio of their session. */
+  private recordingTabs(): { stored: boolean; starting: boolean } {
+    const tabs = Object.keys(this.tabs).filter((tab) => this.tabs[tab] === "recording");
+    const stored = tabs.filter((tab) => (this.openSessions[tab] ?? []).some((sid) => this.audioSessions.includes(sid)));
+    return { stored: stored.length > 0, starting: stored.length < tabs.length };
   }
 
   /** The tab was closed: its state goes, and a session it never ended gets `session_end page_closed`
@@ -429,7 +453,7 @@ export class Controller {
     const answers = replies.flatMap(({ frame, reply }) => (isPageSessionReply(reply) ? [{ frame, reply }] : []));
     if (answers.length === 0) return this.forgetTab(tabId);
     const states = answers.map(({ reply }) => reply.tabState);
-    const state = states.includes("recording") ? "recording" : states.includes("consent") ? "consent" : null;
+    const state = (["blocked", "recording", "consent"] as const).find((s) => states.includes(s)) ?? null;
     if ((this.tabs[String(tabId)] ?? null) !== state) await this.setTabState(tabId, state);
     const kept = new Set(answers.flatMap(({ reply }) => (reply.session === null ? [] : [reply.session])));
     // A session ends unless the frame that owns it answered and still owns it.
@@ -509,12 +533,15 @@ export class Controller {
 
   private async render(): Promise<void> {
     const states = Object.values(this.tabs);
+    const { stored, starting } = this.recordingTabs();
     await this.deps.render(
       badgeFor(
         {
           daemon: this.daemon,
           lostAudio: this.deps.outbox.lostAudioSessions().length > 0,
-          recording: states.includes("recording"),
+          recording: stored,
+          starting,
+          blocked: states.includes("blocked"),
           waitingConsent: states.includes("consent"),
           permissionsMissing: this.missing.length > 0,
           allDisabled: enabledPlatforms(this.config).length === 0,

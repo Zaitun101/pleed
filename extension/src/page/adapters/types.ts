@@ -39,6 +39,11 @@ export interface AdapterContext {
   /** Tells the popup something about this page (`PAGE_NOTICES`). Posted at once, whatever the session
    *  phase, even with no session; the relay keeps the last one for 30 minutes. */
   notice(kind: PageNoticeKind, code?: number): void;
+  /** The user is in a call with its sound on, but none of that sound reaches the adapter (`true`), or
+   *  that is over (`false`): the relay says «cannot record» on the page, in the badge and in the popup.
+   *  Say it only on evidence: silence, a waiting room or sound not joined yet is not a failure.
+   *  `meetingCode` lets the relay stay quiet about a call on the exclude list. */
+  soundMissing(missing: boolean, meetingCode?: string): void;
   /** Starts a session (once; a second call returns the running one) and returns its id. */
   startSession(meta: SessionMeta): string;
   /** The call is over: finish the recorders, then send `session_end`. */

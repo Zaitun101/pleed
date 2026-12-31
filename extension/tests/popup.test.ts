@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadAuth } from "../src/background/settings";
 import { loadJoinOff } from "../src/shared/join-off";
 import { mountPopup, type Popup } from "../src/popup/popup";
+import type { ToPage } from "../src/shared/messages";
 import { codeField } from "../src/ui/code-field";
 import { EXT_ORIGIN, fakeEnv, paste, session, settle, text, type FakeEnv } from "./ui-helpers";
 
@@ -657,5 +658,83 @@ describe("missing host permissions", () => {
     const root = await open(env);
     expect(mainButton(root)!.disabled).toBe(false);
     expect(card(root)).not.toBeNull();
+  });
+});
+
+describe("sound that is not there", () => {
+  const SID = "zoom-20261203T101530-k3x7";
+  const recording = { platform: "zoom", state: "recording", session: SID, title: "", startedAt: NOW - 20_000 } as const;
+
+  it("a started recording is «Waiting for sound» until the daemon has audio of this very session", async () => {
+    const env = fakeEnv();
+    env.page = { ...recording };
+    env.background = { recording: true, audioSessions: ["zoom-20261203T101530-aaaa"] }; // another tab's
+    const root = await open(env);
+    expect(text(hero(root))).toContain("Waiting for sound");
+    expect(text(hero(root))).toContain("has not received any sound");
+    expect(root.querySelector(".rec-dot")).toBeNull();
+    expect(mainButton(root)!.textContent).toMatch(/stop/i);
+    env.background = { audioSessions: ["zoom-20261203T101530-aaaa", SID] };
+    await vi.advanceTimersByTimeAsync(2100);
+    await settle(vi);
+    expect(text(hero(root))).toContain("Recording");
+    expect(root.querySelector(".rec-dot")).not.toBeNull();
+  });
+
+  it("the daemon is down before any audio reached it: says where the sound is", async () => {
+    const env = fakeEnv();
+    env.daemon.up = false;
+    env.page = { ...recording };
+    expect(text(hero(await open(env)))).toContain("the sound is kept in the browser");
+  });
+
+  it("a call that cannot be heard: the reason instead of a button that does nothing", async () => {
+    const env = fakeEnv({ lang: "ru" });
+    env.page = { platform: "zoom", state: "idle", noSound: true };
+    const root = await open(env);
+    expect(text(hero(root))).toContain("Не могу записать");
+    expect(text(hero(root))).toContain("Вы в созвоне Zoom, но pleed его не слышит");
+    expect(mainButton(root)).toBeNull();
+  });
+
+  it("the sound lost during a recording: the recording stays, with the warning", async () => {
+    const env = fakeEnv();
+    env.page = { ...recording, noSound: true };
+    env.background = { audioSessions: [SID] };
+    const root = await open(env);
+    expect(text(hero(root))).toContain("Recording");
+    expect(text(root.querySelector(".no-sound")!)).toContain("pleed does not hear it");
+  });
+
+  it.each([
+    ["the page has no session to record (it does not answer)", undefined, "pleed does not hear a call in this tab"],
+    ["the page says why", { ok: false, reason: "no_call" }, "pleed does not hear a call in this tab"],
+    ["it was declined", { ok: false, reason: "closed" }, "was declined or stopped"],
+    ["no sound", { ok: false, reason: "no_sound" }, "pleed does not hear it"],
+  ])("Record never does nothing in silence: %s", async (_name, reply, words) => {
+    const env = fakeEnv();
+    env.page = { platform: "zoom", state: "idle" };
+    const send = env.sendToTab;
+    env.sendToTab = async <T,>(tabId: number, message: ToPage) => (message.kind === "record_start" ? (reply as T | undefined) : send<T>(tabId, message));
+    const root = await open(env);
+    mainButton(root)!.click();
+    await vi.advanceTimersByTimeAsync(2100);
+    await settle(vi);
+    expect(text(root.querySelector(".record-refused")!)).toContain(words);
+    expect(mainButton(root)!.disabled).toBe(false); // it can be tried again
+    env.page = { ...recording };
+    await vi.advanceTimersByTimeAsync(2100);
+    await settle(vi);
+    expect(root.querySelector(".record-refused")).toBeNull();
+  });
+
+  it("a press that worked leaves no note", async () => {
+    const env = fakeEnv();
+    env.page = { platform: "zoom", state: "idle" };
+    const root = await open(env);
+    mainButton(root)!.click();
+    await vi.advanceTimersByTimeAsync(2100);
+    await settle(vi);
+    expect(root.querySelector(".record-refused")).toBeNull();
   });
 });

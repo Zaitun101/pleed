@@ -68,6 +68,140 @@ describe("hookAudioGraph", () => {
     expect(ctx.analysers).toHaveLength(0);
   });
 
+  describe("worklet → GainNode → playback target (Zoom web 7.3.0)", () => {
+    const viaGain = () => {
+      const s = setup();
+      const gain = new s.graph.classes.Gain(s.ctx);
+      const pageSink = new s.graph.classes.StreamSink(s.ctx);
+      const oursFrom = (node: unknown) =>
+        s.graph.log.filter((e) => e.op === "connect" && e.from === node && (e.to === s.ctx.streamDestinations[0] || e.to === s.ctx.analysers[0]));
+      return { ...s, gain, pageSink, oursFrom };
+    };
+
+    it("is tapped once, at the worklet: the copy is taken before the volume control", () => {
+      const { worklet, gain, pageSink, played, oursFrom } = viaGain();
+      worklet.connect(gain);
+      expect(played).toHaveLength(0); // it plays nowhere yet
+      gain.connect(pageSink);
+      expect(played).toHaveLength(1);
+      expect(oursFrom(worklet)).toHaveLength(2); // the recorder's sink and the analyser
+      expect(oursFrom(gain)).toHaveLength(0);
+    });
+
+    it("the reverse order: the gain is connected to its target first, the worklet to the gain afterwards", () => {
+      const { ctx, worklet, gain, played, oursFrom } = viaGain();
+      gain.connect(ctx.destination);
+      expect(played).toHaveLength(0);
+      worklet.connect(gain);
+      expect(played).toHaveLength(1);
+      expect(oursFrom(worklet)).toHaveLength(2);
+    });
+
+    it("«leave computer audio» as seen live: only the gain is cut from the sink; joining again connects it to a new sink", () => {
+      const { graph, ctx, worklet, gain, pageSink, played, gone } = viaGain();
+      worklet.connect(gain);
+      gain.connect(pageSink);
+      gain.disconnect(pageSink);
+      expect(gone).toEqual([played[0]]);
+      expect(ctx.streamDestinations[0]?.track.stopped).toBe(true);
+      gain.connect(new graph.classes.StreamSink(ctx)); // the worklet is not connected again
+      expect(played).toHaveLength(2);
+      expect(played[1]).not.toBe(played[0]);
+      expect(gone).toHaveLength(1);
+    });
+
+    it("the worklet cut from the gain, at once or by output, is gone; other cuts are not", () => {
+      for (const cut of [[], [0], ["gain"], ["gain", 0]]) {
+        const { graph, ctx, worklet, gain, played, gone } = viaGain();
+        const other = new graph.classes.Gain(ctx);
+        worklet.connect(gain);
+        gain.connect(ctx.destination);
+        worklet.disconnect(other);
+        worklet.disconnect(1 as never);
+        gain.disconnect(other);
+        expect(gone).toEqual([]);
+        (worklet.disconnect as (...a: unknown[]) => void)(...cut.map((a) => (a === "gain" ? gain : a)));
+        expect(gone, JSON.stringify(cut)).toEqual([played[0]]);
+        worklet.connect(gain);
+        expect(played, JSON.stringify(cut)).toHaveLength(2);
+      }
+    });
+
+    it("a worklet connected both directly and through a gain is one tap, gone with the last way out", () => {
+      const { ctx, worklet, gain, played, gone, oursFrom } = viaGain();
+      worklet.connect(ctx.destination);
+      worklet.connect(gain);
+      gain.connect(ctx.destination);
+      expect(played).toHaveLength(1);
+      expect(oursFrom(worklet)).toHaveLength(2);
+      worklet.disconnect(ctx.destination);
+      expect(gone).toEqual([]);
+      gain.disconnect();
+      expect(gone).toEqual([played[0]]);
+    });
+
+    it("several worklets of a context are one recording: each is fed in once, and it ends with the last", () => {
+      const { graph, ctx, worklet, gain, played, gone, oursFrom } = viaGain();
+      const second = new graph.classes.Worklet(ctx);
+      const gain2 = new graph.classes.Gain(ctx);
+      gain.connect(ctx.destination);
+      worklet.connect(gain);
+      second.connect(gain); // the same gain
+      second.connect(gain2); // and another way to the target
+      gain2.connect(ctx.destination);
+      expect(played).toHaveLength(1);
+      expect(oursFrom(worklet)).toHaveLength(2);
+      expect(oursFrom(second)).toHaveLength(2);
+      worklet.disconnect();
+      expect(gone).toEqual([]); // the track goes on
+      expect(ctx.streamDestinations[0]?.track.stopped).toBeFalsy();
+      second.disconnect();
+      expect(gone).toEqual([played[0]]);
+    });
+
+    it("another sound through the same gain, or a gain nobody but the page's sounds feed, is not a call", () => {
+      const { graph, ctx, worklet, gain, played, oursFrom } = viaGain();
+      const ding = new graph.classes.Oscillator(ctx);
+      ding.connect(gain);
+      gain.connect(ctx.destination);
+      expect(played).toHaveLength(0);
+      worklet.connect(gain);
+      expect(played).toHaveLength(1);
+      expect(oursFrom(ding)).toHaveLength(0);
+    });
+
+    it("a chain and a loop of gains", () => {
+      const { graph, ctx, worklet, gain, played, gone } = viaGain();
+      const gain2 = new graph.classes.Gain(ctx);
+      worklet.connect(gain);
+      gain.connect(gain2);
+      gain2.connect(gain);
+      expect(played).toHaveLength(0);
+      gain2.connect(ctx.destination);
+      expect(played).toHaveLength(1);
+      gain.disconnect(gain2);
+      expect(gone).toEqual([played[0]]);
+    });
+
+    it("a gain into an AudioParam or an analyser is no way out", () => {
+      const { graph, ctx, worklet, gain, played } = viaGain();
+      worklet.connect(gain);
+      gain.connect({ value: 1 });
+      gain.connect(new graph.classes.Compressor(ctx));
+      expect(played).toHaveLength(0);
+    });
+
+    it("a closed context is gone, with everything that fed it", () => {
+      const { ctx, worklet, gain, played, gone } = viaGain();
+      worklet.connect(gain);
+      gain.connect(ctx.destination);
+      ctx.close();
+      expect(gone).toEqual([played[0]]);
+      gain.disconnect();
+      expect(gone).toHaveLength(1);
+    });
+  });
+
   it("a mic source connection reports its track once", () => {
     const { graph, ctx, mics } = setup();
     const track = { id: "mic" };

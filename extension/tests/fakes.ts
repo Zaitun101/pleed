@@ -71,6 +71,10 @@ export class FakePC extends Emitter {
   getSenders() {
     return this.senders;
   }
+  receivers: { track: FakeTrack | null }[] = [];
+  getReceivers() {
+    return this.receivers;
+  }
   /** Meet receives a remote track. */
   addRemoteTrack(id: string, mid: string, kind: "audio" | "video" = "audio", streamIds: string[] = []): FakeReceiver {
     const track = new FakeTrack(id, kind);
@@ -108,6 +112,7 @@ export function fakeCtx(nowRef: { t: number }) {
   const events: ProtocolEvent[] = [];
   const calls: CtxCall[] = [];
   const notices: { kind: PageNoticeKind; code?: number }[] = [];
+  const soundMissing: { missing: boolean; code?: string }[] = [];
   const peerCallbacks: ((pc: RTCPeerConnection) => void)[] = [];
   let session: string | null = null;
   const ctx: AdapterContext = {
@@ -121,6 +126,7 @@ export function fakeCtx(nowRef: { t: number }) {
     now: () => nowRef.t,
     sessionId: () => session,
     notice: (kind, code) => void notices.push(code === undefined ? { kind } : { kind, code }),
+    soundMissing: (missing, code) => void soundMissing.push({ missing, code }),
     startSession: (meta) => {
       calls.push({ op: "start", meta });
       session ??= "meet-20261203T101530-k3x7";
@@ -139,7 +145,7 @@ export function fakeCtx(nowRef: { t: number }) {
     return pc;
   };
   const ofType = <T = Record<string, any>>(type: string) => events.filter((e) => e.type === type) as T[]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  return { ctx, events, calls, notices, newPC, ofType };
+  return { ctx, events, calls, notices, soundMissing, newPC, ofType };
 }
 
 /** A native `WebSocket` stand-in: records what the page sent, delivers server messages and closes. */
@@ -217,12 +223,14 @@ export function fakeAudioGraph() {
       void rest;
       return destination;
     }
-    disconnect(destination?: unknown): void {
+    disconnect(destination?: unknown, ...rest: unknown[]): void {
+      void rest;
       log.push({ op: "disconnect", from: this, to: destination });
     }
   }
   class FakeAudioWorkletNode extends FakeAudioNode {}
   class FakeAudioDestinationNode extends FakeAudioNode {}
+  class FakeGainNode extends FakeAudioNode {}
   class FakeOscillatorNode extends FakeAudioNode {}
   class FakeCompressorNode extends FakeAudioNode {}
   class FakeMediaStreamAudioSourceNode extends FakeAudioNode {
@@ -236,7 +244,7 @@ export function fakeAudioGraph() {
   class FakeAnalyserNode extends FakeAudioNode {
     fftSize = 0;
     getFloatTimeDomainData(into: Float32Array): void {
-      into.fill(state.sample);
+      into.fill(this.context.sample ?? state.sample);
     }
   }
   class FakeMediaStreamDestinationNode extends FakeAudioNode {
@@ -245,6 +253,8 @@ export function fakeAudioGraph() {
   }
   class FakeAudioContext extends Emitter {
     state: "running" | "closed" = "running";
+    /** What this context's analysers read, when it differs from the graph's `state.sample`. */
+    sample: number | null = null;
     destination = new FakeAudioDestinationNode(this);
     readonly analysers: FakeAnalyserNode[] = [];
     readonly streamDestinations: FakeMediaStreamDestinationNode[] = [];
@@ -271,6 +281,7 @@ export function fakeAudioGraph() {
   const win = {
     AudioNode: FakeAudioNode,
     AudioWorkletNode: FakeAudioWorkletNode,
+    GainNode: FakeGainNode,
     AudioDestinationNode: FakeAudioDestinationNode,
     MediaStreamAudioSourceNode: FakeMediaStreamAudioSourceNode,
     MediaStreamAudioDestinationNode: FakeMediaStreamDestinationNode,
@@ -282,6 +293,7 @@ export function fakeAudioGraph() {
     context: () => new FakeAudioContext(),
     classes: {
       Worklet: FakeAudioWorkletNode,
+      Gain: FakeGainNode,
       Oscillator: FakeOscillatorNode,
       Compressor: FakeCompressorNode,
       MicSource: FakeMediaStreamAudioSourceNode,

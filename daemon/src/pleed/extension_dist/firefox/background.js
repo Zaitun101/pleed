@@ -81,7 +81,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-88a7edcaf140" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-e61102caa53c" : DEV_BUILD;
 
   // src/shared/browser.ts
   function browserOf(userAgent) {
@@ -264,18 +264,27 @@
     protocol_extension: "The daemon speaks protocol {daemon}, this extension {extension}: update the extension.",
     protocol_daemon: "The daemon speaks protocol {daemon}, this extension {extension}: update the daemon.",
     badge_recording: "pleed: recording this call",
+    badge_starting: "pleed: waiting for the call's sound: nothing is saved yet",
+    badge_no_sound: "pleed: cannot record: it does not hear the call you are in",
     badge_consent: "pleed: waiting for your consent to record",
     badge_disabled: "pleed: switched off for all platforms",
     badge_idle: "pleed: ready",
     badge_permissions: "pleed: not allowed on some call sites: open the popup and press Allow",
     badge_lost_audio: "pleed: audio was lost: the extension's buffer is full (is the daemon running?) or the daemon refused a recording",
     hero_recording: "Recording",
+    hero_starting: "Waiting for sound",
+    hero_no_sound: "Cannot record",
     hero_consent: "Waiting for consent",
     hero_ready: "Ready",
     hero_offline: "Daemon offline",
     hero_pair: "Pair this browser",
     hero_attention: "Needs attention",
     sub_untitled: "Untitled call",
+    sub_starting: "pleed has not received any sound of this call yet.",
+    sub_starting_offline: "pleed is not running: the sound is kept in the browser until it is back.",
+    sub_no_sound: "You are in a {platform} call, but pleed does not hear it. Reload the tab and join again. If that does not help, record this call another way.",
+    refused_no_call: "Nothing to record yet: pleed does not hear a call in this tab. Join the call and turn its sound on. If you already hear the others, reload the tab.",
+    refused_closed: "Recording of this call was declined or stopped. To record it, reload the tab and join again.",
     sub_consent: "Answer on the call page, or start recording from here.",
     sub_buffering: "Getting ready: nothing is saved yet.",
     sub_idle: "This call is not being recorded.",
@@ -355,18 +364,27 @@
     protocol_extension: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0433\u043E\u0432\u043E\u0440\u0438\u0442 \u043D\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0435 {daemon}, \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 \u043D\u0430 {extension}: \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435.",
     protocol_daemon: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0433\u043E\u0432\u043E\u0440\u0438\u0442 \u043D\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0435 {daemon}, \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 \u043D\u0430 {extension}: \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u0444\u043E\u043D\u043E\u0432\u0443\u044E \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0443 pleed.",
     badge_recording: "pleed: \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430",
+    badge_starting: "pleed: \u0436\u0434\u0451\u0442 \u0437\u0432\u0443\u043A \u0441\u043E\u0437\u0432\u043E\u043D\u0430, \u043F\u043E\u043A\u0430 \u043D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u043E",
+    badge_no_sound: "pleed: \u043D\u0435 \u043C\u043E\u0433\u0443 \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C: \u043D\u0435 \u0441\u043B\u044B\u0448\u0443 \u0441\u043E\u0437\u0432\u043E\u043D, \u0432 \u043A\u043E\u0442\u043E\u0440\u043E\u043C \u0432\u044B \u043D\u0430\u0445\u043E\u0434\u0438\u0442\u0435\u0441\u044C",
     badge_consent: "pleed: \u0436\u0434\u0451\u0442 \u0432\u0430\u0448\u0435\u0433\u043E \u0441\u043E\u0433\u043B\u0430\u0441\u0438\u044F \u043D\u0430 \u0437\u0430\u043F\u0438\u0441\u044C",
     badge_disabled: "pleed: \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D\u043E \u0434\u043B\u044F \u0432\u0441\u0435\u0445 \u043F\u043B\u0430\u0442\u0444\u043E\u0440\u043C",
     badge_idle: "pleed: \u0433\u043E\u0442\u043E\u0432\u043E",
     badge_permissions: "pleed: \u043D\u0435\u0442 \u0434\u043E\u0441\u0442\u0443\u043F\u0430 \u043A \u043D\u0435\u043A\u043E\u0442\u043E\u0440\u044B\u043C \u0441\u0430\u0439\u0442\u0430\u043C \u0437\u0432\u043E\u043D\u043A\u043E\u0432: \u043E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043E\u043A\u043D\u043E \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F \u0438 \u043D\u0430\u0436\u043C\u0438\u0442\u0435 \xAB\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044C\xBB",
     badge_lost_audio: "pleed: \u0437\u0432\u0443\u043A \u043F\u043E\u0442\u0435\u0440\u044F\u043D: \u0431\u0443\u0444\u0435\u0440 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F \u0437\u0430\u043F\u043E\u043B\u043D\u0435\u043D (\u0444\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430?) \u0438\u043B\u0438 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043E\u0442\u043A\u0430\u0437\u0430\u043B\u0430\u0441\u044C \u043F\u0440\u0438\u043D\u044F\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
     hero_recording: "\u0418\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C",
+    hero_starting: "\u0416\u0434\u0443 \u0437\u0432\u0443\u043A",
+    hero_no_sound: "\u041D\u0435 \u043C\u043E\u0433\u0443 \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C",
     hero_consent: "\u0416\u0434\u0451\u0442 \u0441\u043E\u0433\u043B\u0430\u0441\u0438\u044F",
     hero_ready: "\u0413\u043E\u0442\u043E\u0432\u043E \u043A \u0437\u0430\u043F\u0438\u0441\u0438",
     hero_offline: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430",
     hero_pair: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0431\u0440\u0430\u0443\u0437\u0435\u0440 \u043A pleed",
     hero_attention: "\u041D\u0443\u0436\u043D\u043E \u0432\u0430\u0448\u0435 \u0432\u043D\u0438\u043C\u0430\u043D\u0438\u0435",
     sub_untitled: "\u0421\u043E\u0437\u0432\u043E\u043D \u0431\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F",
+    sub_starting: "pleed \u0435\u0449\u0451 \u043D\u0435 \u043F\u043E\u043B\u0443\u0447\u0438\u043B \u0437\u0432\u0443\u043A \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430.",
+    sub_starting_offline: "pleed \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D: \u0437\u0432\u0443\u043A \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435, \u043F\u043E\u043A\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u0432\u0435\u0440\u043D\u0451\u0442\u0441\u044F.",
+    sub_no_sound: "\u0412\u044B \u0432 \u0441\u043E\u0437\u0432\u043E\u043D\u0435 {platform}, \u043D\u043E pleed \u0435\u0433\u043E \u043D\u0435 \u0441\u043B\u044B\u0448\u0438\u0442. \u041F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0438 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0441\u043D\u043E\u0432\u0430. \u0415\u0441\u043B\u0438 \u043D\u0435 \u043F\u043E\u043C\u043E\u0436\u0435\u0442, \u0437\u0430\u043F\u0438\u0448\u0438\u0442\u0435 \u044D\u0442\u043E\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u0434\u0440\u0443\u0433\u0438\u043C \u0441\u043F\u043E\u0441\u043E\u0431\u043E\u043C.",
+    refused_no_call: "\u041F\u043E\u043A\u0430 \u043D\u0435\u0447\u0435\u0433\u043E \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0442\u044C: pleed \u043D\u0435 \u0441\u043B\u044B\u0448\u0438\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u0432 \u044D\u0442\u043E\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0435. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u043E\u0437\u0432\u043E\u043D \u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0437\u0432\u0443\u043A. \u0415\u0441\u043B\u0438 \u0432\u044B \u0443\u0436\u0435 \u0441\u043B\u044B\u0448\u0438\u0442\u0435 \u0434\u0440\u0443\u0433\u0438\u0445, \u043F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443.",
+    refused_closed: "\u0417\u0430\u043F\u0438\u0441\u044C \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430 \u043E\u0442\u043A\u043B\u043E\u043D\u0435\u043D\u0430 \u0438\u043B\u0438 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0430. \u0427\u0442\u043E\u0431\u044B \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0435\u0433\u043E, \u043F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0438 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0441\u043D\u043E\u0432\u0430.",
     sub_consent: "\u041E\u0442\u0432\u0435\u0442\u044C\u0442\u0435 \u043D\u0430 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u0441\u043E\u0437\u0432\u043E\u043D\u0430 \u0438\u043B\u0438 \u043D\u0430\u0447\u043D\u0438\u0442\u0435 \u0437\u0430\u043F\u0438\u0441\u044C \u043E\u0442\u0441\u044E\u0434\u0430.",
     sub_buffering: "\u0413\u043E\u0442\u043E\u0432\u0438\u0442\u0441\u044F: \u043F\u043E\u043A\u0430 \u043D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F.",
     sub_idle: "\u042D\u0442\u043E\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u043D\u0435 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442\u0441\u044F.",
@@ -477,7 +495,9 @@
       return { text: "!", color: AMBER, title: `pleed: ${stateText(input.daemon, lang)}` };
     }
     if (input.lostAudio) return { text: "!", color: AMBER, title: t(lang, "badge_lost_audio") };
+    if (input.blocked) return { text: "!", color: AMBER, title: t(lang, "badge_no_sound") };
     if (input.recording) return { text: "REC", color: RED, title: t(lang, "badge_recording") };
+    if (input.starting) return { text: "\u2026", color: GREY, title: t(lang, "badge_starting") };
     if (input.waitingConsent) return { text: "?", color: BLUE, title: t(lang, "badge_consent") };
     if (input.permissionsMissing) return { text: "!", color: AMBER, title: t(lang, "badge_permissions") };
     if (input.allDisabled) return { text: "\u2014", color: GREY, title: t(lang, "badge_disabled") };
@@ -558,7 +578,7 @@
     const reply = value;
     const session = reply.session;
     const state = reply.tabState;
-    return (session === null || typeof session === "string") && (state === null || state === "recording" || state === "consent");
+    return (session === null || typeof session === "string") && (state === null || state === "recording" || state === "consent" || state === "blocked");
   }
   var FROM_CONTENT_SCRIPTS = /* @__PURE__ */ new Set([
     "events",
@@ -639,6 +659,8 @@
   var ENDED_SESSIONS = "endedSessions";
   var ENDED_SESSIONS_MAX = 50;
   var SESSION_FRAMES = "sessionFrames";
+  var AUDIO_SESSIONS = "audioSessions";
+  var AUDIO_SESSIONS_MAX = 50;
   var MISSING_ORIGINS = "missingOrigins";
   var RELOAD_ORIGINS = "reloadOrigins";
   var Controller = class _Controller {
@@ -668,6 +690,7 @@
     sessionFrames;
     missing;
     reload;
+    audioSessions = [];
     updateReady = false;
     permSeq = 0;
     notBefore = 0;
@@ -682,7 +705,7 @@
       const [auth, config, stored] = await Promise.all([
         loadAuth(deps.local),
         loadConfig(deps.local),
-        deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY])
+        deps.session.get([TAB_STATES, DAEMON_STATE, OPEN_SESSIONS, ENDED_SESSIONS, SESSION_FRAMES, MISSING_ORIGINS, RELOAD_ORIGINS, UPDATE_READY, AUDIO_SESSIONS])
       ]);
       const tabs = stored[TAB_STATES] ?? {};
       const open = stored[OPEN_SESSIONS] ?? {};
@@ -692,6 +715,8 @@
       const strings2 = (value) => Array.isArray(value) ? value.filter((x) => typeof x === "string") : [];
       const controller = new _Controller(deps, auth, config, tabs, daemon, open, ended, frames, strings2(stored[MISSING_ORIGINS]), strings2(stored[RELOAD_ORIGINS]));
       controller.updateReady = stored[UPDATE_READY] === true;
+      controller.audioSessions = strings2(stored[AUDIO_SESSIONS]);
+      deps.outbox.onAudioStored = (sid) => void controller.audioStored(sid).catch((error) => console.warn("pleed: audio state not saved:", error));
       await controller.refreshPermissions(false);
       await controller.render();
       return controller;
@@ -779,7 +804,8 @@
         daemon: this.daemon,
         paired: this.auth.token !== null,
         lostAudio: this.deps.outbox.lostAudioSessions().length > 0,
-        recording: Object.values(this.tabs).includes("recording"),
+        recording: this.recordingTabs().stored,
+        audioSessions: this.audioSessions,
         pendingBytes: this.deps.outbox.bytes(),
         pendingItems: this.deps.outbox.pendingCount(),
         droppedItems: this.deps.outbox.droppedCount(),
@@ -862,7 +888,7 @@
       await this.updateWhenIdle();
     }
     async updateWhenIdle() {
-      if (!this.updateReady || Object.keys(this.tabs).length > 0 || Object.keys(this.openSessions).length > 0) return;
+      if (!this.updateReady || Object.values(this.tabs).some((state) => state !== "blocked") || Object.keys(this.openSessions).length > 0) return;
       this.updateReady = false;
       await this.deps.session.set({ [UPDATE_READY]: false });
       this.deps.applyUpdate?.();
@@ -894,6 +920,19 @@
       else this.tabs[String(tabId)] = state;
       await this.deps.session.set({ [TAB_STATES]: this.tabs });
       await this.render();
+    }
+    /** The daemon has audio of this session: from now on its tab may show REC. */
+    async audioStored(sid) {
+      if (this.audioSessions.includes(sid)) return;
+      this.audioSessions = [...this.audioSessions, sid].slice(-AUDIO_SESSIONS_MAX);
+      await this.deps.session.set({ [AUDIO_SESSIONS]: this.audioSessions });
+      await this.render();
+    }
+    /** The tabs that say they record, split by whether the daemon has audio of their session. */
+    recordingTabs() {
+      const tabs = Object.keys(this.tabs).filter((tab) => this.tabs[tab] === "recording");
+      const stored = tabs.filter((tab) => (this.openSessions[tab] ?? []).some((sid) => this.audioSessions.includes(sid)));
+      return { stored: stored.length > 0, starting: stored.length < tabs.length };
     }
     /** The tab was closed: its state goes, and a session it never ended gets `session_end page_closed`
      *  from here (the page's own `pagehide` message can be lost). */
@@ -948,7 +987,7 @@
       const answers = replies.flatMap(({ frame, reply }) => isPageSessionReply(reply) ? [{ frame, reply }] : []);
       if (answers.length === 0) return this.forgetTab(tabId);
       const states = answers.map(({ reply }) => reply.tabState);
-      const state = states.includes("recording") ? "recording" : states.includes("consent") ? "consent" : null;
+      const state = ["blocked", "recording", "consent"].find((s) => states.includes(s)) ?? null;
       if ((this.tabs[String(tabId)] ?? null) !== state) await this.setTabState(tabId, state);
       const kept = new Set(answers.flatMap(({ reply }) => reply.session === null ? [] : [reply.session]));
       const answered = new Set(answers.map(({ frame }) => frame));
@@ -1022,12 +1061,15 @@
     }
     async render() {
       const states = Object.values(this.tabs);
+      const { stored, starting } = this.recordingTabs();
       await this.deps.render(
         badgeFor(
           {
             daemon: this.daemon,
             lostAudio: this.deps.outbox.lostAudioSessions().length > 0,
-            recording: states.includes("recording"),
+            recording: stored,
+            starting,
+            blocked: states.includes("blocked"),
             waitingConsent: states.includes("consent"),
             permissionsMissing: this.missing.length > 0,
             allDisabled: enabledPlatforms(this.config).length === 0
@@ -1137,6 +1179,8 @@
     capBytes;
     now;
     keepAlive;
+    /** Called when the daemon has taken an audio chunk of a session. */
+    onAudioStored;
     headers = /* @__PURE__ */ new Map();
     pending = /* @__PURE__ */ new Map();
     // queued items per session
@@ -1293,6 +1337,7 @@
           const chunk = record;
           const bytes = chunk.bytes instanceof Uint8Array ? chunk.bytes : new Uint8Array(chunk.bytes);
           outcome = await api.putChunk(chunk.sid, chunk.stream, chunk.seq, chunk.t, bytes);
+          if (outcome !== "unknown_session") this.onAudioStored?.(chunk.sid);
         }
         if (outcome === "unknown_session") {
           this.unknownSession++;

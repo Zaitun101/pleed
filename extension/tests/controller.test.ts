@@ -123,6 +123,13 @@ async function rig(
 }
 
 const lastBadge = (r: Rig) => r.badges.at(-1)!;
+/** A recording whose audio the daemon has: the session's start, a chunk, the relay's `recording`. */
+async function recordingWithAudio(r: Rig, tab = 7): Promise<void> {
+  await r.controller.handle({ kind: "events", session: SID, events: [start] as never }, tab);
+  await r.controller.handle({ kind: "chunk", session: SID, stream: "s0", seq: 0, t: 2000, data: bytesToBase64(new Uint8Array([1])) }, tab);
+  await r.controller.kick();
+  await r.controller.handle({ kind: "tab_state", state: "recording" }, tab);
+}
 
 describe("pairing state", () => {
   it("starts unpaired without a token: badge ! with a pairing hint", async () => {
@@ -217,16 +224,68 @@ describe("badge", () => {
     await r.controller.checkDaemon();
     await r.controller.handle({ kind: "tab_state", state: "consent" }, 7);
     expect(lastBadge(r).text).toBe("?");
-    await r.controller.handle({ kind: "tab_state", state: "recording" }, 7);
+    await recordingWithAudio(r);
     expect(lastBadge(r).text).toBe("REC");
     await r.controller.handle({ kind: "tab_state", state: null }, 7);
     expect(lastBadge(r).text).toBe("");
   });
 
+  it("REC only once the daemon has audio of the session: a start and events alone are not a recording", async () => {
+    const r = await rig();
+    await r.controller.checkDaemon();
+    await r.controller.handle({ kind: "tab_state", state: "recording" }, 7); // the relay's order: the state, then the events
+    await r.controller.handle({ kind: "events", session: SID, events: [start] as never }, 7);
+    await r.controller.kick();
+    expect(r.daemon.received).toEqual(["session_start"]);
+    expect(lastBadge(r)).toMatchObject({ text: "…", title: expect.stringMatching(/waiting for the call's sound/) });
+    expect(r.controller.status()).toMatchObject({ recording: false, audioSessions: [] });
+    await r.controller.handle({ kind: "chunk", session: SID, stream: "mix", seq: 0, t: 2000, data: bytesToBase64(new Uint8Array([1])) }, 7);
+    await r.controller.kick();
+    await vi.waitFor(() => expect(lastBadge(r).text).toBe("REC"));
+    expect(r.controller.status()).toMatchObject({ recording: true, audioSessions: [SID] });
+  });
+
+  it("a chunk the daemon did not take (it is down) does not light REC; the backlog going through does", async () => {
+    const r = await rig();
+    await r.controller.checkDaemon();
+    r.daemon.postFailure = new DaemonError("unreachable", "down");
+    r.daemon.healthFailure = r.daemon.postFailure;
+    await recordingWithAudio(r);
+    expect(lastBadge(r).text).toBe("!");
+    expect(r.controller.status().recording).toBe(false);
+    r.daemon.postFailure = r.daemon.healthFailure = null;
+    await r.controller.tick();
+    await vi.waitFor(() => expect(lastBadge(r).text).toBe("REC"));
+  });
+
+  it("another call's audio does not light REC for this one", async () => {
+    const r = await rig();
+    await r.controller.checkDaemon();
+    await recordingWithAudio(r, 7);
+    await r.controller.handle({ kind: "tab_state", state: null }, 7);
+    await r.controller.handle({ kind: "events", session: "meet-20261203T111530-zz9q", events: [{ ...start, session: "meet-20261203T111530-zz9q" }] as never }, 8);
+    await r.controller.handle({ kind: "tab_state", state: "recording" }, 8);
+    expect(lastBadge(r).text).toBe("…");
+  });
+
+  it("a call whose sound cannot be reached shows ! over a recording, and does not hold back an update", async () => {
+    const applyUpdate = vi.fn();
+    const r = await rig({ applyUpdate });
+    await r.controller.checkDaemon();
+    await recordingWithAudio(r, 7);
+    await r.controller.handle({ kind: "tab_state", state: "blocked" }, 8);
+    expect(lastBadge(r)).toMatchObject({ text: "!", title: expect.stringMatching(/cannot record/) });
+    await r.controller.updateAvailable();
+    expect(applyUpdate).not.toHaveBeenCalled(); // the other tab records
+    await r.controller.forgetTab(7);
+    await r.controller.tick();
+    expect(applyUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("remembers tab states across a service-worker restart and forgets closed tabs", async () => {
     const r = await rig();
     await r.controller.checkDaemon();
-    await r.controller.handle({ kind: "tab_state", state: "recording" }, 7);
+    await recordingWithAudio(r);
     const restarted = await rig({}, r);
     expect(restarted.badges.at(-1)!.text).toBe("REC"); // from storage, before any check
     await restarted.controller.checkDaemon();
@@ -377,7 +436,7 @@ describe("status for the popup", () => {
     expect(r.controller.status().recording).toBe(false);
     await r.controller.setTabState(3, "consent");
     expect(r.controller.status().recording).toBe(false);
-    await r.controller.setTabState(4, "recording");
+    await recordingWithAudio(r, 4);
     expect(r.controller.status().recording).toBe(true);
     await r.controller.forgetTab(4);
     expect(r.controller.status().recording).toBe(false);
@@ -546,8 +605,7 @@ describe("a tab that loads something mid-call (tabs.onUpdated status loading)", 
       },
     });
     await r.controller.checkDaemon();
-    await events(r, [start]);
-    await r.controller.handle({ kind: "tab_state", state: "recording" }, 7);
+    await recordingWithAudio(r);
     r.controller.tabLoading(7);
     expect(lastBadge(r).text).toBe("REC"); // nothing changes on `loading` itself
     await r.controller.tabComplete(7);
@@ -555,12 +613,12 @@ describe("a tab that loads something mid-call (tabs.onUpdated status loading)", 
     await events(r, [{ type: "activity", t: 2000, changes: [] }]);
     await r.controller.kick();
     expect(asked).toEqual([7]);
-    expect(r.daemon.received).toEqual(["session_start", "activity"]); // no spurious session_end
+    expect(r.daemon.received).toEqual(["session_start", "chunk s0#0", "activity"]); // no spurious session_end
     expect(lastBadge(r).text).toBe("REC");
     expect(r.controller.status().recording).toBe(true);
     await r.controller.forgetTab(7); // the tab is closed later: now it ends
     await r.controller.kick();
-    expect(r.daemon.received).toEqual(["session_start", "activity", "session_end"]);
+    expect(r.daemon.received).toEqual(["session_start", "chunk s0#0", "activity", "session_end"]);
   });
 
   it("a real reload: the new document owns no session, so the old one ends page_closed and the badge goes", async () => {
@@ -610,7 +668,7 @@ describe("a tab that loads something mid-call (tabs.onUpdated status loading)", 
   it("the relay's answer heals a badge state that drifted", async () => {
     const r = await rig({ askTab: async () => ({ session: SID, tabState: "recording" }) });
     await r.controller.checkDaemon();
-    await events(r, [start]);
+    await recordingWithAudio(r);
     await r.controller.handle({ kind: "tab_state", state: "consent" }, 7);
     r.controller.tabLoading(7);
     await r.controller.tabComplete(7);
@@ -828,7 +886,7 @@ describe("missing host permissions", () => {
     const r = await rig({ missingOrigins: async () => [A] });
     await r.controller.setTabState(5, "consent");
     expect(lastBadge(r).text).toBe("?");
-    await r.controller.setTabState(5, "recording");
+    await recordingWithAudio(r, 5);
     expect(lastBadge(r).text).toBe("REC");
     await r.controller.setTabState(5, null);
     expect(lastBadge(r).text).toBe("!");

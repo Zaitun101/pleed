@@ -17,6 +17,9 @@ export const RECORDER_STOP_TIMEOUT_MS = 1500;
 /** One base64 chunk of 2 s of Opus is a few KB; this only stops absurd messages. */
 export const MAX_CHUNK_BASE64 = 2 * 1024 * 1024;
 
+/** Longer than any platform's meeting code; this only stops absurd messages. */
+const MAX_MEETING_CODE = 200;
+
 export type PageToRelay =
   /** An adapter matched this page: the relay may answer the popup's status request. `session`: the
    *  session the core is recording right now, so a relay that came later can take it over. */
@@ -26,7 +29,9 @@ export type PageToRelay =
   /** The page core stopped its recorders on request (every final chunk was posted before this). */
   | { type: "stopped"; session: string }
   /** Something for the popup to show, whatever the session phase (see `PAGE_NOTICES`). */
-  | { type: "notice"; kind: PageNoticeKind; code?: number };
+  | { type: "notice"; kind: PageNoticeKind; code?: number }
+  /** The user is in a call whose sound the adapter cannot reach (`missing`), or no longer is. */
+  | { type: "sound"; missing: boolean; meeting_code: string };
 
 export type RelayToPage =
   /** The relay is up: re-send `hello` (the two content scripts start in no fixed order). */
@@ -86,6 +91,12 @@ export function parsePageMessage(data: unknown): PageToRelay | null {
       if (code === undefined) return { type: "notice", kind: kind as PageNoticeKind };
       return typeof code === "number" && Number.isInteger(code) && code >= 0 && code <= 65535
         ? { type: "notice", kind: kind as PageNoticeKind, code }
+        : null;
+    }
+    case "sound": {
+      const { missing, meeting_code } = data;
+      return typeof missing === "boolean" && typeof meeting_code === "string" && meeting_code.length <= MAX_MEETING_CODE
+        ? { type: "sound", missing, meeting_code }
         : null;
     }
     default:

@@ -187,6 +187,7 @@ export class Core {
       startSession: (meta) => this.startSession(adapter.platform, meta),
       endSession: (reason) => void this.endSession(reason),
       notice: (kind, code) => this.send(code === undefined ? { type: "notice", kind } : { type: "notice", kind, code }),
+      soundMissing: (missing, meetingCode = "") => this.send({ type: "sound", missing, meeting_code: meetingCode }),
     };
   }
 

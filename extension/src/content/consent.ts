@@ -67,7 +67,7 @@ export function bannerPlatformName(platform: string, lang: Lang): string {
 /** The name after the Russian «в» (locative): «в Телемосте». The other names do not decline. */
 const RU_LOCATIVE: Record<string, string> = { telemost: "Телемосте" };
 
-function platformAfterPreposition(platform: string, lang: Lang): string {
+export function platformAfterPreposition(platform: string, lang: Lang): string {
   return lang === "ru" ? (RU_LOCATIVE[platform] ?? bannerPlatformName(platform, lang)) : bannerPlatformName(platform, lang);
 }
 
@@ -93,7 +93,7 @@ const TEXT: Record<
   },
 };
 
-function styled<K extends keyof HTMLElementTagNameMap>(
+export function styled<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
   tag: K,
   css: Partial<CSSStyleDeclaration>,
@@ -104,7 +104,7 @@ function styled<K extends keyof HTMLElementTagNameMap>(
 }
 
 /** The pleed mark (`web/favicon.svg`): an accent rounded square with four white bars. */
-function logoMark(doc: Document): SVGSVGElement {
+export function logoMark(doc: Document): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, "svg");
   const set = (element: Element, attributes: Record<string, string>) => {
     for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
@@ -124,7 +124,8 @@ function logoMark(doc: Document): SVGSVGElement {
   return svg;
 }
 
-const RING = "0 0 0 3px rgba(99,102,241,0.35)";
+const INDIGO_RGB = "99,102,241";
+const RING = `0 0 0 3px rgba(${INDIGO_RGB},0.35)`;
 const RESTING_SHADOW = `0 18px 48px rgba(0,0,0,0.5), ${RING}`;
 const SLIDE_MS = 220;
 
@@ -141,7 +142,7 @@ const prefersReducedMotion = (doc: Document) => mediaMatches(doc, "(prefers-redu
 /** A short slide down from above (`host` keeps its centring `translateX(-50%)` in every frame), then
  *  a pulse of the accent ring for about three seconds. Skipped when the user prefers reduced motion
  *  or the page has no Web Animations. */
-function animateIn(doc: Document, host: HTMLElement, box: HTMLElement): void {
+export function animateIn(doc: Document, host: HTMLElement, box: HTMLElement, rgb = INDIGO_RGB): void {
   if (prefersReducedMotion(doc)) return;
   if (typeof host.animate !== "function") return;
   host.animate(
@@ -153,11 +154,43 @@ function animateIn(doc: Document, host: HTMLElement, box: HTMLElement): void {
   );
   box.animate(
     [
-      { boxShadow: "0 18px 48px rgba(0,0,0,0.5), 0 0 0 3px rgba(99,102,241,0.75)" },
-      { boxShadow: "0 18px 48px rgba(0,0,0,0.5), 0 0 0 16px rgba(99,102,241,0)" },
+      { boxShadow: `0 18px 48px rgba(0,0,0,0.5), 0 0 0 3px rgba(${rgb},0.75)` },
+      { boxShadow: `0 18px 48px rgba(0,0,0,0.5), 0 0 0 16px rgba(${rgb},0)` },
     ],
     { duration: 1000, iterations: 3, delay: SLIDE_MS, easing: "ease-out" },
   );
+}
+
+/** The fixed, centred box every banner of ours sits in. It carries the position and the width: a fixed
+ *  box at `left: 50%` would otherwise shrink to the free half of a narrow window. */
+export function bannerHost(doc: Document): HTMLElement {
+  return styled(doc, "div", {
+    position: "fixed",
+    top: "16px",
+    left: "50%",
+    transform: "translateX(-50%)",
+    width: "470px",
+    maxWidth: "calc(100vw - 32px)",
+    zIndex: "2147483647",
+  });
+}
+
+/** The rounded glass island inside it. */
+export function islandBox(doc: Document, boxShadow: string): HTMLDivElement {
+  const box = styled(doc, "div", {
+    boxSizing: "border-box",
+    width: "100%",
+    padding: "12px 12px 12px 14px",
+    background: "rgba(22,22,28,0.86)",
+    color: "#ffffff",
+    font: "15px/1.35 system-ui, -apple-system, sans-serif",
+    border: "1px solid rgba(255,255,255,0.1)",
+    borderRadius: "26px",
+    boxShadow,
+  });
+  box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
+  box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
+  return box;
 }
 
 export function showConsentBanner(options: BannerOptions): Banner {
@@ -167,17 +200,7 @@ export function showConsentBanner(options: BannerOptions): Banner {
   const platform = bannerPlatformName(options.platform, lang);
   const inPlatform = platformAfterPreposition(options.platform, lang);
 
-  // The host carries the position and the width: a fixed box at `left: 50%` would otherwise
-  // shrink to the free half of a narrow window.
-  const host = styled(doc, "div", {
-    position: "fixed",
-    top: "16px",
-    left: "50%",
-    transform: "translateX(-50%)",
-    width: "470px",
-    maxWidth: "calc(100vw - 32px)",
-    zIndex: "2147483647",
-  });
+  const host = bannerHost(doc);
   try {
     return build(options, host, text, platform, inPlatform);
   } catch (error) {
@@ -195,19 +218,7 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   // track and knob system colours and a border instead. The normal look is untouched.
   const forced = mediaMatches(doc, "(forced-colors: active)");
 
-  const box = styled(doc, "div", {
-    boxSizing: "border-box",
-    width: "100%",
-    padding: "12px 12px 12px 14px",
-    background: "rgba(22,22,28,0.86)",
-    color: "#ffffff",
-    font: "15px/1.35 system-ui, -apple-system, sans-serif",
-    border: "1px solid rgba(255,255,255,0.1)",
-    borderRadius: "26px",
-    boxShadow: RESTING_SHADOW,
-  });
-  box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
-  box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
+  const box = islandBox(doc, RESTING_SHADOW);
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", text.question(inPlatform));
 
