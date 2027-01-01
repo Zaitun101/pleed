@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-e28945057c82" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-6a8cc82e3b9b" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -246,18 +246,27 @@
     protocol_extension: "The daemon speaks protocol {daemon}, this extension {extension}: update the extension.",
     protocol_daemon: "The daemon speaks protocol {daemon}, this extension {extension}: update the daemon.",
     badge_recording: "pleed: recording this call",
+    badge_starting: "pleed: waiting for the call's sound: nothing is saved yet",
+    badge_no_sound: "pleed: cannot record: it does not hear the call you are in",
     badge_consent: "pleed: waiting for your consent to record",
     badge_disabled: "pleed: switched off for all platforms",
     badge_idle: "pleed: ready",
     badge_permissions: "pleed: not allowed on some call sites: open the popup and press Allow",
     badge_lost_audio: "pleed: audio was lost: the extension's buffer is full (is the daemon running?) or the daemon refused a recording",
     hero_recording: "Recording",
+    hero_starting: "Waiting for sound",
+    hero_no_sound: "Cannot record",
     hero_consent: "Waiting for consent",
     hero_ready: "Ready",
     hero_offline: "Daemon offline",
     hero_pair: "Pair this browser",
     hero_attention: "Needs attention",
     sub_untitled: "Untitled call",
+    sub_starting: "pleed has not received any sound of this call yet.",
+    sub_starting_offline: "pleed is not running: the sound is kept in the browser until it is back.",
+    sub_no_sound: "You are in a {platform} call, but pleed does not hear it. Reload the tab and join again. If that does not help, record this call another way.",
+    refused_no_call: "Nothing to record yet: pleed does not hear a call in this tab. Join the call and turn its sound on. If you already hear the others, reload the tab.",
+    refused_closed: "Recording of this call was declined or stopped. To record it, reload the tab and join again.",
     sub_consent: "Answer on the call page, or start recording from here.",
     sub_buffering: "Getting ready: nothing is saved yet.",
     sub_idle: "This call is not being recorded.",
@@ -337,18 +346,27 @@
     protocol_extension: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0433\u043E\u0432\u043E\u0440\u0438\u0442 \u043D\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0435 {daemon}, \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 \u043D\u0430 {extension}: \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435.",
     protocol_daemon: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0433\u043E\u0432\u043E\u0440\u0438\u0442 \u043D\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0435 {daemon}, \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0435 \u043D\u0430 {extension}: \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u0444\u043E\u043D\u043E\u0432\u0443\u044E \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0443 pleed.",
     badge_recording: "pleed: \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430",
+    badge_starting: "pleed: \u0436\u0434\u0451\u0442 \u0437\u0432\u0443\u043A \u0441\u043E\u0437\u0432\u043E\u043D\u0430, \u043F\u043E\u043A\u0430 \u043D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u043E",
+    badge_no_sound: "pleed: \u043D\u0435 \u043C\u043E\u0433\u0443 \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C: \u043D\u0435 \u0441\u043B\u044B\u0448\u0443 \u0441\u043E\u0437\u0432\u043E\u043D, \u0432 \u043A\u043E\u0442\u043E\u0440\u043E\u043C \u0432\u044B \u043D\u0430\u0445\u043E\u0434\u0438\u0442\u0435\u0441\u044C",
     badge_consent: "pleed: \u0436\u0434\u0451\u0442 \u0432\u0430\u0448\u0435\u0433\u043E \u0441\u043E\u0433\u043B\u0430\u0441\u0438\u044F \u043D\u0430 \u0437\u0430\u043F\u0438\u0441\u044C",
     badge_disabled: "pleed: \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D\u043E \u0434\u043B\u044F \u0432\u0441\u0435\u0445 \u043F\u043B\u0430\u0442\u0444\u043E\u0440\u043C",
     badge_idle: "pleed: \u0433\u043E\u0442\u043E\u0432\u043E",
     badge_permissions: "pleed: \u043D\u0435\u0442 \u0434\u043E\u0441\u0442\u0443\u043F\u0430 \u043A \u043D\u0435\u043A\u043E\u0442\u043E\u0440\u044B\u043C \u0441\u0430\u0439\u0442\u0430\u043C \u0437\u0432\u043E\u043D\u043A\u043E\u0432: \u043E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043E\u043A\u043D\u043E \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F \u0438 \u043D\u0430\u0436\u043C\u0438\u0442\u0435 \xAB\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044C\xBB",
     badge_lost_audio: "pleed: \u0437\u0432\u0443\u043A \u043F\u043E\u0442\u0435\u0440\u044F\u043D: \u0431\u0443\u0444\u0435\u0440 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F \u0437\u0430\u043F\u043E\u043B\u043D\u0435\u043D (\u0444\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430?) \u0438\u043B\u0438 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043E\u0442\u043A\u0430\u0437\u0430\u043B\u0430\u0441\u044C \u043F\u0440\u0438\u043D\u044F\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
     hero_recording: "\u0418\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C",
+    hero_starting: "\u0416\u0434\u0443 \u0437\u0432\u0443\u043A",
+    hero_no_sound: "\u041D\u0435 \u043C\u043E\u0433\u0443 \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C",
     hero_consent: "\u0416\u0434\u0451\u0442 \u0441\u043E\u0433\u043B\u0430\u0441\u0438\u044F",
     hero_ready: "\u0413\u043E\u0442\u043E\u0432\u043E \u043A \u0437\u0430\u043F\u0438\u0441\u0438",
     hero_offline: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430",
     hero_pair: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0431\u0440\u0430\u0443\u0437\u0435\u0440 \u043A pleed",
     hero_attention: "\u041D\u0443\u0436\u043D\u043E \u0432\u0430\u0448\u0435 \u0432\u043D\u0438\u043C\u0430\u043D\u0438\u0435",
     sub_untitled: "\u0421\u043E\u0437\u0432\u043E\u043D \u0431\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F",
+    sub_starting: "pleed \u0435\u0449\u0451 \u043D\u0435 \u043F\u043E\u043B\u0443\u0447\u0438\u043B \u0437\u0432\u0443\u043A \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430.",
+    sub_starting_offline: "pleed \u043D\u0435 \u0437\u0430\u043F\u0443\u0449\u0435\u043D: \u0437\u0432\u0443\u043A \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435, \u043F\u043E\u043A\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u0432\u0435\u0440\u043D\u0451\u0442\u0441\u044F.",
+    sub_no_sound: "\u0412\u044B \u0432 \u0441\u043E\u0437\u0432\u043E\u043D\u0435 {platform}, \u043D\u043E pleed \u0435\u0433\u043E \u043D\u0435 \u0441\u043B\u044B\u0448\u0438\u0442. \u041F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0438 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0441\u043D\u043E\u0432\u0430. \u0415\u0441\u043B\u0438 \u043D\u0435 \u043F\u043E\u043C\u043E\u0436\u0435\u0442, \u0437\u0430\u043F\u0438\u0448\u0438\u0442\u0435 \u044D\u0442\u043E\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u0434\u0440\u0443\u0433\u0438\u043C \u0441\u043F\u043E\u0441\u043E\u0431\u043E\u043C.",
+    refused_no_call: "\u041F\u043E\u043A\u0430 \u043D\u0435\u0447\u0435\u0433\u043E \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0442\u044C: pleed \u043D\u0435 \u0441\u043B\u044B\u0448\u0438\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u0432 \u044D\u0442\u043E\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0435. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u043E\u0437\u0432\u043E\u043D \u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u0437\u0432\u0443\u043A. \u0415\u0441\u043B\u0438 \u0432\u044B \u0443\u0436\u0435 \u0441\u043B\u044B\u0448\u0438\u0442\u0435 \u0434\u0440\u0443\u0433\u0438\u0445, \u043F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443.",
+    refused_closed: "\u0417\u0430\u043F\u0438\u0441\u044C \u044D\u0442\u043E\u0433\u043E \u0441\u043E\u0437\u0432\u043E\u043D\u0430 \u043E\u0442\u043A\u043B\u043E\u043D\u0435\u043D\u0430 \u0438\u043B\u0438 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0430. \u0427\u0442\u043E\u0431\u044B \u0437\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0435\u0433\u043E, \u043F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0432\u043A\u043B\u0430\u0434\u043A\u0443 \u0438 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0441\u043D\u043E\u0432\u0430.",
     sub_consent: "\u041E\u0442\u0432\u0435\u0442\u044C\u0442\u0435 \u043D\u0430 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u0441\u043E\u0437\u0432\u043E\u043D\u0430 \u0438\u043B\u0438 \u043D\u0430\u0447\u043D\u0438\u0442\u0435 \u0437\u0430\u043F\u0438\u0441\u044C \u043E\u0442\u0441\u044E\u0434\u0430.",
     sub_buffering: "\u0413\u043E\u0442\u043E\u0432\u0438\u0442\u0441\u044F: \u043F\u043E\u043A\u0430 \u043D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F.",
     sub_idle: "\u042D\u0442\u043E\u0442 \u0441\u043E\u0437\u0432\u043E\u043D \u043D\u0435 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442\u0441\u044F.",
@@ -895,6 +913,7 @@
     let shownKey = "";
     let inFlight = null;
     let api = null;
+    let refusal = null;
     const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
     const reasonOf = (error) => error instanceof Error ? error.message : String(error);
     const openSettings = (section) => {
@@ -922,7 +941,13 @@
     }
     async function command(message) {
       const tabId = await env2.activeTabId();
-      if (tabId !== void 0) await env2.sendToTab(tabId, message);
+      refusal = null;
+      if (tabId !== void 0) {
+        const reply = await env2.sendToTab(tabId, message);
+        if (message.kind === "record_start" && reply?.ok !== true) refusal = { reason: reply?.reason ?? "no_call", state: view?.page?.state ?? "" };
+      }
+      shownKey = "";
+      built.delete("hero");
       setTimeout(() => void refresh(), AFTER_COMMAND_MS);
     }
     async function load() {
@@ -955,7 +980,8 @@
       const missing = background?.missingOrigins ?? [];
       const reload = background?.reloadOrigins ?? [];
       const stale = buildStale(env2.buildId ?? BUILD_ID, config?.bundled_builds);
-      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, joinOff, sessions };
+      const audioArrived = page?.session === void 0 || (background?.audioSessions ?? []).includes(page.session);
+      return { daemon, daemonVersion, paired: client.paired, page, audioArrived, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, joinOff, sessions };
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -964,6 +990,7 @@
           const next = await load();
           const key = JSON.stringify(next);
           view = next;
+          if (refusal && refusal.state !== (next.page?.state ?? "")) refusal = null;
           if (key !== shownKey) {
             shownKey = key;
             render(next);
@@ -1015,7 +1042,11 @@
       if (page?.state === "recording") {
         const timer = page.startedAt !== void 0 ? h("span", { class: "timer", attrs: { role: "timer" } }, formatElapsed(Date.now() - page.startedAt)) : null;
         const title = page.title?.trim() ? page.title : tr("sub_untitled");
-        const parts = [heroShell("rec", h("span", { class: "rec-dot" }), [tr("hero_recording"), timer], title, bigButton("stop", false))];
+        const waiting = v.daemon.kind === "unreachable" ? tr("sub_starting_offline") : tr("sub_starting");
+        const parts = [
+          v.audioArrived ? heroShell("rec", h("span", { class: "rec-dot" }), [tr("hero_recording"), timer], title, bigButton("stop", false)) : heroShell("consent", icon2("mic"), [tr("hero_starting")], waiting, bigButton("stop", false))
+        ];
+        if (page.noSound) parts.push(h("div", { class: "note warn no-sound", attrs: { role: "alert" } }, icon2("alert"), h("div", {}, noSoundText(page))));
         if (v.daemon.kind === "unreachable") parts.push(offlineFix());
         else if (v.daemon.kind === "unpaired") parts.push(h("div", { class: "card pair-card" }, h("div", { class: "pair-card-text" }, tr("sub_pair_again")), pairingForm(env2, () => void refresh())));
         else if (v.daemon.kind !== "ok") parts.push(h("div", { class: "note warn" }, icon2("alert"), h("div", {}, stateText(v.daemon, lang))));
@@ -1049,12 +1080,13 @@
     }
     function pageHero(page, v) {
       const platform = page ? platformName(page.platform, lang) : "";
+      if (page?.noSound) return heroShell("warn", icon2("alert"), [tr("hero_no_sound")], noSoundText(page));
       switch (page?.state) {
         case "consent":
           return heroShell("consent", icon2("about"), [tr("hero_consent")], tr("sub_consent"), bigButton("record", false));
         case "idle":
         case "buffering":
-          return heroShell("ready", icon2("check"), [tr("hero_ready")], tr(page.state === "idle" ? "sub_idle" : "sub_buffering"), bigButton("record", false));
+          return heroShell("ready", icon2("check"), [tr("hero_ready")], tr(page.state === "idle" ? "sub_idle" : "sub_buffering"), refusalNote(page), bigButton("record", false));
         case "disabled":
           return heroShell("ready", icon2("check"), [tr("hero_ready")], tr("sub_disabled", { platform }), bigButton("record", true));
         case "excluded":
@@ -1062,6 +1094,12 @@
         default:
           return heroShell("ready", icon2("check"), [tr("hero_ready")], noAccessText(v) ?? tr("sub_no_call"), bigButton("record", true));
       }
+    }
+    const noSoundText = (page) => tr("sub_no_sound", { platform: platformName(page.platform, lang) });
+    function refusalNote(page) {
+      if (!refusal) return null;
+      const text = refusal.reason === "no_sound" ? noSoundText(page) : tr(refusal.reason === "closed" ? "refused_closed" : "refused_no_call");
+      return h("div", { class: "note warn record-refused", attrs: { role: "alert" } }, icon2("alert"), h("div", {}, text));
     }
     function noAccessText(v) {
       if (v.page !== null) return null;
@@ -1237,7 +1275,7 @@
         { id: "top", key: env2.extensionVersion, build: () => [topBar()] },
         { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
         { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
+        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.audioArrived, refusal, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
         { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
         { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env2.extensionVersion }) : tr("note_build_stale"))) : null] },
         { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("note_lost_audio"))) : null] },

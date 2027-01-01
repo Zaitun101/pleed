@@ -192,6 +192,8 @@ function openDatabase(name: string): Promise<IDBDatabase> {
 const eventsSize = (events: unknown): number => new TextEncoder().encode(JSON.stringify(events)).length;
 
 export class Outbox {
+  /** Called when the daemon has taken an audio chunk of a session. */
+  onAudioStored?: (sid: string) => void;
   private readonly headers = new Map<string, Header>();
   private readonly pending = new Map<string, number>(); // queued items per session
   private readonly lost = new Map<string, LostInfo>();
@@ -381,6 +383,7 @@ export class Outbox {
         const chunk = record as ChunkRecord;
         const bytes = chunk.bytes instanceof Uint8Array ? chunk.bytes : new Uint8Array(chunk.bytes);
         outcome = await api.putChunk(chunk.sid, chunk.stream, chunk.seq, chunk.t, bytes);
+        if (outcome !== "unknown_session") this.onAudioStored?.(chunk.sid);
       }
       if (outcome === "unknown_session") {
         this.unknownSession++;

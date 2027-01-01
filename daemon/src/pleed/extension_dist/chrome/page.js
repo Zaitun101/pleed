@@ -2213,6 +2213,9 @@
       }
       const state = {
         hooks: /* @__PURE__ */ new Set([hooks]),
+        edges: /* @__PURE__ */ new WeakMap(),
+        feeders: /* @__PURE__ */ new WeakMap(),
+        tapped: /* @__PURE__ */ new WeakMap(),
         taps: /* @__PURE__ */ new WeakMap(),
         failed: /* @__PURE__ */ new WeakSet(),
         mics: /* @__PURE__ */ new WeakSet(),
@@ -2224,6 +2227,8 @@
         // eslint-disable-line @typescript-eslint/no-unsafe-function-type
         typeof ctor === "function" && value instanceof ctor
       );
+      const isWorklet = (value) => isA(value, win.AudioWorkletNode);
+      const isGain = (value) => isA(value, win.GainNode);
       const guard = (kind, fn) => {
         try {
           fn();
@@ -2240,25 +2245,83 @@
         for (const h of state.hooks) guard(kind, () => call(h));
       };
       const isPlaybackTarget = (target) => isA(target, win.AudioDestinationNode) || isA(target, win.MediaStreamAudioDestinationNode) && !state.own.has(target);
-      const tapPlayback = (node, target) => {
+      const addEdge = (from, to, output) => {
+        const edges = state.edges.get(from) ?? [];
+        if (edges.some((e) => e.to === to && e.output === output)) return;
+        state.edges.set(from, [...edges, { to, output }]);
+        if (!isGain(to)) return;
+        const feeders = state.feeders.get(to) ?? /* @__PURE__ */ new Set();
+        state.feeders.set(to, feeders.add(from));
+      };
+      const dropEdges = (from, args) => {
+        const edges = state.edges.get(from) ?? [];
+        const [target, second] = args;
+        const gone = (e) => {
+          if (target === void 0) return true;
+          if (typeof target === "number") return e.output === target;
+          return e.to === target && (typeof second !== "number" || e.output === second);
+        };
+        const kept = edges.filter((e) => !gone(e));
+        state.edges.set(from, kept);
+        for (const { to } of edges) if (!kept.some((e) => e.to === to)) state.feeders.get(to)?.delete(from);
+      };
+      const playingOutput = (node, seen = /* @__PURE__ */ new Set()) => {
+        seen.add(node);
+        for (const { to, output } of state.edges.get(node) ?? []) {
+          if (!isGain(to)) return output;
+          if (!seen.has(to) && playingOutput(to, seen) !== null) return output;
+        }
+        return null;
+      };
+      const workletsBehind = (node, seen = /* @__PURE__ */ new Set()) => {
+        if (seen.has(node)) return [];
+        seen.add(node);
+        if (isWorklet(node)) return [node];
+        return [...state.feeders.get(node) ?? []].flatMap((feeder) => workletsBehind(feeder, seen));
+      };
+      const newTap = (context) => new ContextTap(context, nativeConnect, nativeDisconnect, state.own, (tap, sources) => {
+        if (state.taps.get(context) === tap) state.taps.delete(context);
+        for (const source of sources) state.tapped.delete(source);
+      });
+      const attach = (node, output) => {
         try {
-          const built = buildTap(node, nativeConnect, nativeDisconnect, state.own, {
-            released: () => state.taps.delete(node),
-            gone: (tap) => each("onPlaybackGone", (h) => h.onPlaybackGone(tap))
-          });
-          const live = { ...built, target };
-          state.taps.set(node, live);
-          each("onPlayback", (h) => h.onPlayback(live.tap));
+          const running = state.taps.get(node.context);
+          const tap = running ?? newTap(node.context);
+          tap.feed(node, output);
+          state.tapped.set(node, { tap, output });
+          if (running) return;
+          state.taps.set(node.context, tap);
+          tap.onGone = () => each("onPlaybackGone", (h) => h.onPlaybackGone(tap));
+          each("onPlayback", (h) => h.onPlayback(tap));
         } catch (error) {
           state.failed.add(node);
           throw error;
         }
       };
+      const follow = (node) => {
+        const output = playingOutput(node);
+        const current = state.tapped.get(node);
+        if (output === null) state.failed.delete(node);
+        if (output === (current?.output ?? null)) return;
+        if (current) {
+          state.tapped.delete(node);
+          current.tap.unfeed(node);
+        }
+        if (output !== null && !state.failed.has(node)) attach(node, output);
+      };
+      const followAll = (worklets) => {
+        for (const worklet of worklets) guard("build", () => follow(worklet));
+      };
       proto.connect = function(...args) {
         const result = nativeConnect.apply(this, args);
         if (state.own.has(this)) return result;
-        if (isA(this, win.AudioWorkletNode) && isPlaybackTarget(args[0])) {
-          if (!state.taps.has(this) && !state.failed.has(this)) guard("build", () => tapPlayback(this, args[0]));
+        const target = args[0];
+        if (isWorklet(this) || isGain(this)) {
+          guard("connect", () => {
+            if (!isGain(target) && !isPlaybackTarget(target)) return;
+            addEdge(this, target, typeof args[1] === "number" ? args[1] : 0);
+            followAll(workletsBehind(this));
+          });
         } else if (isA(this, win.MediaStreamAudioSourceNode) && !state.mics.has(this)) {
           state.mics.add(this);
           guard("mic", () => {
@@ -2270,14 +2333,11 @@
       };
       proto.disconnect = function(...args) {
         nativeDisconnect.apply(this, args);
-        if (state.own.has(this)) return;
-        state.failed.delete(this);
-        const tapped = state.taps.get(this);
-        if (!tapped) return;
-        const target = args[0];
-        if (target === void 0 || typeof target === "number" || target === tapped.target) {
-          guard("onPlaybackGone", () => tapped.gone());
-        }
+        if (state.own.has(this) || !state.edges.has(this)) return;
+        guard("disconnect", () => {
+          dropEdges(this, args);
+          followAll(workletsBehind(this));
+        });
       };
     } catch (error) {
       try {
@@ -2286,70 +2346,92 @@
       }
     }
   }
-  function buildTap(node, nativeConnect, nativeDisconnect, own, on) {
-    const context = node.context;
-    const sink = context.createMediaStreamDestination();
-    const analyser = context.createAnalyser();
-    analyser.fftSize = ANALYSER_FFT;
-    own.add(sink);
-    own.add(analyser);
-    const track = sink.stream.getAudioTracks()[0];
-    if (!track) throw new Error("the tap's stream has no audio track");
-    const samples = new Float32Array(ANALYSER_FFT);
-    let open = false;
-    const detach = () => {
-      for (const target of [sink, analyser]) {
+  var ContextTap = class {
+    constructor(context, nativeConnect, nativeDisconnect, own, released) {
+      this.context = context;
+      this.nativeConnect = nativeConnect;
+      this.nativeDisconnect = nativeDisconnect;
+      this.released = released;
+      this.sink = context.createMediaStreamDestination();
+      this.analyser = context.createAnalyser();
+      this.analyser.fftSize = ANALYSER_FFT;
+      own.add(this.sink);
+      own.add(this.analyser);
+      const track = this.sink.stream.getAudioTracks()[0];
+      if (!track) throw new Error("the tap's stream has no audio track");
+      this.track = track;
+      context.addEventListener("statechange", this.onState);
+    }
+    context;
+    nativeConnect;
+    nativeDisconnect;
+    released;
+    track;
+    onGone = () => void 0;
+    sink;
+    analyser;
+    samples = new Float32Array(ANALYSER_FFT);
+    sources = /* @__PURE__ */ new Set();
+    open = true;
+    onState = () => {
+      if (this.context.state === "closed") this.gone();
+    };
+    /** Adds a playing worklet. Throws, with nothing of it left connected, when the browser refuses. */
+    feed(node, output) {
+      this.sources.add(node);
+      try {
+        this.nativeConnect.call(node, this.sink, output);
+        this.nativeConnect.call(node, this.analyser, output);
+      } catch (error) {
+        this.sources.delete(node);
+        this.detach(node);
+        if (this.sources.size === 0) this.release();
+        throw error;
+      }
+    }
+    /** The worklet stopped playing; with the last one the tap is gone. */
+    unfeed(node) {
+      if (!this.sources.delete(node)) return;
+      this.detach(node);
+      if (this.sources.size === 0) this.gone();
+    }
+    level() {
+      if (!this.open) return 0;
+      this.analyser.getFloatTimeDomainData(this.samples);
+      let sum = 0;
+      for (const sample of this.samples) sum += sample * sample;
+      return Math.sqrt(sum / this.samples.length);
+    }
+    close() {
+      this.release();
+    }
+    gone() {
+      if (this.release()) this.onGone();
+    }
+    detach(node) {
+      for (const target of [this.sink, this.analyser]) {
         try {
-          nativeDisconnect.call(node, target);
+          this.nativeDisconnect.call(node, target);
         } catch {
         }
       }
-    };
-    const onState = () => {
-      if (context.state === "closed") live.gone();
-    };
-    const tap = {
-      track,
-      level() {
-        if (!open) return 0;
-        analyser.getFloatTimeDomainData(samples);
-        let sum = 0;
-        for (const sample of samples) sum += sample * sample;
-        return Math.sqrt(sum / samples.length);
-      },
-      close() {
-        release();
-      }
-    };
-    const release = () => {
-      if (!open) return false;
-      open = false;
-      context.removeEventListener("statechange", onState);
-      detach();
+    }
+    /** Frees our nodes and track and forgets the tap; true the first time. */
+    release() {
+      if (!this.open) return false;
+      this.open = false;
+      this.context.removeEventListener("statechange", this.onState);
+      const sources = [...this.sources];
+      this.sources.clear();
+      for (const node of sources) this.detach(node);
       try {
-        track.stop();
+        this.track.stop();
       } catch {
       }
-      on.released();
+      this.released(this, sources);
       return true;
-    };
-    const live = {
-      tap,
-      gone() {
-        if (release()) on.gone(tap);
-      }
-    };
-    try {
-      nativeConnect.call(node, sink);
-      nativeConnect.call(node, analyser);
-    } catch (error) {
-      detach();
-      throw error;
     }
-    open = true;
-    context.addEventListener("statechange", onState);
-    return live;
-  }
+  };
 
   // src/page/adapters/zoom/gate.ts
   var ZOOM_GATE_RMS = 0.015;
@@ -2378,6 +2460,8 @@
   var MUTED_LABEL = /^(?:unmute(?!d)|включить\s+(?:звук|микрофон)|вкл\.?\s*(?:звук|микрофон))/i;
   var UNMUTED_LABEL = /^(?:mute(?!d)|(?:выключить|отключить)\s+(?:звук|микрофон)|(?:выкл|откл)\.?\s*(?:звук|микрофон))/i;
   var OTHERS_LABEL = /\b(?:all|everyone)\b|всем|всех|участник/i;
+  var PARTICIPANTS_BUTTON_SELECTOR = '#participant button[aria-label], button[aria-label*="participants list" i]';
+  var NOT_A_NAME = '[role="alert"]';
   var NOT_TOOLBAR = '[class*="participants"], [class*="avatar"]';
   var SELF_SUFFIX = /\s*\((?:you|me|я)\)\s*$/i;
   var MEETING_PATH = /^\/wc\/(?:(\d+)\/(?:join|start)|join\/(\d+))\/?$/;
@@ -2389,6 +2473,7 @@
   function labelIn(scope) {
     for (const selector of NAME_SELECTORS) {
       for (const label of scope.querySelectorAll(selector)) {
+        if (label.querySelector(NOT_A_NAME) !== null) continue;
         const text = squash(label.textContent);
         if (text !== "") return text;
       }
@@ -2436,6 +2521,17 @@
     }
     return state;
   }
+  function soundJoined(root) {
+    if (micMuted(root) !== null) return true;
+    return AUDIO_BUTTON_SELECTORS.some((selector) => root.querySelector(selector) !== null) ? false : null;
+  }
+  function participantCount(root) {
+    for (const button of root.querySelectorAll(PARTICIPANTS_BUTTON_SELECTOR)) {
+      const count = /(\d+)/.exec(button.getAttribute("aria-label") ?? "")?.[1];
+      if (count !== void 0) return Number(count);
+    }
+    return null;
+  }
   function meetingId(pathname) {
     const m = MEETING_PATH.exec(pathname);
     return m?.[1] ?? m?.[2] ?? "";
@@ -2468,6 +2564,9 @@
   var FLAG_MS = 250;
   var CONTINUE_MS2 = 3e3;
   var NO_SIGNAL_MS = 1e4;
+  var NO_SOUND_MS = 12e3;
+  var STAY_MS = 10 * 6e4;
+  var BUTTON_GONE_MS = 3e3;
   var END_WAIT_MS4 = 5e3;
   var BACKLOG_MAX3 = 50;
   var MAX_SAMPLE_MS = 1e3;
@@ -2536,10 +2635,12 @@
     /** DOM names no single roster entry has: `name:<name>` → name. */
     domNames = /* @__PURE__ */ new Map();
     conferenceSockets = /* @__PURE__ */ new Set();
-    /** Playouts connected to the destination and not gone, oldest first; the latest is the one recorded and gated. */
+    /** Playouts (one per audio context) that are live, oldest first, each with its own energy gate. */
     taps = [];
+    gates = /* @__PURE__ */ new Map();
+    /** The playout that is recorded and gated. */
+    tap = null;
     playoutsSaid = false;
-    gate = new EnergyGate();
     open = false;
     lastSample = 0;
     /** The latest `asn1` (node key) and whether any 12033 arrived in this frame. */
@@ -2550,6 +2651,11 @@
     userMedia = /* @__PURE__ */ new WeakSet();
     micSources = [];
     wallSaid = false;
+    /** Milliseconds the user has been in the call's sound with nothing to record. */
+    unheardMs = 0;
+    buttonGoneMs = 0;
+    lastSoundCheck = 0;
+    soundMissing = false;
     backlog = [];
     // ---- the session ----------------------------------------------------------------------
     active = false;
@@ -2586,6 +2692,7 @@
       );
       hookUserMedia(this.win, (track) => this.userMedia.add(track), this.log);
       this.win.addEventListener("pagehide", () => this.guard("pagehide", () => this.end("page_closed")));
+      this.lastSoundCheck = this.ctx.now();
       setInterval(() => this.guard("gate", () => this.sampleGate()), GATE_MS);
       setInterval(() => this.guard("flag", () => this.readFlag()), FLAG_MS);
       setInterval(() => this.guard("poll", () => this.everySecond()), POLL_MS2);
@@ -2788,30 +2895,28 @@
       this.syncMix();
     }
     // ---- WASM: the playout, the gate, the mix lane ----------------------------------------
-    /** The playout recorded and gated: the latest live one. */
-    get tap() {
-      return this.taps[this.taps.length - 1] ?? null;
-    }
-    /** A new playout takes over the mix while it is live (one mix at a time, never two). */
+    /** A new playout takes over the mix (one mix at a time, never two), unless the recorded one has sound right now:
+     *  then the new one has to earn it (`sampleGate`). */
     onPlayback(tap) {
       this.taps = [...this.taps.filter((t) => t !== tap), tap];
+      this.gates.set(tap, new EnergyGate());
       if (this.taps.length > 1 && !this.playoutsSaid) {
         this.playoutsSaid = true;
         this.raw("zoom.playouts", { count: this.taps.length });
       }
-      this.resetGate();
+      if (this.tap === null || !this.open) this.useTap(tap);
       this.updateMode();
     }
-    /** A playout went: if it was the recorded one, the previous still-live playout is recorded again. */
+    /** A playout went: if it was the recorded one, the latest still-live playout is recorded instead. */
     onPlaybackGone(tap) {
-      const wasCurrent = this.tap === tap;
       this.taps = this.taps.filter((t) => t !== tap);
-      if (!wasCurrent) return;
-      this.resetGate();
+      this.gates.delete(tap);
+      if (this.tap !== tap) return;
+      this.useTap(this.taps[this.taps.length - 1] ?? null);
       this.syncMix();
     }
-    resetGate() {
-      this.gate = new EnergyGate();
+    useTap(tap) {
+      this.tap = tap;
       this.open = false;
       this.lastSample = this.ctx.now();
     }
@@ -2839,14 +2944,16 @@
       if (source === "dom") this.readFlag();
       else this.publishMix();
     }
-    /** Every GATE_MS while a playout is live: its energy feeds the mode (WASM evidence) and gates the speaker signal. */
+    /** Every GATE_MS while a playout is live: its energy feeds the mode (WASM evidence) and gates the speaker signal.
+     *  With several playouts the recorded one is left only when it is silent and another has sound. */
     sampleGate() {
-      const tap = this.tap;
-      if (!tap) return;
+      if (!this.tap) return;
       const now = this.ctx.now();
+      const loud = this.taps.filter((t) => this.gates.get(t)?.update(t.level(), now));
+      if (loud.length > 0 && !loud.includes(this.tap)) this.useTap(loud[loud.length - 1]);
       const elapsed = Math.min(Math.max(now - this.lastSample, 0), MAX_SAMPLE_MS);
       this.lastSample = now;
-      this.open = this.gate.update(tap.level(), now);
+      this.open = loud.includes(this.tap);
       this.modes.playbackEnergy(this.open, now);
       this.updateMode();
       if (!this.active || !this.mix) return;
@@ -3026,6 +3133,7 @@
     everySecond() {
       for (const pc of this.pcs) if (pc.connectionState === "closed") this.pcs.delete(pc);
       if (this.pruneTracks()) this.tracksChanged();
+      this.checkSound();
       if (!this.active) {
         if (this.ctx.sessionId() === null && !this.wallSaid && botWall(this.doc)) {
           this.wallSaid = true;
@@ -3037,8 +3145,36 @@
       this.flushDirectory();
       this.checkMedia();
     }
+    /** Says so when the user has been in the call's sound for NO_SOUND_MS and there is nothing to record. A silent
+     *  call has its playout, so silence is never taken for this; nor is a join page, a waiting room or a call whose
+     *  sound is not joined (no audio button, or one that offers to join). */
+    checkSound() {
+      const now = this.ctx.now();
+      const elapsed = Math.min(Math.max(now - this.lastSoundCheck, 0), 2 * POLL_MS2);
+      this.lastSoundCheck = now;
+      const joined = soundJoined(this.doc);
+      this.buttonGoneMs = joined === null ? this.buttonGoneMs + elapsed : 0;
+      if (joined === false || this.buttonGoneMs >= BUTTON_GONE_MS || !this.soundExpected()) this.unheardMs = 0;
+      else if (joined) this.unheardMs += elapsed;
+      const missing = this.unheardMs >= NO_SOUND_MS || this.soundMissing && this.unheardMs > 0;
+      if (missing === this.soundMissing) return;
+      this.soundMissing = missing;
+      this.ctx.soundMissing(missing, meetingId(this.win.location.pathname));
+    }
+    /** Nothing of the call is being recorded although, by what is known of its audio stack, something should be. */
+    soundExpected() {
+      if (this.active && (this.mix !== null || this.userStreams.size > 0 || this.laneStreams.size > 0)) return false;
+      if (participantCount(this.doc) === 0) return false;
+      if (this.mode === "wasm") return true;
+      if (this.mode !== "unknown" || this.hasAudioReceivers()) return false;
+      return (participantCount(this.doc) ?? this.roster.size) > 1;
+    }
+    hasAudioReceivers() {
+      return [...this.pcs].some((pc) => pc.getReceivers().some((receiver) => receiver.track?.kind === "audio"));
+    }
     /** With no conference socket to follow (none seen, or it closed before the session): over when no per-user track
-     *  and no playout is live for CONTINUE_MS. An open conference socket, or its pending continue, decides instead. */
+     *  and no playout is live for CONTINUE_MS (STAY_MS while people are still in the meeting around the user: leaving
+     *  the call's audio and joining it again is one recording). An open conference socket, or its pending continue, decides instead. */
     checkMedia() {
       const media = this.tap !== null || [...this.userTracks.values(), ...this.midTracks.values()].some(isLive);
       if (this.conferenceSockets.size > 0 || this.continueTimer !== null || media) {
@@ -3047,7 +3183,8 @@
       }
       const now = this.ctx.now();
       this.quietSince ??= now;
-      if (now - this.quietSince >= CONTINUE_MS2) this.end("left");
+      const inMeeting = (participantCount(this.doc) ?? 0) > 0;
+      if (now - this.quietSince >= (inMeeting ? STAY_MS : CONTINUE_MS2)) this.end("left");
     }
   };
   var userMediaWatchers = /* @__PURE__ */ new WeakMap();
@@ -3623,7 +3760,8 @@
         sessionId: () => this.session?.id ?? null,
         startSession: (meta) => this.startSession(adapter.platform, meta),
         endSession: (reason) => void this.endSession(reason),
-        notice: (kind, code) => this.send(code === void 0 ? { type: "notice", kind } : { type: "notice", kind, code })
+        notice: (kind, code) => this.send(code === void 0 ? { type: "notice", kind } : { type: "notice", kind, code }),
+        soundMissing: (missing, meetingCode3 = "") => this.send({ type: "sound", missing, meeting_code: meetingCode3 })
       };
     }
     startSession(platform, meta, continues) {

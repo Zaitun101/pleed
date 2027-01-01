@@ -14,7 +14,7 @@ What the store's developer dashboard asks for, ready to paste. The package is `p
 >
 > It records each participant of a Google Meet, Yandex Telemost, Discord (web) or Zoom (web client) call on a separate track and names them the way the call itself does, instead of guessing speakers from one mixed recording by voice. The audio goes to the pleed program running on the same computer, which transcribes it with a local speech engine and writes Markdown, JSON, subtitles or plain text.
 >
-> • Asks on every call, or records only the platforms you choose. The toolbar icon shows a red REC badge while it records.
+> • Asks on every call, or records only the platforms you choose. The toolbar icon shows a red REC badge while it records, and says so when it cannot hear a call.
 > • Nothing leaves your computer unless you set up a cloud speech engine or a webhook yourself.
 > • Open source: https://github.com/Zaitun101/pleed
 >

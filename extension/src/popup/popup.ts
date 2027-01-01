@@ -11,7 +11,7 @@ import { loadJoinOff, saveJoinOff, type Device, type JoinOff } from "../shared/j
 import { ONBOARDING_PAGE } from "../background/welcome";
 import { DAEMON_KIND, kindsOf, platformOfUrl } from "../shared/permissions";
 import { SERVE_COMMAND, SETUP_COMMAND } from "../shared/install";
-import type { PageNotice, PageStatus, StatusReply, ToPage } from "../shared/messages";
+import type { CommandReply, PageNotice, PageStatus, RecordRefusal, StatusReply, ToPage } from "../shared/messages";
 import { SUPPORTED_PLATFORMS } from "../shared/protocol";
 import { BUILD_ID, buildStale, versionNewer } from "../shared/build";
 import { commandLine } from "../ui/command";
@@ -37,6 +37,9 @@ interface View {
   /** The extension has a token (it may still be refused: then `daemon` is `unpaired`). */
   paired: boolean;
   page: PageStatus | null;
+  /** The daemon has audio of the session the page records (true as well when that cannot be told: a page
+   *  whose content script is older than the session field). */
+  audioArrived: boolean;
   lostAudio: boolean;
   /** The daemon carries a different build of this extension for this browser: it was not reloaded after an upgrade. */
   buildStale: boolean;
@@ -81,6 +84,8 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   let shownKey = "";
   let inFlight: Promise<void> | null = null;
   let api: DaemonClient | null = null;
+  /** Why the last press of «Record» did nothing; goes with the next press or when the page's state changes. */
+  let refusal: { reason: RecordRefusal; state: string } | null = null;
   /** Shown above the footer; cleared by the next successful render. */
   const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -113,7 +118,14 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
 
   async function command(message: ToPage): Promise<void> {
     const tabId = await env.activeTabId();
-    if (tabId !== undefined) await env.sendToTab(tabId, message);
+    refusal = null;
+    if (tabId !== undefined) {
+      const reply = await env.sendToTab<CommandReply>(tabId, message);
+      // A page with no session does not answer at all: it hears no call.
+      if (message.kind === "record_start" && reply?.ok !== true) refusal = { reason: reply?.reason ?? "no_call", state: view?.page?.state ?? "" };
+    }
+    shownKey = ""; // the button was disabled by the press: draw it again whatever the page says
+    built.delete("hero");
     setTimeout(() => void refresh(), AFTER_COMMAND_MS);
   }
 
@@ -147,7 +159,8 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     const missing = background?.missingOrigins ?? [];
     const reload = background?.reloadOrigins ?? [];
     const stale = buildStale(env.buildId ?? BUILD_ID, config?.bundled_builds);
-    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, joinOff, sessions };
+    const audioArrived = page?.session === undefined || (background?.audioSessions ?? []).includes(page.session);
+    return { daemon, daemonVersion, paired: client.paired, page, audioArrived, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, joinOff, sessions };
   }
 
   async function refresh(): Promise<void> {
@@ -157,6 +170,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
         const next = await load();
         const key = JSON.stringify(next);
         view = next;
+        if (refusal && refusal.state !== (next.page?.state ?? "")) refusal = null;
         if (key !== shownKey) {
           shownKey = key;
           render(next);
@@ -217,7 +231,13 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     if (page?.state === "recording") {
       const timer = page.startedAt !== undefined ? h("span", { class: "timer", attrs: { role: "timer" } }, formatElapsed(Date.now() - page.startedAt)) : null;
       const title = page.title?.trim() ? page.title : tr("sub_untitled");
-      const parts = [heroShell("rec", h("span", { class: "rec-dot" }), [tr("hero_recording"), timer], title, bigButton("stop", false))];
+      const waiting = v.daemon.kind === "unreachable" ? tr("sub_starting_offline") : tr("sub_starting");
+      const parts = [
+        v.audioArrived
+          ? heroShell("rec", h("span", { class: "rec-dot" }), [tr("hero_recording"), timer], title, bigButton("stop", false))
+          : heroShell("consent", icon("mic"), [tr("hero_starting")], waiting, bigButton("stop", false)),
+      ];
+      if (page.noSound) parts.push(h("div", { class: "note warn no-sound", attrs: { role: "alert" } }, icon("alert"), h("div", {}, noSoundText(page))));
       if (v.daemon.kind === "unreachable") parts.push(offlineFix());
       else if (v.daemon.kind === "unpaired") parts.push(h("div", { class: "card pair-card" }, h("div", { class: "pair-card-text" }, tr("sub_pair_again")), pairingForm(env, () => void refresh())));
       else if (v.daemon.kind !== "ok") parts.push(h("div", { class: "note warn" }, icon("alert"), h("div", {}, stateText(v.daemon, lang))));
@@ -254,12 +274,13 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   /** The hero for the call page (or its absence) when nothing else takes precedence. */
   function pageHero(page: PageStatus | null | undefined, v: View): HTMLElement {
     const platform = page ? platformName(page.platform, lang) : "";
+    if (page?.noSound) return heroShell("warn", icon("alert"), [tr("hero_no_sound")], noSoundText(page));
     switch (page?.state) {
       case "consent":
         return heroShell("consent", icon("about"), [tr("hero_consent")], tr("sub_consent"), bigButton("record", false));
       case "idle":
       case "buffering":
-        return heroShell("ready", icon("check"), [tr("hero_ready")], tr(page.state === "idle" ? "sub_idle" : "sub_buffering"), bigButton("record", false));
+        return heroShell("ready", icon("check"), [tr("hero_ready")], tr(page.state === "idle" ? "sub_idle" : "sub_buffering"), refusalNote(page), bigButton("record", false));
       case "disabled":
         return heroShell("ready", icon("check"), [tr("hero_ready")], tr("sub_disabled", { platform }), bigButton("record", true));
       case "excluded":
@@ -267,6 +288,15 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       default:
         return heroShell("ready", icon("check"), [tr("hero_ready")], noAccessText(v) ?? tr("sub_no_call"), bigButton("record", true));
     }
+  }
+
+  const noSoundText = (page: PageStatus) => tr("sub_no_sound", { platform: platformName(page.platform, lang) });
+
+  /** What the last press of «Record» came to, when it did not start a recording. */
+  function refusalNote(page: PageStatus): HTMLElement | null {
+    if (!refusal) return null;
+    const text = refusal.reason === "no_sound" ? noSoundText(page) : tr(refusal.reason === "closed" ? "refused_closed" : "refused_no_call");
+    return h("div", { class: "note warn record-refused", attrs: { role: "alert" } }, icon("alert"), h("div", {}, text));
   }
 
   /** Why the record button is grey on a call site pleed cannot see: the browser has not granted
@@ -485,7 +515,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "top", key: env.extensionVersion, build: () => [topBar()] },
       { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
       { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
+      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.audioArrived, refusal, v.missing, v.tabPlatform, v.tabUrlHidden], build: () => hero(v) },
       { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
       { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env.extensionVersion }) : tr("note_build_stale"))) : null] },
       { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("note_lost_audio"))) : null] },

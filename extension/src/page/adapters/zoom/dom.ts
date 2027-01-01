@@ -25,6 +25,11 @@ export const UNMUTED_LABEL = /^(?:mute(?!d)|(?:выключить|отключи
 // A button that acts on other people (host's "Mute All", «Отключить звук всем»): never our own state.
 // No \b around Cyrillic words: JS \b is ASCII-only. unverified (desk research); pin at the first live run
 export const OTHERS_LABEL = /\b(?:all|everyone)\b|всем|всех|участник/i;
+// Seen live (Zoom web 7.3.0)
+export const PARTICIPANTS_BUTTON_SELECTOR = '#participant button[aria-label], button[aria-label*="participants list" i]';
+// While somebody connects their audio, Zoom writes that in place of their name («Test has connected audio»):
+// `<span role="alert">` where the name is `<span role="none">`. Seen live (Zoom web 7.3.0)
+const NOT_A_NAME = '[role="alert"]';
 // Footer-like containers that are not the meeting toolbar (participants panel, tile name footers).
 const NOT_TOOLBAR = '[class*="participants"], [class*="avatar"]';
 const SELF_SUFFIX = /\s*\((?:you|me|я)\)\s*$/i;
@@ -40,6 +45,7 @@ const withoutSelfSuffix = (text: string): string => text.replace(SELF_SUFFIX, ""
 function labelIn(scope: ParentNode): string {
   for (const selector of NAME_SELECTORS) {
     for (const label of scope.querySelectorAll(selector)) {
+      if (label.querySelector(NOT_A_NAME) !== null) continue;
       const text = squash(label.textContent);
       if (text !== "") return text;
     }
@@ -98,6 +104,27 @@ export function micMuted(root: ParentNode): boolean | null {
     state = found;
   }
   return state;
+}
+
+/**
+ * Whether the user has joined the call's sound, from the footer audio button: true while it offers mute or unmute,
+ * false while it offers something else («join audio»: seen live before the sound is joined, after «Leave computer
+ * audio», and behind a «meeting is full» dialog), null when there is no such button (the join page, a waiting room,
+ * after leaving). The button stays in the page while Zoom hides its toolbar (seen live).
+ */
+export function soundJoined(root: ParentNode): boolean | null {
+  if (micMuted(root) !== null) return true;
+  return AUDIO_BUTTON_SELECTORS.some((selector) => root.querySelector(selector) !== null) ? false : null;
+}
+
+/** How many people Zoom says are in the call, the user included, from the participants button («open the participants
+ *  list pane, 2 participants», seen live, English in a Russian page too); null when unreadable. */
+export function participantCount(root: ParentNode): number | null {
+  for (const button of root.querySelectorAll(PARTICIPANTS_BUTTON_SELECTOR)) {
+    const count = /(\d+)/.exec(button.getAttribute("aria-label") ?? "")?.[1];
+    if (count !== undefined) return Number(count);
+  }
+  return null;
 }
 
 /** Meeting number from `/wc/<digits>/join`, `/wc/<digits>/start` (the host starts it) or `/wc/join/<digits>`, else "". */

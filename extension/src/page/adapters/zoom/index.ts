@@ -24,7 +24,7 @@ import { activeSpeakersOf, associationsOf, nodeKey, parseRtChannel, parseRwg, ro
 import { ModeTracker, RT_CHANNEL, hookDataChannels, type DataChannelWindow, type ZoomMode } from "./mode";
 import { hookAudioGraph, type AudioGraphWindow, type PlaybackTap } from "./audio";
 import { EnergyGate, ZOOM_GATE_HOLD_MS } from "./gate";
-import { activeSpeakerName, botWall, meetingId, micMuted, selfName } from "./dom";
+import { activeSpeakerName, botWall, meetingId, micMuted, participantCount, selfName, soundJoined } from "./dom";
 
 /** The mix lane's spec when `asn1` is the speaker signal. on_lag_ms provisional (never measured); Task 16 calibrates. */
 export const ZOOM_ASN_MIX: MixedSpec = { signal: "single", on_lag_ms: 500, off_lag_ms: ZOOM_GATE_HOLD_MS };
@@ -40,6 +40,14 @@ export const FLAG_MS = 250;
 export const CONTINUE_MS = 3000;
 /** Open-gate time without any speaker signal before it is reported (and `asn` gives way to the DOM flag). */
 export const NO_SIGNAL_MS = 10_000;
+/** The user has joined the call's sound and nothing of it can be recorded for this long: say so. */
+export const NO_SOUND_MS = 12_000;
+/** How long a session outlives its last sound while the page still shows the user in the meeting (they left the
+ *  call's audio, or it is being reconnected). Bounded: whether that page goes away when the host ends the
+ *  meeting has not been seen live. */
+export const STAY_MS = 10 * 60_000;
+/** The audio button must be missing this long before «in the call» is taken back (Zoom redraws its toolbar). */
+const BUTTON_GONE_MS = 3000;
 /** How long a new call waits for the core to finish closing the previous one. */
 const END_WAIT_MS = 5000;
 /** Raw diagnostics seen before the session starts wait for it, within this bound. */
@@ -147,10 +155,12 @@ class ZoomSession {
   /** DOM names no single roster entry has: `name:<name>` → name. */
   private readonly domNames = new Map<string, string>();
   private readonly conferenceSockets = new Set<SocketRef>();
-  /** Playouts connected to the destination and not gone, oldest first; the latest is the one recorded and gated. */
+  /** Playouts (one per audio context) that are live, oldest first, each with its own energy gate. */
   private taps: PlaybackTap[] = [];
+  private readonly gates = new Map<PlaybackTap, EnergyGate>();
+  /** The playout that is recorded and gated. */
+  private tap: PlaybackTap | null = null;
   private playoutsSaid = false;
-  private gate = new EnergyGate();
   private open = false;
   private lastSample = 0;
   /** The latest `asn1` (node key) and whether any 12033 arrived in this frame. */
@@ -161,6 +171,11 @@ class ZoomSession {
   private readonly userMedia = new WeakSet<object>();
   private micSources: MediaStreamTrack[] = [];
   private wallSaid = false;
+  /** Milliseconds the user has been in the call's sound with nothing to record. */
+  private unheardMs = 0;
+  private buttonGoneMs = 0;
+  private lastSoundCheck = 0;
+  private soundMissing = false;
   private backlog: { t: number; kind: string; data: unknown }[] = [];
 
   // ---- the session ----------------------------------------------------------------------
@@ -209,6 +224,7 @@ class ZoomSession {
     );
     hookUserMedia(this.win, (track) => this.userMedia.add(track), this.log);
     this.win.addEventListener("pagehide", () => this.guard("pagehide", () => this.end("page_closed")));
+    this.lastSoundCheck = this.ctx.now();
     setInterval(() => this.guard("gate", () => this.sampleGate()), GATE_MS);
     setInterval(() => this.guard("flag", () => this.readFlag()), FLAG_MS);
     setInterval(() => this.guard("poll", () => this.everySecond()), POLL_MS);
@@ -429,33 +445,30 @@ class ZoomSession {
 
   // ---- WASM: the playout, the gate, the mix lane ----------------------------------------
 
-  /** The playout recorded and gated: the latest live one. */
-  private get tap(): PlaybackTap | null {
-    return this.taps[this.taps.length - 1] ?? null;
-  }
-
-  /** A new playout takes over the mix while it is live (one mix at a time, never two). */
+  /** A new playout takes over the mix (one mix at a time, never two), unless the recorded one has sound right now:
+   *  then the new one has to earn it (`sampleGate`). */
   private onPlayback(tap: PlaybackTap): void {
     this.taps = [...this.taps.filter((t) => t !== tap), tap];
+    this.gates.set(tap, new EnergyGate());
     if (this.taps.length > 1 && !this.playoutsSaid) {
       this.playoutsSaid = true;
       this.raw("zoom.playouts", { count: this.taps.length });
     }
-    this.resetGate();
+    if (this.tap === null || !this.open) this.useTap(tap);
     this.updateMode();
   }
 
-  /** A playout went: if it was the recorded one, the previous still-live playout is recorded again. */
+  /** A playout went: if it was the recorded one, the latest still-live playout is recorded instead. */
   private onPlaybackGone(tap: PlaybackTap): void {
-    const wasCurrent = this.tap === tap;
     this.taps = this.taps.filter((t) => t !== tap);
-    if (!wasCurrent) return;
-    this.resetGate();
+    this.gates.delete(tap);
+    if (this.tap !== tap) return;
+    this.useTap(this.taps[this.taps.length - 1] ?? null);
     this.syncMix();
   }
 
-  private resetGate(): void {
-    this.gate = new EnergyGate();
+  private useTap(tap: PlaybackTap | null): void {
+    this.tap = tap;
     this.open = false;
     this.lastSample = this.ctx.now();
   }
@@ -486,14 +499,16 @@ class ZoomSession {
     else this.publishMix();
   }
 
-  /** Every GATE_MS while a playout is live: its energy feeds the mode (WASM evidence) and gates the speaker signal. */
+  /** Every GATE_MS while a playout is live: its energy feeds the mode (WASM evidence) and gates the speaker signal.
+   *  With several playouts the recorded one is left only when it is silent and another has sound. */
   private sampleGate(): void {
-    const tap = this.tap;
-    if (!tap) return;
+    if (!this.tap) return;
     const now = this.ctx.now();
+    const loud = this.taps.filter((t) => this.gates.get(t)?.update(t.level(), now));
+    if (loud.length > 0 && !loud.includes(this.tap)) this.useTap(loud[loud.length - 1]!);
     const elapsed = Math.min(Math.max(now - this.lastSample, 0), MAX_SAMPLE_MS);
     this.lastSample = now;
-    this.open = this.gate.update(tap.level(), now);
+    this.open = loud.includes(this.tap);
     this.modes.playbackEnergy(this.open, now);
     this.updateMode();
     if (!this.active || !this.mix) return;
@@ -696,6 +711,7 @@ class ZoomSession {
   private everySecond(): void {
     for (const pc of this.pcs) if (pc.connectionState === "closed") this.pcs.delete(pc);
     if (this.pruneTracks()) this.tracksChanged();
+    this.checkSound();
     if (!this.active) {
       if (this.ctx.sessionId() === null && !this.wallSaid && botWall(this.doc)) {
         this.wallSaid = true;
@@ -708,8 +724,41 @@ class ZoomSession {
     this.checkMedia();
   }
 
+  /** Says so when the user has been in the call's sound for NO_SOUND_MS and there is nothing to record. A silent
+   *  call has its playout, so silence is never taken for this; nor is a join page, a waiting room or a call whose
+   *  sound is not joined (no audio button, or one that offers to join). */
+  private checkSound(): void {
+    const now = this.ctx.now();
+    const elapsed = Math.min(Math.max(now - this.lastSoundCheck, 0), 2 * POLL_MS); // a sleeping laptop is not a call
+    this.lastSoundCheck = now;
+    const joined = soundJoined(this.doc);
+    this.buttonGoneMs = joined === null ? this.buttonGoneMs + elapsed : 0;
+    if (joined === false || this.buttonGoneMs >= BUTTON_GONE_MS || !this.soundExpected()) this.unheardMs = 0;
+    else if (joined) this.unheardMs += elapsed;
+    const missing = this.unheardMs >= NO_SOUND_MS || (this.soundMissing && this.unheardMs > 0);
+    if (missing === this.soundMissing) return;
+    this.soundMissing = missing;
+    this.ctx.soundMissing(missing, meetingId(this.win.location.pathname));
+  }
+
+  /** Nothing of the call is being recorded although, by what is known of its audio stack, something should be. */
+  private soundExpected(): boolean {
+    if (this.active && (this.mix !== null || this.userStreams.size > 0 || this.laneStreams.size > 0)) return false;
+    if (participantCount(this.doc) === 0) return false; // not in the call (any more)
+    if (this.mode === "wasm") return true; // one playout for the whole call, there even when everybody is silent
+    // Per-user tracks may come only with somebody's voice, so in a WebRTC stack their absence proves nothing.
+    if (this.mode !== "unknown" || this.hasAudioReceivers()) return false;
+    // No WebRTC audio and no known sign of WASM: a stack this adapter does not know, once there is somebody to hear.
+    return (participantCount(this.doc) ?? this.roster.size) > 1;
+  }
+
+  private hasAudioReceivers(): boolean {
+    return [...this.pcs].some((pc) => pc.getReceivers().some((receiver) => receiver.track?.kind === "audio"));
+  }
+
   /** With no conference socket to follow (none seen, or it closed before the session): over when no per-user track
-   *  and no playout is live for CONTINUE_MS. An open conference socket, or its pending continue, decides instead. */
+   *  and no playout is live for CONTINUE_MS (STAY_MS while people are still in the meeting around the user: leaving
+   *  the call's audio and joining it again is one recording). An open conference socket, or its pending continue, decides instead. */
   private checkMedia(): void {
     const media = this.tap !== null || [...this.userTracks.values(), ...this.midTracks.values()].some(isLive);
     if (this.conferenceSockets.size > 0 || this.continueTimer !== null || media) {
@@ -718,7 +767,8 @@ class ZoomSession {
     }
     const now = this.ctx.now();
     this.quietSince ??= now;
-    if (now - this.quietSince >= CONTINUE_MS) this.end("left");
+    const inMeeting = (participantCount(this.doc) ?? 0) > 0;
+    if (now - this.quietSince >= (inMeeting ? STAY_MS : CONTINUE_MS)) this.end("left");
   }
 }
 

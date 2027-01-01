@@ -171,6 +171,14 @@ A dev install can keep the old manifest: when the extension is installed through
 - The page was open before the extension was installed or reloaded: reload the call page.
 - After answering "No" on the banner, that page does not ask again; reload the page to be asked again.
 
+### The call page says "Cannot record"
+
+You are in a call, but pleed does not hear it, so nothing is being recorded. The toolbar icon shows `!` and the popup gives the same reason. Today only Zoom is checked for this, 12 seconds after you join its audio. Reload the tab and join again; that helps when the extension was updated or installed during the call. If the warning comes back, Zoom has probably changed how it plays the sound: record this call another way, update pleed, and if it is up to date, open an issue with your browser and the date.
+
+### The toolbar icon shows `…` instead of REC
+
+Recording was started, but the pleed program has not received any audio of this call yet. It turns into `REC` with the first saved seconds. If it stays, check that you joined the call's audio.
+
 ### A notification says the recording stopped
 
 **What it means.** The call was being recorded and no audio has reached pleed for 45 seconds. An open call sends audio data every 2 seconds even when nobody speaks, so this is not about silence.

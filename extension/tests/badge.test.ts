@@ -5,6 +5,8 @@ const idle: BadgeInput = {
   daemon: { kind: "ok" },
   lostAudio: false,
   recording: false,
+  starting: false,
+  blocked: false,
   waitingConsent: false,
   permissionsMissing: false,
   allDisabled: false,
@@ -14,6 +16,17 @@ const badge = (over: Partial<BadgeInput>, lang: "en" | "ru" = "en") => badgeFor(
 describe("badge states", () => {
   it("idle is empty", () => {
     expect(badge({}).text).toBe("");
+  });
+
+  it("a started recording with no audio stored yet is …, never REC", () => {
+    expect(badge({ starting: true }).text).toBe("…");
+    expect(badge({ starting: true, recording: true }).text).toBe("REC"); // another tab does record
+    expect(badge({ starting: true, waitingConsent: true }).text).toBe("…");
+  });
+
+  it("a call that cannot be heard is ! even while something records, in both languages", () => {
+    expect(badge({ blocked: true, recording: true })).toMatchObject({ text: "!", title: "pleed: cannot record: it does not hear the call you are in" });
+    expect(badge({ blocked: true }, "ru").title).toMatch(/не могу записать/);
   });
 
   it("recording is REC on red", () => {

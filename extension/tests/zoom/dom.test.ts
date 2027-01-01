@@ -12,7 +12,9 @@ import {
   botWall,
   meetingId,
   micMuted,
+  participantCount,
   selfName,
+  soundJoined,
 } from "../../src/page/adapters/zoom/dom";
 
 const root = (html: string): HTMLElement => {
@@ -258,5 +260,49 @@ describe("botWall", () => {
   it("reads a whole document", () => {
     document.body.innerHTML = "<p>Automated bots aren’t allowed</p>";
     expect(botWall(document)).toBe(true);
+  });
+});
+
+describe("a tile that says its owner is connecting audio", () => {
+  // the markup of Zoom web 7.3.0
+  const tile = (role: string, text: string) =>
+    `<div class="speaker-active-container__wrap"><div class="video-avatar__avatar-footer" style="bottom: 0px;"><div class="video-avatar__avatar-footer--main"><span role="${role}" title="${text}">${text}</span></div></div></div>`;
+
+  it("is not taken for a name; the name itself is", () => {
+    expect(activeSpeakerName(root(tile("alert", "Пользователь Test подключил звук")))).toBeNull();
+    document.body.replaceChildren();
+    expect(activeSpeakerName(root(tile("none", "Test")))).toBe("Test");
+  });
+});
+
+describe("soundJoined", () => {
+  it("true while the audio button offers mute or unmute, false while it offers to join, null without one", () => {
+    for (const [label, joined] of [
+      ["mute my microphone", true], // these three labels were seen live (Zoom web 7.3.0, Russian page)
+      ["unmute my microphone", true],
+      ["join audio", false],
+      ["Выключить звук", true],
+      [null, false],
+    ] as const) {
+      document.body.replaceChildren();
+      expect(soundJoined(root(footer(label))), String(label)).toBe(joined);
+    }
+    document.body.replaceChildren();
+    expect(soundJoined(root(`<div class="footer__inner"></div>`))).toBeNull();
+  });
+});
+
+describe("participantCount", () => {
+  it("reads the number in the participants button, null without one", () => {
+    const button = (label: string) => `<div class="footer__inner"><button aria-label="${label}">x</button></div>`;
+    expect(participantCount(root(button("open the participants list pane, 12 participants")))).toBe(12);
+    document.body.replaceChildren();
+    expect(participantCount(root(button("open the participants list pane, 0 participants")))).toBe(0);
+    document.body.replaceChildren();
+    expect(participantCount(root(`<div id="participant"><button aria-label="Список участников, 3">x</button></div>`))).toBe(3);
+    document.body.replaceChildren();
+    expect(participantCount(root(button("Participants Settings")))).toBeNull();
+    document.body.replaceChildren();
+    expect(participantCount(root(button("open the chat panel, 5 unread")))).toBeNull();
   });
 });

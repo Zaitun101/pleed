@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONTINUE_MS,
   NO_SIGNAL_MS,
+  NO_SOUND_MS,
+  STAY_MS,
   ZOOM_ASN_MIX,
   ZOOM_DOM_MIX,
   createZoomAdapter,
@@ -467,6 +469,8 @@ describe("zoom adapter: WASM (one mix + active speaker)", () => {
 
   it("a second playout takes the mix while live; when it goes, the earlier live one is recorded again", async () => {
     const { r, socket, play } = await wasmCall();
+    r.sound(0);
+    await r.advance(ZOOM_GATE_HOLD_MS + 100); // the first one is silent: nothing is lost by trying the new one
     const second = r.playback();
     expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2"]);
     expect(r.lanes()[1]?.track).toBe(second.track);
@@ -477,6 +481,7 @@ describe("zoom adapter: WASM (one mix + active speaker)", () => {
     expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2", "mix3"]);
     expect(r.lanes()[2]?.track).toBe(play.track);
     // the earlier playout's level drives the gate again (the gone one's tap is closed and reads silence)
+    r.sound(LOUD);
     socket.deliver(speakers(ANNA_UID));
     await r.advance(100);
     expect(r.changesOf("mix3")).toEqual([[ANNA]]);
@@ -484,6 +489,70 @@ describe("zoom adapter: WASM (one mix + active speaker)", () => {
     play.worklet.disconnect();
     expect(r.stops()).toEqual(["mix", "mix2", "mix3"]);
     expect(r.lanes()).toHaveLength(3);
+  });
+
+  it("a second, silent playout does not take the mix from one that has sound; the one with sound is recorded", async () => {
+    const { r, play } = await wasmCall();
+    play.actx.sample = LOUD;
+    r.sound(0);
+    const second = r.playback();
+    await r.advance(2000);
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix"]);
+    // both have sound: no hopping between them
+    second.actx.sample = LOUD;
+    await r.advance(2000);
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix"]);
+    // only the second has: it is the call now, and never both at once
+    play.actx.sample = 0;
+    await r.advance(ZOOM_GATE_HOLD_MS + 200);
+    expect(r.lanes().map((c) => [c.stream, c.track])).toEqual([["mix", play.track], ["mix2", second.track]]);
+    expect(r.stops()).toEqual(["mix"]);
+  });
+
+  it("Zoom 7.3.0: the playout through a gain is the mix; leaving and joining the call's audio makes a new one", async () => {
+    const r = rig();
+    r.joined();
+    r.wasmChannel();
+    const actx = r.graph.context();
+    const worklet = new r.graph.classes.Worklet(actx);
+    const gain = new r.graph.classes.Gain(actx);
+    const sink = new r.graph.classes.StreamSink(actx);
+    worklet.connect(gain);
+    gain.connect(sink);
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix"]);
+    gain.disconnect(sink);
+    expect(r.stops()).toEqual(["mix"]);
+    gain.connect(new r.graph.classes.StreamSink(actx));
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2"]);
+    expect(r.starts()).toHaveLength(1);
+  });
+
+  it("the call's audio left and joined again with no conference socket is one recording, however long the pause", async () => {
+    const r = rig();
+    r.wasmChannel();
+    const people = page(`<div id="participant"><button aria-label="open the participants list pane, 2 participants">p</button></div>`);
+    r.playback().worklet.disconnect();
+    await r.advance(STAY_MS - 5000);
+    r.playback();
+    expect(r.starts()).toHaveLength(1);
+    expect(r.ends()).toEqual([]);
+    expect(r.lanes().map((c) => c.stream)).toEqual(["mix", "mix2"]);
+    people.remove();
+  });
+
+  it("a session with no sound ends: soon once the meeting is gone from the page, in STAY_MS if the page never says", async () => {
+    for (const gone of [true, false]) {
+      const r = rig();
+      r.wasmChannel();
+      const people = page(`<div id="participant"><button aria-label="open the participants list pane, 2 participants">p</button></div>`);
+      r.playback().worklet.disconnect();
+      await r.advance(60_000);
+      expect(r.ends()).toEqual([]);
+      if (gone) people.remove();
+      await r.advance(gone ? 2000 : STAY_MS - 60_000 + 2000);
+      expect(r.ends()).toMatchObject([{ reason: "left" }]);
+      people.remove();
+    }
   });
 
   it("a new playout after a gap is mix2", async () => {
@@ -819,5 +888,132 @@ describe("zoom adapter with the real core and relay", () => {
     expect(events.filter((e) => e.type === "raw" && e.kind === "zoom.mode")).toEqual([
       expect.objectContaining({ data: { mode: "wasm" } }),
     ]);
+  });
+});
+
+describe("zoom adapter: a call that cannot be heard", () => {
+  const people = (n: number) => page(`<div id="participant"><button aria-label="open the participants list pane, ${n} participants">p</button></div>`);
+  const relabel = (el: HTMLElement, label: string) => el.querySelector("button")!.setAttribute("aria-label", label);
+
+  it("in the call's sound with no playout for 12 s: said once, with the meeting's number", async () => {
+    const r = rig();
+    r.wasmChannel();
+    micButton("unmute my microphone");
+    await r.advance(NO_SOUND_MS - 1000);
+    expect(r.soundMissing).toEqual([]);
+    await r.advance(3000);
+    expect(r.soundMissing).toEqual([{ missing: true, code: MEETING }]);
+    await r.advance(60_000);
+    expect(r.soundMissing).toHaveLength(1);
+    expect(NO_SOUND_MS).toBeGreaterThanOrEqual(10_000);
+    expect(NO_SOUND_MS).toBeLessThanOrEqual(15_000);
+  });
+
+  it("is taken back when the sound is found, and the session starts", async () => {
+    const r = rig();
+    r.wasmChannel();
+    micButton("mute my microphone");
+    await r.advance(15_000);
+    r.playback();
+    await r.advance(1000);
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true, false]);
+    expect(r.starts()).toHaveLength(1);
+  });
+
+  it("a session that has only the roster is not a recording: said as well", async () => {
+    const r = rig();
+    r.joined();
+    r.wasmChannel();
+    micButton("mute my microphone");
+    await r.advance(15_000);
+    expect(r.starts()).toHaveLength(1);
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true]);
+  });
+
+  it("the sound lost in the middle of a call is said; leaving the call takes it back", async () => {
+    const r = rig();
+    r.wasmChannel();
+    const button = micButton("mute my microphone");
+    const play = r.playback();
+    await r.advance(60_000);
+    expect(r.soundMissing).toEqual([]);
+    play.worklet.disconnect();
+    await r.advance(15_000);
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true]);
+    button.remove();
+    await r.advance(5000);
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true, false]);
+  });
+
+  it("a toolbar redrawn for a moment neither hides nor delays it", async () => {
+    const r = rig();
+    r.wasmChannel();
+    let button = micButton("mute my microphone");
+    for (let i = 0; i < 4; i++) {
+      await r.advance(4000);
+      button.remove();
+      await r.advance(1000);
+      button = micButton("mute my microphone");
+    }
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true]);
+  });
+
+  it.each<[string, (r: ReturnType<typeof rig>) => void]>([
+    ["everybody is silent (the playout is there)", (r) => (micButton("mute my microphone"), void r.playback())],
+    ["the join page or a waiting room: no audio button", () => undefined],
+    ["the sound is not joined yet", () => void micButton("join audio")],
+    ["the meeting is full or over: nobody in it", () => (micButton("mute my microphone"), void people(0))],
+  ])("no false alarm: %s", async (_name, set) => {
+    const r = rig();
+    r.wasmChannel(); // Zoom opens it on the join page already
+    set(r);
+    await r.advance(120_000);
+    expect(r.soundMissing).toEqual([]);
+  });
+
+  it("no false alarm after the user left the call's audio on purpose", async () => {
+    const r = rig();
+    r.wasmChannel();
+    const button = micButton("mute my microphone");
+    const play = r.playback();
+    await r.advance(5000);
+    play.worklet.disconnect();
+    relabel(button, "join audio");
+    await r.advance(60_000);
+    expect(r.soundMissing).toEqual([]);
+  });
+
+  it("no false alarm in a WebRTC stack with nobody talking: tracks may come with a voice", async () => {
+    const r = rig();
+    micButton("mute my microphone");
+    people(5);
+    r.newPC().createDataChannel("rt_channel");
+    await r.advance(60_000);
+    expect(r.soundMissing).toEqual([]);
+    const other = rig(); // no mode evidence, but a peer connection that receives audio
+    other.newPC().receivers.push({ track: new FakeTrack("remote") });
+    await other.advance(60_000);
+    expect(other.soundMissing).toEqual([]);
+  });
+
+  it("an audio stack the adapter does not know: said once there is somebody to hear", async () => {
+    const r = rig();
+    micButton("mute my microphone");
+    const button = people(1);
+    await r.advance(60_000);
+    expect(r.soundMissing).toEqual([]);
+    relabel(button, "open the participants list pane, 2 participants");
+    await r.advance(15_000);
+    expect(r.soundMissing.map((m) => m.missing)).toEqual([true]);
+  });
+
+  it("a laptop that slept is not a call without sound", async () => {
+    const r = rig();
+    r.wasmChannel();
+    micButton("mute my microphone");
+    await r.advance(3000);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await r.advance(3000);
+    expect(r.soundMissing).toEqual([]);
   });
 });

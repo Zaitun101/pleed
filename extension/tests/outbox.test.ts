@@ -96,6 +96,23 @@ describe("outbox replays after reconnect", () => {
     expect(api.sent).toHaveLength(6);
   });
 
+  it("reports audio only once the daemon has taken a chunk: not events, not a failure, not an unknown session", async () => {
+    const outbox = await Outbox.open({ name: freshDb() });
+    const stored: string[] = [];
+    outbox.onAudioStored = (sid) => void stored.push(sid);
+    await outbox.enqueueEvents(SID, [start(SID, 1000)]);
+    await outbox.drain(new FakeApi());
+    expect(stored).toEqual([]);
+    await outbox.enqueueChunk(SID, "s0", 0, 1000, bytesOf(10));
+    await outbox.drain(new FakeApi(1)).catch(() => undefined);
+    expect(stored).toEqual([]);
+    await outbox.drain(new FakeApi());
+    expect(stored).toEqual([SID]);
+    await outbox.enqueueChunk(SID2, "s0", 0, 1000, bytesOf(10));
+    await outbox.drain(new FakeApi(0, "unknown_session"));
+    expect(stored).toEqual([SID]);
+  });
+
   it("backoff doubles from 1 s up to 30 s", async () => {
     const outbox = await Outbox.open({ name: freshDb() });
     await outbox.enqueueEvents(SID, [start(SID, 1000)]);

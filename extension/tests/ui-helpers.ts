@@ -125,7 +125,7 @@ export function fakeEnv(options: { lang?: "en" | "ru"; paired?: boolean; sender?
       if (!isAllowedSender(message, env.sender, EXT_ID, EXT_ORIGIN)) throw new Error("Could not establish connection. Receiving end does not exist.");
       env.toBackground.push(message);
       if (message.kind === "get_status") {
-        return { daemon: { kind: "ok" }, paired: true, lostAudio: false, recording: false, pendingBytes: 0, pendingItems: 0, droppedItems: 0, unknownSessionItems: 0, missingOrigins: [], reloadOrigins: [], ...env.background } as T;
+        return { daemon: { kind: "ok" }, paired: true, lostAudio: false, recording: false, audioSessions: [], pendingBytes: 0, pendingItems: 0, droppedItems: 0, unknownSessionItems: 0, missingOrigins: [], reloadOrigins: [], ...env.background } as T;
       }
       if (message.kind === "dismiss_reload") env.background = { ...env.background, reloadOrigins: [] };
       return { ok: true } as T;

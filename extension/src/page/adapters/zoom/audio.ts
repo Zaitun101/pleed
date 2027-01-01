@@ -1,13 +1,24 @@
 /**
- * Zoom's WASM stack plays the whole meeting through one 2-channel `AudioWorkletNode` connected to its playback
- * target: the `AudioDestinationNode` in Chromium (live probe), or in Firefox, which has no `AudioContext.setSinkId`,
- * a page-made `MediaStreamAudioDestinationNode` whose stream an off-DOM `<audio>` plays with `setSinkId` (live probe
- * in Zen). This hook taps that node by fan-out: it wraps `AudioNode.prototype.connect`
- * and, when such a node is connected to a playback target, adds two connections from it to nodes of our own
- * (a `MediaStreamAudioDestinationNode` for the recorder and an `AnalyserNode` for the energy gate). Nothing of
- * Zoom's graph changes: its own connection is made first with its own arguments, its return value and exceptions
- * are the page's, and we never disconnect or replace anything of Zoom's. `disconnect` is observed (original first)
- * only to know when the tap's source is gone.
+ * Zoom's WASM stack plays the whole meeting through one 2-channel `AudioWorkletNode`. Two wirings are known live:
+ *
+ *   worklet → playback target                (until 2026-12)
+ *   worklet → GainNode → playback target     (Zoom web 7.3.0, seen in Zen on 2026-12-31)
+ *
+ * The playback target is the `AudioDestinationNode` in Chromium, or in Firefox, which has no `AudioContext.setSinkId`,
+ * a page-made `MediaStreamAudioDestinationNode` whose stream an off-DOM `<audio>` plays with `setSinkId`.
+ *
+ * This hook wraps `AudioNode.prototype.connect`/`disconnect`, remembers which worklets and gains feed what, and calls a
+ * worklet «playing» while it reaches a playback target directly or through gains only. The order in which the page makes
+ * the connections does not matter, and neither does which end it cuts. A playing worklet is tapped by fan-out, at the
+ * worklet itself, so the copy is taken before the volume control. Only worklets are sources: a sound the page plays from
+ * a buffer or an oscillator, even through the same gain, is never tapped.
+ *
+ * One tap per `AudioContext`: every playing worklet of a context feeds the same two nodes of ours (a
+ * `MediaStreamAudioDestinationNode` for the recorder and an `AnalyserNode` for the energy gate), each worklet once. So
+ * several playing worklets are one recording, and a page that swaps one for another does not interrupt it.
+ *
+ * Nothing of Zoom's graph changes: its own connection is made first with its own arguments, its return value and
+ * exceptions are the page's, and we never disconnect or replace anything of Zoom's.
  *
  * The hook also reports Zoom's raw microphone (`MediaStreamAudioSourceNode` connected somewhere): the local mic is
  * in Zoom's graph but never in the playback mix, so the adapter can record it as its own lane.
@@ -27,9 +38,9 @@ export interface PlaybackTap {
 }
 
 export interface AudioGraphHooks {
-  /** An `AudioWorkletNode` was connected to a playback target (the destination, or a page-made stream sink). */
+  /** An `AudioWorkletNode` reached a playback target (the destination, or a page-made stream sink) in a context that had none. */
   onPlayback(tap: PlaybackTap): void;
-  /** That node was disconnected from its playback target (or from everything), or its context closed. */
+  /** The last such node of the context was cut from its playback target (at whichever end), or the context closed. */
   onPlaybackGone(tap: PlaybackTap): void;
   /** A `MediaStreamAudioSourceNode` was connected (Zoom's raw getUserMedia mic); once per node. */
   onMicSource(track: MediaStreamTrack): void;
@@ -38,6 +49,7 @@ export interface AudioGraphHooks {
 export interface AudioGraphWindow {
   AudioNode?: { prototype: object };
   AudioWorkletNode?: Function; // eslint-disable-line @typescript-eslint/no-unsafe-function-type
+  GainNode?: Function; // eslint-disable-line @typescript-eslint/no-unsafe-function-type
   AudioDestinationNode?: Function; // eslint-disable-line @typescript-eslint/no-unsafe-function-type
   MediaStreamAudioSourceNode?: Function; // eslint-disable-line @typescript-eslint/no-unsafe-function-type
   MediaStreamAudioDestinationNode?: Function; // eslint-disable-line @typescript-eslint/no-unsafe-function-type
@@ -49,11 +61,23 @@ type NativeDisconnect = (this: AudioNode, ...args: unknown[]) => void;
 
 const ANALYSER_FFT = 2048;
 
+/** A connection of the page's from a worklet or a gain to a gain or a playback target. */
+interface Edge {
+  to: object;
+  output: number;
+}
+
 interface Installed {
   hooks: Set<AudioGraphHooks>;
-  /** Source node → its live tap (absent: not tapped, or the tap is gone). */
-  taps: WeakMap<object, LiveTap>;
-  /** Source nodes whose tap failed to build; not retried until they are disconnected and connected again. */
+  /** Worklet or gain → its connections that can carry playback. */
+  edges: WeakMap<object, Edge[]>;
+  /** Gain → the worklets and gains connected to it. */
+  feeders: WeakMap<object, Set<AudioNode>>;
+  /** Playing worklet → the tap it feeds and the output it is taken from. */
+  tapped: WeakMap<object, { tap: ContextTap; output: number }>;
+  /** Context → its live tap. */
+  taps: WeakMap<object, ContextTap>;
+  /** Worklets whose tap failed to build; not retried until they stop playing and play again. */
   failed: WeakSet<object>;
   /** Mic source nodes already reported. */
   mics: WeakSet<object>;
@@ -61,13 +85,6 @@ interface Installed {
   own: WeakSet<object>;
   /** Failure kinds already logged. */
   said: Set<string>;
-}
-interface LiveTap {
-  tap: PlaybackTap;
-  /** The playback target the source was tapped on. */
-  target: object;
-  /** The source went away: release the tap and report it (once). */
-  gone(): void;
 }
 
 const installed = new WeakMap<object, Installed>();
@@ -86,6 +103,9 @@ export function hookAudioGraph(win: AudioGraphWindow, hooks: AudioGraphHooks, lo
     }
     const state: Installed = {
       hooks: new Set([hooks]),
+      edges: new WeakMap(),
+      feeders: new WeakMap(),
+      tapped: new WeakMap(),
       taps: new WeakMap(),
       failed: new WeakSet(),
       mics: new WeakSet(),
@@ -95,6 +115,8 @@ export function hookAudioGraph(win: AudioGraphWindow, hooks: AudioGraphHooks, lo
     installed.set(proto, state);
     const isA = (value: unknown, ctor: Function | undefined): boolean => // eslint-disable-line @typescript-eslint/no-unsafe-function-type
       typeof ctor === "function" && value instanceof ctor;
+    const isWorklet = (value: unknown): boolean => isA(value, win.AudioWorkletNode);
+    const isGain = (value: unknown): boolean => isA(value, win.GainNode);
 
     /** Runs our side of a hook; its failure is logged once per kind and stays out of the page. */
     const guard = (kind: string, fn: () => void): void => {
@@ -119,26 +141,101 @@ export function hookAudioGraph(win: AudioGraphWindow, hooks: AudioGraphHooks, lo
       isA(target, win.AudioDestinationNode) ||
       (isA(target, win.MediaStreamAudioDestinationNode) && !state.own.has(target as object));
 
-    const tapPlayback = (node: AudioNode, target: object): void => {
+    // ---- the page's graph, as far as playback goes ---------------------------------------
+
+    const addEdge = (from: AudioNode, to: object, output: number): void => {
+      const edges = state.edges.get(from) ?? [];
+      if (edges.some((e) => e.to === to && e.output === output)) return;
+      state.edges.set(from, [...edges, { to, output }]);
+      if (!isGain(to)) return;
+      const feeders = state.feeders.get(to) ?? new Set();
+      state.feeders.set(to, feeders.add(from));
+    };
+
+    /** Mirrors `disconnect()`, `disconnect(output)`, `disconnect(node[, output[, input]])`. */
+    const dropEdges = (from: AudioNode, args: unknown[]): void => {
+      const edges = state.edges.get(from) ?? [];
+      const [target, second] = args;
+      const gone = (e: Edge): boolean => {
+        if (target === undefined) return true;
+        if (typeof target === "number") return e.output === target;
+        return e.to === target && (typeof second !== "number" || e.output === second);
+      };
+      const kept = edges.filter((e) => !gone(e));
+      state.edges.set(from, kept);
+      for (const { to } of edges) if (!kept.some((e) => e.to === to)) state.feeders.get(to)?.delete(from);
+    };
+
+    /** The output of `node` that reaches a playback target directly or through gains; null: it plays nowhere. */
+    const playingOutput = (node: object, seen = new Set<object>()): number | null => {
+      seen.add(node); // gains may form a loop
+      for (const { to, output } of state.edges.get(node) ?? []) {
+        if (!isGain(to)) return output; // only gains and targets are kept as edges
+        if (!seen.has(to) && playingOutput(to, seen) !== null) return output;
+      }
+      return null;
+    };
+
+    /** `node` itself when it is a worklet, else every worklet upstream of this gain. */
+    const workletsBehind = (node: AudioNode, seen = new Set<object>()): AudioNode[] => {
+      if (seen.has(node)) return [];
+      seen.add(node);
+      if (isWorklet(node)) return [node];
+      return [...(state.feeders.get(node) ?? [])].flatMap((feeder) => workletsBehind(feeder, seen));
+    };
+
+    // ---- the taps ------------------------------------------------------------------------
+
+    const newTap = (context: AudioContext): ContextTap =>
+      new ContextTap(context, nativeConnect, nativeDisconnect, state.own, (tap, sources) => {
+        if (state.taps.get(context) === tap) state.taps.delete(context);
+        for (const source of sources) state.tapped.delete(source);
+      });
+
+    const attach = (node: AudioNode, output: number): void => {
       try {
-        const built = buildTap(node, nativeConnect, nativeDisconnect, state.own, {
-          released: () => state.taps.delete(node),
-          gone: (tap) => each("onPlaybackGone", (h) => h.onPlaybackGone(tap)),
-        });
-        const live: LiveTap = { ...built, target };
-        state.taps.set(node, live);
-        each("onPlayback", (h) => h.onPlayback(live.tap));
+        const running = state.taps.get(node.context);
+        const tap = running ?? newTap(node.context as AudioContext);
+        tap.feed(node, output);
+        state.tapped.set(node, { tap, output });
+        if (running) return;
+        state.taps.set(node.context, tap);
+        tap.onGone = () => each("onPlaybackGone", (h) => h.onPlaybackGone(tap));
+        each("onPlayback", (h) => h.onPlayback(tap));
       } catch (error) {
         state.failed.add(node);
         throw error;
       }
     };
 
+    /** Brings one worklet's tap in line with the page's graph. */
+    const follow = (node: AudioNode): void => {
+      const output = playingOutput(node);
+      const current = state.tapped.get(node);
+      if (output === null) state.failed.delete(node);
+      if (output === (current?.output ?? null)) return;
+      if (current) {
+        state.tapped.delete(node);
+        current.tap.unfeed(node);
+      }
+      if (output !== null && !state.failed.has(node)) attach(node, output);
+    };
+    const followAll = (worklets: AudioNode[]): void => {
+      for (const worklet of worklets) guard("build", () => follow(worklet));
+    };
+
+    // ---- the hooks -----------------------------------------------------------------------
+
     proto.connect = function (this: AudioNode, ...args: unknown[]): unknown {
       const result = nativeConnect.apply(this, args); // Zoom's own connection first; its value and exceptions are the page's
       if (state.own.has(this)) return result;
-      if (isA(this, win.AudioWorkletNode) && isPlaybackTarget(args[0])) {
-        if (!state.taps.has(this) && !state.failed.has(this)) guard("build", () => tapPlayback(this, args[0] as object));
+      const target = args[0];
+      if (isWorklet(this) || isGain(this)) {
+        guard("connect", () => {
+          if (!isGain(target) && !isPlaybackTarget(target)) return;
+          addEdge(this, target as object, typeof args[1] === "number" ? args[1] : 0);
+          followAll(workletsBehind(this));
+        });
       } else if (isA(this, win.MediaStreamAudioSourceNode) && !state.mics.has(this)) {
         state.mics.add(this);
         guard("mic", () => {
@@ -151,16 +248,11 @@ export function hookAudioGraph(win: AudioGraphWindow, hooks: AudioGraphHooks, lo
 
     proto.disconnect = function (this: AudioNode, ...args: unknown[]): void {
       nativeDisconnect.apply(this, args);
-      if (state.own.has(this)) return;
-      state.failed.delete(this);
-      const tapped = state.taps.get(this);
-      if (!tapped) return;
-      const target = args[0];
-      // No argument or an output index: everything of that output is gone, our fan-out included. A node: only the
-      // playback target it was tapped on matters. Anything else (an AudioParam, another node) leaves the playback alone.
-      if (target === undefined || typeof target === "number" || target === tapped.target) {
-        guard("onPlaybackGone", () => tapped.gone());
-      }
+      if (state.own.has(this) || !state.edges.has(this)) return;
+      guard("disconnect", () => {
+        dropEdges(this, args);
+        followAll(workletsBehind(this)); // who feeds this node did not change, only where it leads
+      });
     };
   } catch (error) {
     try {
@@ -171,81 +263,100 @@ export function hookAudioGraph(win: AudioGraphWindow, hooks: AudioGraphHooks, lo
   }
 }
 
-/** Our two extra connections from the playback node, made with the saved natives (so our nodes never reach the wrappers). */
-function buildTap(
-  node: AudioNode,
-  nativeConnect: NativeConnect,
-  nativeDisconnect: NativeDisconnect,
-  own: WeakSet<object>,
-  on: { released(): void; gone(tap: PlaybackTap): void },
-): Omit<LiveTap, "target"> {
-  // An OfflineAudioContext has no media-stream destination: the build throws, is logged, and the page is unaffected.
-  const context = node.context as AudioContext;
-  const sink = context.createMediaStreamDestination();
-  const analyser = context.createAnalyser();
-  analyser.fftSize = ANALYSER_FFT;
-  own.add(sink);
-  own.add(analyser);
-  const track = sink.stream.getAudioTracks()[0];
-  if (!track) throw new Error("the tap's stream has no audio track");
-  const samples = new Float32Array(ANALYSER_FFT);
+/** The recorder's sink and the gate's analyser of one context, and the playing worklets that feed them. All connections
+ *  are made with the saved natives, so our nodes never reach the wrappers. */
+class ContextTap implements PlaybackTap {
+  readonly track: MediaStreamTrack;
+  onGone: () => void = () => undefined;
+  private readonly sink: MediaStreamAudioDestinationNode;
+  private readonly analyser: AnalyserNode;
+  private readonly samples = new Float32Array(ANALYSER_FFT);
+  private readonly sources = new Set<AudioNode>();
+  private open = true;
+  private readonly onState = (): void => {
+    if (this.context.state === "closed") this.gone();
+  };
 
-  let open = false;
-  const detach = (): void => {
-    for (const target of [sink, analyser]) {
+  constructor(
+    private readonly context: AudioContext,
+    private readonly nativeConnect: NativeConnect,
+    private readonly nativeDisconnect: NativeDisconnect,
+    own: WeakSet<object>,
+    private readonly released: (tap: ContextTap, sources: Iterable<AudioNode>) => void,
+  ) {
+    // An OfflineAudioContext has no media-stream destination: the build throws, is logged, and the page is unaffected.
+    this.sink = context.createMediaStreamDestination();
+    this.analyser = context.createAnalyser();
+    this.analyser.fftSize = ANALYSER_FFT;
+    own.add(this.sink);
+    own.add(this.analyser);
+    const track = this.sink.stream.getAudioTracks()[0];
+    if (!track) throw new Error("the tap's stream has no audio track");
+    this.track = track;
+    context.addEventListener("statechange", this.onState);
+  }
+
+  /** Adds a playing worklet. Throws, with nothing of it left connected, when the browser refuses. */
+  feed(node: AudioNode, output: number): void {
+    this.sources.add(node);
+    try {
+      this.nativeConnect.call(node, this.sink, output);
+      this.nativeConnect.call(node, this.analyser, output);
+    } catch (error) {
+      this.sources.delete(node);
+      this.detach(node);
+      if (this.sources.size === 0) this.release();
+      throw error;
+    }
+  }
+
+  /** The worklet stopped playing; with the last one the tap is gone. */
+  unfeed(node: AudioNode): void {
+    if (!this.sources.delete(node)) return;
+    this.detach(node);
+    if (this.sources.size === 0) this.gone();
+  }
+
+  level(): number {
+    if (!this.open) return 0;
+    this.analyser.getFloatTimeDomainData(this.samples);
+    let sum = 0;
+    for (const sample of this.samples) sum += sample * sample;
+    return Math.sqrt(sum / this.samples.length);
+  }
+
+  close(): void {
+    this.release();
+  }
+
+  private gone(): void {
+    if (this.release()) this.onGone();
+  }
+
+  private detach(node: AudioNode): void {
+    for (const target of [this.sink, this.analyser]) {
       try {
-        nativeDisconnect.call(node, target); // ours only: disconnect(destination) removes just that connection
+        this.nativeDisconnect.call(node, target); // ours only: disconnect(destination) removes just that connection
       } catch {
-        // never connected, or the context is already gone
+        // the page already cut everything, or the context is gone
       }
     }
-  };
-  const onState = (): void => {
-    if (context.state === "closed") live.gone();
-  };
+  }
 
-  const tap: PlaybackTap = {
-    track,
-    level(): number {
-      if (!open) return 0;
-      analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const sample of samples) sum += sample * sample;
-      return Math.sqrt(sum / samples.length);
-    },
-    close(): void {
-      release();
-    },
-  };
   /** Frees our nodes and track and forgets the tap; true the first time. */
-  const release = (): boolean => {
-    if (!open) return false;
-    open = false;
-    context.removeEventListener("statechange", onState);
-    detach();
+  private release(): boolean {
+    if (!this.open) return false;
+    this.open = false;
+    this.context.removeEventListener("statechange", this.onState);
+    const sources = [...this.sources];
+    this.sources.clear();
+    for (const node of sources) this.detach(node);
     try {
-      track.stop();
+      this.track.stop();
     } catch {
       // already stopped
     }
-    on.released();
+    this.released(this, sources);
     return true;
-  };
-  const live: Omit<LiveTap, "target"> = {
-    tap,
-    gone(): void {
-      if (release()) on.gone(tap);
-    },
-  };
-
-  try {
-    nativeConnect.call(node, sink);
-    nativeConnect.call(node, analyser);
-  } catch (error) {
-    detach();
-    throw error;
   }
-  open = true;
-  context.addEventListener("statechange", onState);
-  return live;
 }

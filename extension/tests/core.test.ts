@@ -452,6 +452,20 @@ describe("page notices", () => {
   });
 });
 
+describe("sound missing", () => {
+  it("ctx.soundMissing posts a message even without a session", () => {
+    const win = new FakeWindow();
+    const a = testAdapter();
+    new Core({ win, adapters: [a.adapter], recorders: () => new FakeRecorders() }).start();
+    a.ctx().soundMissing(true, "123");
+    a.ctx().soundMissing(false);
+    expect(win.fromPage("sound").map((m) => parsePageMessage(m))).toEqual([
+      { type: "sound", missing: true, meeting_code: "123" },
+      { type: "sound", missing: false, meeting_code: "" },
+    ]);
+  });
+});
+
 describe("the extension is reloaded mid-call", () => {
   /** A second relay in the same page, as Firefox injects one: the first is gone without a word. */
   const reload = (rig: ReturnType<typeof makeRig>, config = rig.runtime.config) => {

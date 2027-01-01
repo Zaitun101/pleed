@@ -11,8 +11,9 @@
 import type { DaemonState, Update } from "../background/api";
 import type { ProtocolEvent, StartMode } from "./protocol";
 
-/** What a tab with a supported call page reports for the badge. Absent = idle. */
-export type TabState = "recording" | "consent";
+/** What a tab with a supported call page reports for the badge. Absent = idle. `blocked`: the user is in
+ *  a call whose sound pleed cannot reach. */
+export type TabState = "recording" | "consent" | "blocked";
 
 export interface EventsMessage {
   kind: "events";
@@ -86,8 +87,11 @@ export interface StatusReply {
   daemon: DaemonState;
   paired: boolean;
   lostAudio: boolean;
-  /** Some tab is recording a call right now. */
+  /** Some tab is recording a call right now, and the daemon has audio of it. */
   recording: boolean;
+  /** Sessions the daemon has stored audio of (the latest ones). Until a session is here its recording is
+   *  only «starting»: nothing proves yet that sound is being saved. */
+  audioSessions: string[];
   pendingBytes: number;
   pendingItems: number;
   /** Items the outbox gave up on (daemon refused them, or kept failing with 5xx). */
@@ -128,8 +132,19 @@ export function isPageSessionReply(value: unknown): value is PageSessionReply {
   const state = reply.tabState;
   return (
     (session === null || typeof session === "string") &&
-    (state === null || state === "recording" || state === "consent")
+    (state === null || state === "recording" || state === "consent" || state === "blocked")
   );
+}
+
+/** Why the page did not start a recording on `record_start`. `no_call`: it hears no call; `no_sound`: the
+ *  user is in a call but its sound cannot be reached; `closed`: this call was declined, stopped or gave up
+ *  waiting, and its page has let go of the audio. */
+export type RecordRefusal = "no_call" | "no_sound" | "closed";
+
+/** The relay's answer to `record_start` / `record_stop`. */
+export interface CommandReply {
+  ok: boolean;
+  reason?: RecordRefusal;
 }
 
 export type PageState =
@@ -159,6 +174,10 @@ export interface PageStatus {
   state: PageState;
   /** The last page notice, until the next session starts or `NOTICE_TTL_MS` passes. */
   notice?: PageNotice;
+  /** The user is in a call whose sound pleed cannot reach (`AdapterContext.soundMissing`). */
+  noSound?: true;
+  /** While recording: the session, to look up in `StatusReply.audioSessions`. */
+  session?: string;
   /** While recording: the meeting title (empty when the page has none yet). */
   title?: string;
   /** While recording: epoch ms the recorded audio starts at (the popup's timer). */

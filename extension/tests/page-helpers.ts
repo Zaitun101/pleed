@@ -4,6 +4,7 @@ import type { Adapter, AdapterContext } from "../src/page/adapters/types";
 import { Core } from "../src/page/core";
 import type { Chunk, RecordingEnd, Recorders, StartInfo, TrackRecording } from "../src/page/recorder";
 import { Relay, type RelayRuntime } from "../src/content/relay";
+import type { AlertBanner, AlertOptions } from "../src/content/alert";
 import type { Banner, BannerOptions } from "../src/content/consent";
 import type { ConfigReply, MessageSender, ToBackground } from "../src/shared/messages";
 
@@ -168,6 +169,11 @@ export interface FakeBanner {
   closed: boolean;
 }
 
+export interface FakeAlert {
+  options: AlertOptions;
+  closed: boolean;
+}
+
 export function makeRig(
   options: {
     mode?: string;
@@ -186,6 +192,7 @@ export function makeRig(
     exclude: options.exclude ?? [],
   };
   const banners: FakeBanner[] = [];
+  const alerts: FakeAlert[] = [];
   const logs: unknown[][] = [];
   const log = (...args: unknown[]) => void logs.push(args);
   const relay = new Relay({
@@ -197,6 +204,11 @@ export function makeRig(
       const banner: FakeBanner = { options: { ...opts, onDecision: (d) => (void (banner.closed = true), opts.onDecision(d)) }, closed: false };
       banners.push(banner);
       return { host: {} as HTMLElement, root: {} as ShadowRoot, close: () => void (banner.closed = true) };
+    },
+    showAlert: (opts): AlertBanner => {
+      const alert: FakeAlert = { options: opts, closed: false };
+      alerts.push(alert);
+      return { host: {} as HTMLElement, root: {} as ShadowRoot, close: () => void (alert.closed = true) };
     },
   });
   const recorders = new FakeRecorders();
@@ -216,5 +228,5 @@ export function makeRig(
     page.ctx().recordTrack(stream, "participant", track(stream), `p-${stream}`);
     await flush();
   };
-  return { win, runtime, relay, core, recorders, page, banners, logs, flush, join, addStream };
+  return { win, runtime, relay, core, recorders, page, banners, alerts, logs, flush, join, addStream };
 }
