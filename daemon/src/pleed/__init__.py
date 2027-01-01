@@ -1,6 +1,6 @@
 """pleed: per-participant call transcription daemon."""
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 PROTOCOL_VERSION = 1
 
 # Pinned Chrome extension id, derived from the public key in extension/key.pub.txt (the build
